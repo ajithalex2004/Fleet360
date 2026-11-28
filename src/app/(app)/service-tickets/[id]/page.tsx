@@ -14,6 +14,7 @@ import { CostLedgerCard } from '../components/cost-ledger-card';
 import { ContextDrawer360 } from '../components/context-drawer-360';
 import { TicketFieldExecutionPanel } from '../components/ticket-field-execution-panel';
 import { TicketEntitlementCard } from '../components/ticket-entitlement-card';
+import { TicketSlaClockCard } from '../components/ticket-sla-clock-card';
 import type { ServiceTicket, TicketHistoryEntry } from '@/types/service-tickets';
 import { BACK_BUTTON } from '@/lib/ui/toggle';
 import { VehicleRef } from '@/components/ui/EntityRef';
@@ -228,6 +229,9 @@ export default function ServiceTicketDetailsPage({ params }: PageProps) {
 
           {/* Right Column: Key Context & Metadata (1 Span) */}
           <div className="space-y-6">
+            {/* Dynamic 3-Milestone SLA Clock & Pause/Resume Controls */}
+            <TicketSlaClockCard ticketId={ticket.id} onUpdated={fetchTicket} />
+
             {/* AMC & Warranty Entitlement Resolution Card */}
             <TicketEntitlementCard ticket={ticket} onUpdated={fetchTicket} />
 

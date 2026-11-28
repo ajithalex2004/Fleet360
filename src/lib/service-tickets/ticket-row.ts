@@ -45,6 +45,12 @@ export interface TicketRow {
   first_time_fix?: boolean | string | null;
   contract_id?: string | null;
   entitlement_resolution?: unknown;
+  sla_paused_at?: string | null;
+  sla_pause_reason?: string | null;
+  sla_total_paused_mins?: number | string | null;
+  acknowledged_at?: string | null;
+  arrived_on_site_at?: string | null;
+  resolved_at?: string | null;
 }
 
 export const TICKET_BASE_COLS = `id::text, tenant_id, ticket_type, readable_id, requestor_id, requestor_name,
@@ -67,7 +73,13 @@ export const FSM_REQUEST_COLS = `
   to_jsonb(service_tickets) ->> 'scheduled_end_at'      AS scheduled_end_at,
   to_jsonb(service_tickets) ->> 'first_time_fix'        AS first_time_fix,
   to_jsonb(service_tickets) ->> 'contract_id'           AS contract_id,
-  to_jsonb(service_tickets) ->  'entitlement_resolution' AS entitlement_resolution`;
+  to_jsonb(service_tickets) ->  'entitlement_resolution' AS entitlement_resolution,
+  to_jsonb(service_tickets) ->> 'sla_paused_at'         AS sla_paused_at,
+  to_jsonb(service_tickets) ->> 'sla_pause_reason'      AS sla_pause_reason,
+  to_jsonb(service_tickets) ->> 'sla_total_paused_mins' AS sla_total_paused_mins,
+  to_jsonb(service_tickets) ->> 'acknowledged_at'       AS acknowledged_at,
+  to_jsonb(service_tickets) ->> 'arrived_on_site_at'    AS arrived_on_site_at,
+  to_jsonb(service_tickets) ->> 'resolved_at'           AS resolved_at`;
 
 export function ticketRowToApi(r: TicketRow, matrix?: SlaMatrix) {
   const priority = r.priority as TicketPriority;
@@ -122,6 +134,12 @@ export function ticketRowToApi(r: TicketRow, matrix?: SlaMatrix) {
       r.entitlement_resolution && typeof r.entitlement_resolution === 'object'
         ? (r.entitlement_resolution as Record<string, unknown>)
         : null,
+    slaPausedAt: r.sla_paused_at ?? null,
+    slaPauseReason: r.sla_pause_reason ?? null,
+    slaTotalPausedMins: Number(r.sla_total_paused_mins ?? 0) || 0,
+    acknowledgedAt: r.acknowledged_at ?? null,
+    arrivedOnSiteAt: r.arrived_on_site_at ?? null,
+    resolvedAt: r.resolved_at ?? null,
   };
 }
 export type ApiTicket = ReturnType<typeof ticketRowToApi>;

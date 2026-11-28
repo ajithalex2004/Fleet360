@@ -506,6 +506,7 @@ export const MODULES: ModuleDef[] = [
       { label: 'AMC & Warranties', href: '/service-tickets/contracts', icon: ShieldCheck },
       { label: 'Service Catalog & SLA', href: '/service-tickets/catalog', icon: ListTree },
       { label: 'SLA Matrix', href: '/service-tickets/sla', icon: Clock },
+      { label: 'SLA Calendars & Webhooks', href: '/service-tickets/sla/config', icon: Bell },
       { label: 'CSAT Analytics', href: '/service-tickets/csat', icon: Star },
       { label: 'WhatsApp console', href: '/admin/whatsapp', icon: MessageCircle, navKey: 'whatsapp' },
       { label: 'Service configuration', href: '/admin/service-config', icon: Sliders, navKey: 'service-config' },
