@@ -67,6 +67,7 @@ import { runBusOpsGenerateScheduleTemplates } from '@/lib/jobs/bus-ops-generate-
 import { runAlertTripOverdue }       from '@/lib/jobs/alert-trip-overdue';
 import { runWorkflowEscalation }     from '@/lib/jobs/workflow-escalation';
 import { runServiceTicketAutomationSweep } from '@/lib/jobs/service-tickets-automation-sweep';
+import { runServiceTicketDynamicSlaSweep } from '@/lib/jobs/service-tickets-dynamic-sla-sweep';
 import {
   runFuelSweepBill,
   runTrafficFinesSweepBill,
@@ -224,6 +225,13 @@ export const JOB_REGISTRY: JobDef[] = [
     name:           'service-tickets-automation-sweep',
     description:    'Executes FSM Automation rules: auto-closes quiet Resolved tickets and dispatches periodic assignee reminders',
     handler:        runServiceTicketAutomationSweep,
+    maxDurationSec: 120,
+    allowedRoles:   ['SUPER_ADMIN', 'TENANT_ADMIN', 'OPERATIONS', 'OPERATIONS_MANAGER', 'FLEET_MANAGER'],
+  },
+  {
+    name:           'service-tickets-dynamic-sla-sweep',
+    description:    'Evaluates 3-milestone Dynamic SLAs (Response/On-Site/Resolution) with Operating Calendars & pauses, logs deduplicated escalations & fires outbound FSM webhooks',
+    handler:        runServiceTicketDynamicSlaSweep,
     maxDurationSec: 120,
     allowedRoles:   ['SUPER_ADMIN', 'TENANT_ADMIN', 'OPERATIONS', 'OPERATIONS_MANAGER', 'FLEET_MANAGER'],
   },

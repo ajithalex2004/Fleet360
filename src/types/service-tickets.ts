@@ -248,6 +248,13 @@ export interface ServiceTicket {
   /** Optional linked AMC / Warranty contract & entitlement resolution snapshot (Phase 1 PR 3). */
   contractId?: string | null;
   entitlementResolution?: Record<string, unknown> | null;
+  /** Dynamic SLA clock pause state & 3-milestone timestamps (Phase 1 PR 4). */
+  slaPausedAt?: string | null;
+  slaPauseReason?: string | null;
+  slaTotalPausedMins?: number;
+  acknowledgedAt?: string | null;
+  arrivedOnSiteAt?: string | null;
+  resolvedAt?: string | null;
 
   /** Per-type custom field values (1C). Schema lives in
    *  TicketTypeConfig.formFields; values are keyed by FormFieldDef.key.

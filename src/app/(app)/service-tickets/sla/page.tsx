@@ -152,12 +152,18 @@ export default function ServiceTicketsSlaControlTower() {
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <Link
             href="/service-tickets"
             className={BACK_BUTTON}
           >
             ← Back to Tickets
+          </Link>
+          <Link
+            href="/service-tickets/sla/config"
+            className="px-3.5 py-2 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/40 text-cyan-200 font-semibold text-xs flex items-center gap-1.5 transition-all"
+          >
+            <Calendar className="w-3.5 h-3.5 text-cyan-300" /> Calendars &amp; Webhooks
           </Link>
           <button
             onClick={handleRunAutomationSweep}
