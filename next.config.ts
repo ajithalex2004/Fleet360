@@ -5,8 +5,13 @@ const nextConfig: NextConfig = {
   // Fix workspace root tracing
   outputFileTracingRoot: path.join(__dirname),
 
-  // Tree-shake heavy UI libraries so only used components are bundled
+  // Tree-shake heavy UI libraries so only used components are bundled, and run
+  // Webpack in its own short-lived worker so its compilation heap is freed
+  // before Next.js runs `Checking validity of types ...` (required because
+  // customizing `webpack` below otherwise disables `webpackBuildWorker`).
   experimental: {
+    webpackBuildWorker: true,
+    webpackMemoryOptimizations: true,
     optimizePackageImports: [
       "lucide-react",
       "@radix-ui/react-dialog",
