@@ -499,6 +499,7 @@ export const MODULES: ModuleDef[] = [
     href: '/service-tickets',
     icon: Headphones,
     subPages: [
+      { label: 'Executive Dashboard', href: '/service-tickets/dashboard', icon: BarChart3 },
       { label: 'Service Tickets', href: '/service-tickets', icon: LayoutDashboard },
       { label: 'Dispatch Board & Map', href: '/service-tickets/dispatch', icon: Calendar },
       { label: 'Technician Field App', href: '/service-tickets/field-app', icon: Smartphone },
@@ -507,6 +508,7 @@ export const MODULES: ModuleDef[] = [
       { label: 'Service Catalog & SLA', href: '/service-tickets/catalog', icon: ListTree },
       { label: 'SLA Matrix', href: '/service-tickets/sla', icon: Clock },
       { label: 'SLA Calendars & Webhooks', href: '/service-tickets/sla/config', icon: Bell },
+      { label: 'Reports & Exports', href: '/service-tickets/reports', icon: FileText },
       { label: 'CSAT Analytics', href: '/service-tickets/csat', icon: Star },
       { label: 'WhatsApp console', href: '/admin/whatsapp', icon: MessageCircle, navKey: 'whatsapp' },
       { label: 'Service configuration', href: '/admin/service-config', icon: Sliders, navKey: 'service-config' },

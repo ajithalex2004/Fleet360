@@ -17,7 +17,7 @@
 
 import { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import Link from 'next/link';
-import { Headphones, Plus, AlertCircle, Clock, ChevronRight, Star, Send, Inbox, ExternalLink, ListTree, Users, Calendar, Smartphone, ShieldCheck } from 'lucide-react';
+import { Headphones, Plus, AlertCircle, Clock, ChevronRight, Star, Send, Inbox, ExternalLink, ListTree, Users, Calendar, Smartphone, ShieldCheck, BarChart3, FileSpreadsheet } from 'lucide-react';
 import { PageHeader } from '@/components/ui/page-theme';
 import SmartDataGrid, { type SmartDataGridColumn, type KpiTile, type BulkAction } from '@/components/ui/SmartDataGrid';
 import { TICKET_DEPARTMENTS, TICKET_PRIORITIES } from '@/types/service-tickets';
@@ -583,6 +583,18 @@ export default function ServiceTicketsHome() {
         accent="violet"
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/service-tickets/dashboard"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 border border-indigo-500/40 px-3.5 py-2 text-xs font-semibold text-indigo-300 hover:bg-indigo-950/40 hover:border-indigo-500/70 transition-all shadow-sm"
+            >
+              <BarChart3 className="w-3.5 h-3.5 text-indigo-400" /> Executive Dashboard
+            </Link>
+            <Link
+              href="/service-tickets/reports"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 border border-teal-500/30 px-3.5 py-2 text-xs font-semibold text-teal-300 hover:bg-teal-950/40 hover:border-teal-500/60 transition-all shadow-sm"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-teal-400" /> Reports &amp; Exports
+            </Link>
             <Link
               href="/service-tickets/dispatch"
               className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 border border-sky-500/30 px-3.5 py-2 text-xs font-semibold text-sky-300 hover:bg-sky-950/40 hover:border-sky-500/60 transition-all shadow-sm"
