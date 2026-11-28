@@ -245,6 +245,9 @@ export interface ServiceTicket {
   scheduledStartAt?: string | null;
   scheduledEndAt?: string | null;
   firstTimeFix?: boolean | null;
+  /** Optional linked AMC / Warranty contract & entitlement resolution snapshot (Phase 1 PR 3). */
+  contractId?: string | null;
+  entitlementResolution?: Record<string, unknown> | null;
 
   /** Per-type custom field values (1C). Schema lives in
    *  TicketTypeConfig.formFields; values are keyed by FormFieldDef.key.

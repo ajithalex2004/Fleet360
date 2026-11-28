@@ -13,6 +13,7 @@ import {
 import { CostLedgerCard } from '../components/cost-ledger-card';
 import { ContextDrawer360 } from '../components/context-drawer-360';
 import { TicketFieldExecutionPanel } from '../components/ticket-field-execution-panel';
+import { TicketEntitlementCard } from '../components/ticket-entitlement-card';
 import type { ServiceTicket, TicketHistoryEntry } from '@/types/service-tickets';
 import { BACK_BUTTON } from '@/lib/ui/toggle';
 import { VehicleRef } from '@/components/ui/EntityRef';
@@ -227,6 +228,9 @@ export default function ServiceTicketDetailsPage({ params }: PageProps) {
 
           {/* Right Column: Key Context & Metadata (1 Span) */}
           <div className="space-y-6">
+            {/* AMC & Warranty Entitlement Resolution Card */}
+            <TicketEntitlementCard ticket={ticket} onUpdated={fetchTicket} />
+
             {/* Quick Metadata Box */}
             <div className="p-5 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-4 text-xs">
               <h2 className="font-semibold text-sm text-white">Ticket Properties</h2>

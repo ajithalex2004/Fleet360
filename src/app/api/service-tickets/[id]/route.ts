@@ -46,6 +46,8 @@ interface Row {
   priority: string; status: string; due_date: string | null;
   assigned_to: string | null; maintenance_request_id: string | null;
   primary_technician_id?: string | null; assigned_team_id?: string | null; territory_id?: string | null;
+  customer_id?: string | null; customer_site_id?: string | null; asset_id?: string | null;
+  entitlement_type?: string | null; contract_id?: string | null; entitlement_resolution?: unknown;
   history: unknown; attachments: unknown; comments: unknown; custom_fields: unknown;
   created_at: string; updated_at: string;
 }
@@ -65,6 +67,15 @@ function rowToApi(r: Row, matrix?: SlaMatrix) {
     primaryTechnicianId: r.primary_technician_id ?? null,
     assignedTeamId: r.assigned_team_id ?? null,
     territoryId: r.territory_id ?? null,
+    customerId: r.customer_id ?? null,
+    customerSiteId: r.customer_site_id ?? null,
+    assetId: r.asset_id ?? null,
+    entitlementType: r.entitlement_type ?? null,
+    contractId: r.contract_id ?? null,
+    entitlementResolution:
+      r.entitlement_resolution && typeof r.entitlement_resolution === 'object'
+        ? (r.entitlement_resolution as Record<string, unknown>)
+        : null,
     assignedDepartment,
     source,
     history:     Array.isArray(r.history)     ? r.history     : [],
@@ -88,6 +99,12 @@ const SELECT_COLS = `id::text, tenant_id, ticket_type, readable_id, requestor_id
   to_jsonb(service_tickets) ->> 'primary_technician_id' AS primary_technician_id,
   to_jsonb(service_tickets) ->> 'assigned_team_id' AS assigned_team_id,
   to_jsonb(service_tickets) ->> 'territory_id' AS territory_id,
+  to_jsonb(service_tickets) ->> 'customer_id' AS customer_id,
+  to_jsonb(service_tickets) ->> 'customer_site_id' AS customer_site_id,
+  to_jsonb(service_tickets) ->> 'asset_id' AS asset_id,
+  to_jsonb(service_tickets) ->> 'entitlement_type' AS entitlement_type,
+  to_jsonb(service_tickets) ->> 'contract_id' AS contract_id,
+  to_jsonb(service_tickets) ->  'entitlement_resolution' AS entitlement_resolution,
   history, attachments, comments, custom_fields,
   created_at::text, updated_at::text`;
 
