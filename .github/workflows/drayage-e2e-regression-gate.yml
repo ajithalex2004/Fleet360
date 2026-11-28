@@ -143,7 +143,7 @@ jobs:
           THESYS_API_KEY: ci-dummy-thesys-key
           OPENAI_API_KEY: ci-dummy-openai-key
           NEXT_TELEMETRY_DISABLED: "1"
-          NODE_OPTIONS: --max-old-space-size=4096
+          NODE_OPTIONS: --max-old-space-size=5632
         run: npm run build
 
       - name: Install Playwright Chromium browser
