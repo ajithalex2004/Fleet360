@@ -4862,6 +4862,15 @@
   },
   {
    "area": "service-tickets",
+   "list": "/api/service-tickets/contracts",
+   "detail": "/api/service-tickets/contracts/{id}",
+   "writes": [
+    "DELETE",
+    "PATCH"
+   ]
+  },
+  {
+   "area": "service-tickets",
    "list": "/api/service-tickets/technicians",
    "detail": "/api/service-tickets/technicians/{id}",
    "writes": [

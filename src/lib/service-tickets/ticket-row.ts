@@ -43,6 +43,8 @@ export interface TicketRow {
   scheduled_start_at?: string | null;
   scheduled_end_at?: string | null;
   first_time_fix?: boolean | string | null;
+  contract_id?: string | null;
+  entitlement_resolution?: unknown;
 }
 
 export const TICKET_BASE_COLS = `id::text, tenant_id, ticket_type, readable_id, requestor_id, requestor_name,
@@ -63,7 +65,9 @@ export const FSM_REQUEST_COLS = `
   to_jsonb(service_tickets) ->> 'parent_ticket_id'      AS parent_ticket_id,
   to_jsonb(service_tickets) ->> 'scheduled_start_at'    AS scheduled_start_at,
   to_jsonb(service_tickets) ->> 'scheduled_end_at'      AS scheduled_end_at,
-  to_jsonb(service_tickets) ->> 'first_time_fix'        AS first_time_fix`;
+  to_jsonb(service_tickets) ->> 'first_time_fix'        AS first_time_fix,
+  to_jsonb(service_tickets) ->> 'contract_id'           AS contract_id,
+  to_jsonb(service_tickets) ->  'entitlement_resolution' AS entitlement_resolution`;
 
 export function ticketRowToApi(r: TicketRow, matrix?: SlaMatrix) {
   const priority = r.priority as TicketPriority;
@@ -113,6 +117,11 @@ export function ticketRowToApi(r: TicketRow, matrix?: SlaMatrix) {
         : r.first_time_fix === false || r.first_time_fix === 'false'
           ? false
           : null,
+    contractId: r.contract_id ?? null,
+    entitlementResolution:
+      r.entitlement_resolution && typeof r.entitlement_resolution === 'object'
+        ? (r.entitlement_resolution as Record<string, unknown>)
+        : null,
   };
 }
 export type ApiTicket = ReturnType<typeof ticketRowToApi>;

@@ -17,7 +17,7 @@
 
 import { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import Link from 'next/link';
-import { Headphones, Plus, AlertCircle, Clock, ChevronRight, Star, Send, Inbox, ExternalLink, ListTree, Users, Calendar, Smartphone } from 'lucide-react';
+import { Headphones, Plus, AlertCircle, Clock, ChevronRight, Star, Send, Inbox, ExternalLink, ListTree, Users, Calendar, Smartphone, ShieldCheck } from 'lucide-react';
 import { PageHeader } from '@/components/ui/page-theme';
 import SmartDataGrid, { type SmartDataGridColumn, type KpiTile, type BulkAction } from '@/components/ui/SmartDataGrid';
 import { TICKET_DEPARTMENTS, TICKET_PRIORITIES } from '@/types/service-tickets';
@@ -600,6 +600,12 @@ export default function ServiceTicketsHome() {
               className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 border border-cyan-500/30 px-3.5 py-2 text-xs font-semibold text-cyan-300 hover:bg-cyan-950/40 hover:border-cyan-500/60 transition-all shadow-sm"
             >
               <Users className="w-3.5 h-3.5 text-cyan-400" /> Technicians &amp; Teams
+            </Link>
+            <Link
+              href="/service-tickets/contracts"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 border border-indigo-500/30 px-3.5 py-2 text-xs font-semibold text-indigo-300 hover:bg-indigo-950/40 hover:border-indigo-500/60 transition-all shadow-sm"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-indigo-400" /> AMC &amp; Warranties
             </Link>
             <Link
               href="/service-tickets/sla"

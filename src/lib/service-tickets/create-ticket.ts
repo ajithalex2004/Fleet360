@@ -37,7 +37,9 @@ import {
   type TicketAutomationMeta,
 } from '@/lib/service-tickets/automation-engine';
 import { logAudit } from '@/lib/audit';
+import { bestEffortInTx } from '@/lib/db/best-effort';
 import { captureException } from '@/lib/sentry';
+import { recordContractUsage, resolveTicketEntitlement } from '@/lib/service-tickets/entitlements-db';
 import { FSM_REQUEST_COLS, TICKET_BASE_COLS, ticketRowToApi, type TicketRow } from './ticket-row';
 
 export interface CreateTicketBody {
@@ -353,6 +355,18 @@ export async function createServiceTicket(
     }
 
     if (fsm) {
+      // Auto-resolve AMC / Warranty entitlement in a savepoint so zero-downtime holds even pre-migration.
+      const resolvedEntitlement = await bestEffortInTx(tx, 'service-tickets.entitlement-resolve', () =>
+        resolveTicketEntitlement(tx, tenantId, {
+          customerId: fsm.customer.id,
+          customerSiteId: fsm.siteId,
+          assetId: fsm.assetId,
+          serviceTypeKey: ticketType,
+          usageCategory: effectivePriority === 'Critical' ? 'EMERGENCY' : 'REACTIVE',
+        }),
+      );
+      const finalEntitlementType = fsm.entitlement ?? resolvedEntitlement?.entitlementType ?? null;
+
       const [withFsm] = await tx.$queryRawUnsafe<TicketRow[]>(
         `UPDATE service_tickets
             SET customer_id = $3, customer_site_id = $4::uuid, asset_id = $5::uuid,
@@ -360,9 +374,46 @@ export async function createServiceTicket(
           WHERE id = $1::uuid AND tenant_id = $2
           RETURNING ${TICKET_BASE_COLS}, ${FSM_REQUEST_COLS}`,
         ticket.id, tenantId, fsm.customer.id, fsm.siteId, fsm.assetId,
-        fsm.channel, fsm.serviceNeededAt, fsm.entitlement,
+        fsm.channel, fsm.serviceNeededAt, finalEntitlementType,
       );
       if (withFsm) ticket = withFsm;
+
+      if (resolvedEntitlement) {
+        const linked = await bestEffortInTx(tx, 'service-tickets.entitlement-bind', async () => {
+          const histEntry = JSON.stringify([
+            {
+              status: effectiveStatus,
+              date: new Date().toISOString(),
+              actor: 'Entitlement Engine',
+              note: resolvedEntitlement.reason,
+            },
+          ]);
+          const [bound] = await tx.$queryRawUnsafe<TicketRow[]>(
+            `UPDATE service_tickets
+                SET contract_id = $3::uuid,
+                    entitlement_resolution = $4::jsonb,
+                    history = COALESCE(history, '[]'::jsonb) || $5::jsonb
+              WHERE id = $1::uuid AND tenant_id = $2
+              RETURNING ${TICKET_BASE_COLS}, ${FSM_REQUEST_COLS}`,
+            ticket.id,
+            tenantId,
+            resolvedEntitlement.contractId,
+            JSON.stringify(resolvedEntitlement),
+            histEntry,
+          );
+          if (resolvedEntitlement.covered && resolvedEntitlement.contractId) {
+            await recordContractUsage(tx, tenantId, {
+              contractId: resolvedEntitlement.contractId,
+              ticketId: ticket.id,
+              usageCategory: resolvedEntitlement.quotaCategory,
+              visitsConsumed: 1,
+              notes: `Auto-entitled on ticket ${readableId}`,
+            });
+          }
+          return bound ?? null;
+        });
+        if (linked) ticket = linked;
+      }
     }
 
     void logAudit({
