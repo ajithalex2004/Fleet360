@@ -1,0 +1,1607 @@
+'use client';
+
+/**
+ * /technician-app — Standalone Offline-First Technician Mobile PWA (PR 6)
+ *
+ * Sidebar-free mobile shell engineered for GCC field service technicians:
+ *  - True IndexedDB (`idb`) offline cache for visits, checklists, tasks & large camera photos/e-signatures
+ *  - Trilingual UI: English (LTR), Arabic (RTL), Urdu (RTL)
+ *  - 250 m GPS geofenced check-in with override reason modal & live GPS heartbeat
+ *  - Live camera QR / Barcode asset scanner (BarcodeDetector API + manual fallback)
+ *  - Mobile camera Before/After JPEG compression + Dual e-Sign FSR + Binary PDF & Customer Email
+ */
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import {
+  AlertTriangle,
+  Camera,
+  CheckCircle2,
+  Circle,
+  ClipboardCheck,
+  CloudOff,
+  Download,
+  ExternalLink,
+  FileSignature,
+  Globe,
+  Loader2,
+  Mail,
+  MapPin,
+  Moon,
+  Navigation,
+  Pause,
+  Play,
+  Plus,
+  QrCode,
+  Radio,
+  RefreshCw,
+  Send,
+  Smartphone,
+  Sun,
+  Trash2,
+  UploadCloud,
+  User,
+  Wifi,
+  WifiOff,
+  Wrench,
+  X,
+} from 'lucide-react';
+import {
+  REMEDY_CODES,
+  ROOT_CAUSE_CODES,
+  evaluateChecklistCompletion,
+  type ChecklistResponseItem,
+  type FsmChecklistRun,
+  type FsmChecklistTemplate,
+  type FsmServiceReport,
+  type FsmWorkTask,
+  type FsmWorkVisit,
+  type VisitStatus,
+} from '@/lib/service-tickets/dispatch';
+import type { FsmTechnician } from '@/lib/service-tickets/workforce';
+import {
+  buildNavigationDeepLink,
+  getTechDir,
+  getTechI18n,
+  statusLabelFor,
+  type TechAppLang,
+} from '@/lib/service-tickets/technician-app-i18n';
+import {
+  clearFailedOfflineMutations,
+  compressImageFileToJpegDataUrl,
+  createTechUuid,
+  enqueueOfflineMutation,
+  flushOfflineMutationQueue,
+  listOfflineMutations,
+  readOfflineSnapshot,
+  removeOfflineMutation,
+  saveOfflineSnapshot,
+  type TechOfflineMutation,
+} from '@/lib/service-tickets/technician-offline-store';
+import { SignaturePad } from '@/app/(app)/service-tickets/components/signature-pad';
+
+type BottomTab = 'jobs' | 'work' | 'sync' | 'profile';
+type JobFilter = 'active' | 'completed' | 'all';
+
+interface BarcodeDetectorLike {
+  detect(source: HTMLVideoElement): Promise<Array<{ rawValue?: string }>>;
+}
+
+interface VisitDetailSnapshot {
+  tasks: FsmWorkTask[];
+  runs: FsmChecklistRun[];
+  reports: FsmServiceReport[];
+  templates: FsmChecklistTemplate[];
+  scannedAssetTag: string;
+}
+
+const STATUS_PILL: Record<string, string> = {
+  SCHEDULED: 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/30',
+  DISPATCHED: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/30',
+  EN_ROUTE: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border-cyan-500/30',
+  ON_SITE: 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/30',
+  IN_PROGRESS: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30',
+  PAUSED: 'bg-orange-500/15 text-orange-700 dark:text-orange-300 border-orange-500/30',
+  COMPLETED: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30',
+  INCOMPLETE: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30',
+  CANCELLED: 'bg-slate-500/15 text-slate-600 dark:text-slate-400 border-slate-500/30',
+};
+
+const AVAILABILITY_OPTIONS = ['AVAILABLE', 'ON_JOB', 'EN_ROUTE', 'ON_BREAK', 'OFF_SHIFT'] as const;
+
+export default function StandaloneTechnicianMobileApp() {
+  const [lang, setLang] = useState<TechAppLang>('en');
+  const [darkMode, setDarkMode] = useState(true);
+  const [tab, setTab] = useState<BottomTab>('jobs');
+  const [jobFilter, setJobFilter] = useState<JobFilter>('active');
+  const [isOnline, setIsOnline] = useState(true);
+
+  const [technicians, setTechnicians] = useState<FsmTechnician[]>([]);
+  const [selectedTechId, setSelectedTechId] = useState('');
+  const [visits, setVisits] = useState<FsmWorkVisit[]>([]);
+  const [cachedAt, setCachedAt] = useState<string | null>(null);
+  const [selectedVisitId, setSelectedVisitId] = useState('');
+  const [loading, setLoading] = useState(true);
+
+  const [tasks, setTasks] = useState<FsmWorkTask[]>([]);
+  const [runs, setRuns] = useState<FsmChecklistRun[]>([]);
+  const [templates, setTemplates] = useState<FsmChecklistTemplate[]>([]);
+  const [reports, setReports] = useState<FsmServiceReport[]>([]);
+  const [scannedAssetTag, setScannedAssetTag] = useState('');
+
+  // Camera QR Scanner state
+  const [scanningQr, setScanningQr] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const scanTimerRef = useRef<number | null>(null);
+
+  // FSR form & photos
+  const [workPerformed, setWorkPerformed] = useState('');
+  const [rootCauseCode, setRootCauseCode] = useState<string>(ROOT_CAUSE_CODES[0]);
+  const [remedyCode, setRemedyCode] = useState<string>(REMEDY_CODES[0]);
+  const [recommendations, setRecommendations] = useState('');
+  const [beforePhotos, setBeforePhotos] = useState<string[]>([]);
+  const [afterPhotos, setAfterPhotos] = useState<string[]>([]);
+  const [signerName, setSignerName] = useState('');
+  const [signerTitle, setSignerTitle] = useState('');
+  const [customerSig, setCustomerSig] = useState<string | null>(null);
+  const [techSig, setTechSig] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  // Email FSR modal
+  const [emailModalReport, setEmailModalReport] = useState<FsmServiceReport | null>(null);
+  const [emailTo, setEmailTo] = useState('');
+  const [emailSending, setEmailSending] = useState(false);
+
+  // Geofence override modal
+  const [geoPrompt, setGeoPrompt] = useState<{
+    visit: FsmWorkVisit;
+    message: string;
+    lat: number;
+    lng: number;
+    reason: string;
+  } | null>(null);
+
+  // Offline queue & banner
+  const [queue, setQueue] = useState<TechOfflineMutation[]>([]);
+  const [syncing, setSyncing] = useState(false);
+  const [lastGps, setLastGps] = useState<{ lat: number; lng: number; at: string } | null>(null);
+  const [banner, setBanner] = useState<{ kind: 'ok' | 'warn' | 'err'; text: string } | null>(null);
+
+  const t = useMemo(() => getTechI18n(lang), [lang]);
+  const dir = useMemo(() => getTechDir(lang), [lang]);
+
+  // Restore saved preferences & IndexedDB queue on mount
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const savedLang = localStorage.getItem('fleet360_tech_lang') as TechAppLang | null;
+    if (savedLang && ['en', 'ar', 'ur'].includes(savedLang)) setLang(savedLang);
+    const savedTheme = localStorage.getItem('fleet360_tech_theme');
+    if (savedTheme === 'light') setDarkMode(false);
+    setIsOnline(navigator.onLine);
+    void listOfflineMutations().then(setQueue);
+
+    const onUp = () => setIsOnline(true);
+    const onDown = () => setIsOnline(false);
+    window.addEventListener('online', onUp);
+    window.addEventListener('offline', onDown);
+    return () => {
+      window.removeEventListener('online', onUp);
+      window.removeEventListener('offline', onDown);
+    };
+  }, []);
+
+  const changeLang = (next: TechAppLang) => {
+    setLang(next);
+    if (typeof window !== 'undefined') localStorage.setItem('fleet360_tech_lang', next);
+  };
+
+  const toggleTheme = () => {
+    setDarkMode((prev) => {
+      const next = !prev;
+      if (typeof window !== 'undefined') localStorage.setItem('fleet360_tech_theme', next ? 'dark' : 'light');
+      return next;
+    });
+  };
+
+  // Load technician roster (with IndexedDB offline cache)
+  const loadRoster = useCallback(async () => {
+    try {
+      const res = await fetch('/api/service-tickets/technicians?activeOnly=true', { cache: 'no-store' });
+      if (res.ok) {
+        const json = await res.json();
+        const list: FsmTechnician[] = Array.isArray(json.technicians) ? json.technicians : [];
+        setTechnicians(list);
+        await saveOfflineSnapshot('technicians', list);
+        if (list.length > 0) {
+          setSelectedTechId((prev) => prev || list[0].id);
+        }
+        return;
+      }
+    } catch {
+      // Fallback to IndexedDB cache
+    }
+    const cached = await readOfflineSnapshot<FsmTechnician[]>('technicians');
+    if (cached?.data?.length) {
+      setTechnicians(cached.data);
+      setSelectedTechId((prev) => prev || cached.data[0].id);
+    }
+  }, []);
+
+  // Load assigned visits for technician (with IndexedDB offline cache)
+  const loadVisits = useCallback(async () => {
+    setLoading(true);
+    const cacheKey = `visits:${selectedTechId || 'all'}`;
+    try {
+      const url = selectedTechId
+        ? `/api/service-tickets/visits?technicianId=${encodeURIComponent(selectedTechId)}`
+        : '/api/service-tickets/visits';
+      const res = await fetch(url, { cache: 'no-store' });
+      if (res.ok) {
+        const json = await res.json();
+        const list: FsmWorkVisit[] = Array.isArray(json.visits) ? json.visits : [];
+        setVisits(list);
+        const snap = await saveOfflineSnapshot(cacheKey, list);
+        setCachedAt(snap.cachedAt);
+        if (list.length > 0) {
+          setSelectedVisitId((prev) => (prev && list.some((v) => v.id === prev) ? prev : list[0].id));
+        }
+        return;
+      }
+    } catch {
+      // Offline — read IndexedDB snapshot
+    } finally {
+      setLoading(false);
+    }
+    const cached = await readOfflineSnapshot<FsmWorkVisit[]>(cacheKey);
+    if (cached) {
+      setVisits(cached.data);
+      setCachedAt(cached.cachedAt);
+      if (cached.data.length > 0) {
+        setSelectedVisitId((prev) => (prev && cached.data.some((v) => v.id === prev) ? prev : cached.data[0].id));
+      }
+    }
+  }, [selectedTechId]);
+
+  useEffect(() => {
+    void loadRoster();
+  }, [loadRoster]);
+
+  useEffect(() => {
+    void loadVisits();
+  }, [loadVisits]);
+
+  const selectedVisit = useMemo(
+    () => visits.find((v) => v.id === selectedVisitId) ?? visits[0] ?? null,
+    [visits, selectedVisitId]
+  );
+
+  // Load active visit workspace details (tasks, checklists, templates, FSRs) with IndexedDB cache
+  const loadVisitDetails = useCallback(async () => {
+    if (!selectedVisit) return;
+    const cacheKey = `visit-detail:${selectedVisit.id}`;
+    try {
+      const [detailRes, tplRes] = await Promise.all([
+        fetch(`/api/service-tickets/visits/${selectedVisit.id}`, { cache: 'no-store' }).then((r) =>
+          r.ok ? r.json() : null
+        ),
+        fetch(
+          `/api/service-tickets/checklists/templates?serviceTypeKey=${encodeURIComponent(selectedVisit.ticketType)}`,
+          { cache: 'no-store' }
+        ).then((r) => (r.ok ? r.json() : { templates: [] })),
+      ]);
+      if (detailRes) {
+        const snap: VisitDetailSnapshot = {
+          tasks: Array.isArray(detailRes.tasks) ? detailRes.tasks : [],
+          runs: Array.isArray(detailRes.checklists) ? detailRes.checklists : [],
+          reports: Array.isArray(detailRes.reports) ? detailRes.reports : [],
+          templates: Array.isArray(tplRes.templates) ? tplRes.templates : [],
+          scannedAssetTag: detailRes.visit?.scannedAssetTag ?? '',
+        };
+        setTasks(snap.tasks);
+        setRuns(snap.runs);
+        setReports(snap.reports);
+        setTemplates(snap.templates);
+        setScannedAssetTag(snap.scannedAssetTag);
+        await saveOfflineSnapshot(cacheKey, snap);
+        return;
+      }
+    } catch {
+      // Offline fallback
+    }
+    const cached = await readOfflineSnapshot<VisitDetailSnapshot>(cacheKey);
+    if (cached?.data) {
+      setTasks(cached.data.tasks);
+      setRuns(cached.data.runs);
+      setReports(cached.data.reports);
+      setTemplates(cached.data.templates);
+      setScannedAssetTag(cached.data.scannedAssetTag);
+    }
+  }, [selectedVisit]);
+
+  useEffect(() => {
+    void loadVisitDetails();
+  }, [loadVisitDetails]);
+
+  // Flush IndexedDB offline queue on demand or auto-reconnect
+  const handleSyncQueue = useCallback(
+    async (includeFailed = false) => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setBanner({ kind: 'warn', text: t.offline });
+        return;
+      }
+      setSyncing(true);
+      try {
+        const res = await flushOfflineMutationQueue({ includeFailed });
+        setQueue(res.remaining);
+        if (res.syncedCount > 0) {
+          setBanner({
+            kind: 'ok',
+            text: `Synced ${res.syncedCount} offline update(s)${res.failedCount ? ` (${res.failedCount} need review)` : ''}.`,
+          });
+          await loadVisits();
+          await loadVisitDetails();
+        } else if (res.failedCount > 0) {
+          setBanner({ kind: 'err', text: `${res.failedCount} queued action(s) rejected by server.` });
+        }
+      } finally {
+        setSyncing(false);
+      }
+    },
+    [loadVisits, loadVisitDetails, t.offline]
+  );
+
+  useEffect(() => {
+    if (isOnline && queue.some((q) => q.status === 'PENDING')) {
+      void handleSyncQueue(false);
+    }
+  }, [isOnline, queue, handleSyncQueue]);
+
+  // Capture GPS coordinates (real device GPS with fallback to site coords)
+  const captureCoords = async (fallbackLat?: number | null, fallbackLng?: number | null) => {
+    if (typeof navigator !== 'undefined' && navigator.geolocation) {
+      try {
+        const pos = await new Promise<GeolocationPosition>((resolve, reject) =>
+          navigator.geolocation.getCurrentPosition(resolve, reject, {
+            enableHighAccuracy: true,
+            timeout: 5000,
+          })
+        );
+        return {
+          latitude: pos.coords.latitude,
+          longitude: pos.coords.longitude,
+          accuracyM: Math.round(pos.coords.accuracy),
+        };
+      } catch {
+        // Fallback when permission denied on desktop
+      }
+    }
+    return {
+      latitude: fallbackLat ?? 25.2048,
+      longitude: fallbackLng ?? 55.2708,
+      accuracyM: 25,
+    };
+  };
+
+  // Generic offline-capable mutation runner
+  const sendOrQueue = async (opts: {
+    label: string;
+    endpoint: string;
+    method: 'POST' | 'PATCH';
+    body: Record<string, unknown>;
+    onSuccess?: (json: Record<string, unknown>) => Promise<void> | void;
+    onConflict?: (json: Record<string, unknown>) => void;
+  }) => {
+    const idempotencyKey = createTechUuid();
+    if (!isOnline) {
+      await enqueueOfflineMutation({
+        label: opts.label,
+        endpoint: opts.endpoint,
+        method: opts.method,
+        body: opts.body,
+        idempotencyKey,
+      });
+      setQueue(await listOfflineMutations());
+      setBanner({ kind: 'warn', text: t.queueQueuedNotice });
+      return;
+    }
+
+    try {
+      const res = await fetch(opts.endpoint, {
+        method: opts.method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...opts.body, idempotencyKey }),
+      });
+      const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      if (res.status === 409 && opts.onConflict) {
+        opts.onConflict(json);
+        return;
+      }
+      if (!res.ok) {
+        setBanner({ kind: 'err', text: String(json.error || `HTTP ${res.status}`) });
+        return;
+      }
+      if (opts.onSuccess) await opts.onSuccess(json);
+    } catch {
+      await enqueueOfflineMutation({
+        label: opts.label,
+        endpoint: opts.endpoint,
+        method: opts.method,
+        body: opts.body,
+        idempotencyKey,
+      });
+      setQueue(await listOfflineMutations());
+      setBanner({ kind: 'warn', text: t.queueQueuedNotice });
+    }
+  };
+
+  // Visit state transition (with 250m geofence override handling)
+  const runVisitTransition = async (
+    visit: FsmWorkVisit,
+    nextStatus: VisitStatus,
+    extra?: { geofenceOverrideReason?: string; latitude?: number; longitude?: number }
+  ) => {
+    setSubmitting(true);
+    setBanner(null);
+    try {
+      const coords =
+        extra?.latitude !== undefined && extra?.longitude !== undefined
+          ? { latitude: extra.latitude, longitude: extra.longitude, accuracyM: 20 }
+          : await captureCoords(visit.siteLat, visit.siteLng);
+
+      await sendOrQueue({
+        label: `${visit.ticketReadableId ?? 'Visit'} → ${nextStatus}`,
+        endpoint: `/api/service-tickets/visits/${visit.id}/transition`,
+        method: 'POST',
+        body: {
+          status: nextStatus,
+          technicianId: selectedTechId || undefined,
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+          accuracyM: coords.accuracyM,
+          scannedAssetTag: scannedAssetTag.trim() || undefined,
+          geofenceOverrideReason: extra?.geofenceOverrideReason,
+        },
+        onConflict: (json) => {
+          setGeoPrompt({
+            visit,
+            message: String(json.error || 'Location is outside the 250 m site geofence.'),
+            lat: coords.latitude,
+            lng: coords.longitude,
+            reason: '',
+          });
+        },
+        onSuccess: async () => {
+          setBanner({ kind: 'ok', text: `${visit.ticketReadableId ?? 'Visit'} → ${statusLabelFor(nextStatus, t)}` });
+          await loadVisits();
+          await loadVisitDetails();
+        },
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // Live camera QR / Barcode scanner using BarcodeDetector (graceful fallback)
+  const stopQrScanner = useCallback(() => {
+    if (scanTimerRef.current) {
+      window.clearInterval(scanTimerRef.current);
+      scanTimerRef.current = null;
+    }
+    if (streamRef.current) {
+      for (const track of streamRef.current.getTracks()) track.stop();
+      streamRef.current = null;
+    }
+    setScanningQr(false);
+  }, []);
+
+  useEffect(() => () => stopQrScanner(), [stopQrScanner]);
+
+  const startQrScanner = async () => {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setBanner({ kind: 'warn', text: 'Camera unavailable in this browser — enter asset tag manually.' });
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment' },
+      });
+      streamRef.current = stream;
+      setScanningQr(true);
+      window.setTimeout(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          void videoRef.current.play();
+        }
+      }, 60);
+
+      const DetectorCtor = (window as unknown as { BarcodeDetector?: new (opts: { formats: string[] }) => BarcodeDetectorLike })
+        .BarcodeDetector;
+      if (DetectorCtor) {
+        const detector = new DetectorCtor({ formats: ['qr_code', 'code_128', 'code_39', 'ean_13'] });
+        scanTimerRef.current = window.setInterval(async () => {
+          if (!videoRef.current || videoRef.current.readyState < 2) return;
+          try {
+            const codes = await detector.detect(videoRef.current);
+            const raw = codes[0]?.rawValue?.trim();
+            if (raw) {
+              setScannedAssetTag(raw);
+              stopQrScanner();
+              setBanner({ kind: 'ok', text: `Scanned asset tag: ${raw}` });
+            }
+          } catch {
+            // keep scanning
+          }
+        }, 450);
+      }
+    } catch {
+      setBanner({ kind: 'warn', text: 'Camera permission denied — type asset tag manually.' });
+      stopQrScanner();
+    }
+  };
+
+  // Toggle sub-task completion
+  const handleToggleTask = async (task: FsmWorkTask) => {
+    const nextStatus = task.status === 'COMPLETED' ? 'OPEN' : 'COMPLETED';
+    setTasks((prev) => prev.map((tk) => (tk.id === task.id ? { ...tk, status: nextStatus } : tk)));
+    await sendOrQueue({
+      label: `Task "${task.title}" → ${nextStatus}`,
+      endpoint: '/api/service-tickets/tasks',
+      method: 'PATCH',
+      body: { id: task.id, status: nextStatus },
+      onSuccess: () => void loadVisitDetails(),
+    });
+  };
+
+  // Start / update checklist run
+  const handleStartChecklist = async (templateId: string) => {
+    if (!selectedVisit) return;
+    await sendOrQueue({
+      label: 'Start SOP Checklist',
+      endpoint: '/api/service-tickets/checklists/runs',
+      method: 'POST',
+      body: {
+        ticketId: selectedVisit.ticketId,
+        visitId: selectedVisit.id,
+        templateId,
+      },
+      onSuccess: () => void loadVisitDetails(),
+    });
+  };
+
+  const handleUpdateChecklistItem = async (
+    run: FsmChecklistRun,
+    itemId: string,
+    value: boolean | string | number
+  ) => {
+    const updatedResponses: ChecklistResponseItem[] = run.responses.map((r) =>
+      r.itemId === itemId ? { ...r, value } : r
+    );
+    const evalSummary = evaluateChecklistCompletion(updatedResponses);
+    setRuns((prev) =>
+      prev.map((r) => (r.id === run.id ? { ...r, responses: updatedResponses, status: evalSummary.status } : r))
+    );
+    await sendOrQueue({
+      label: `Checklist "${run.templateName}"`,
+      endpoint: '/api/service-tickets/checklists/runs',
+      method: 'POST',
+      body: {
+        id: run.id,
+        ticketId: run.ticketId,
+        visitId: run.visitId,
+        responses: updatedResponses,
+        completedBy: selectedTechId || undefined,
+      },
+    });
+  };
+
+  // Mobile camera Before/After compressed JPEG capture
+  const handlePhotoCapture = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    kind: 'before' | 'after'
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await compressImageFileToJpegDataUrl(file, 1024, 0.72);
+      if (kind === 'before') setBeforePhotos((prev) => [...prev.slice(0, 5), dataUrl]);
+      else setAfterPhotos((prev) => [...prev.slice(0, 5), dataUrl]);
+    } catch {
+      setBanner({ kind: 'err', text: 'Could not read captured photo.' });
+    }
+  };
+
+  // Submit dual e-Sign FSR (offline-capable!)
+  const handleSubmitFsr = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedVisit || !workPerformed.trim()) return;
+    setSubmitting(true);
+    setBanner(null);
+    try {
+      await sendOrQueue({
+        label: `Sign & Submit FSR (${selectedVisit.ticketReadableId ?? 'Visit'})`,
+        endpoint: '/api/service-tickets/service-reports',
+        method: 'POST',
+        body: {
+          ticketId: selectedVisit.ticketId,
+          visitId: selectedVisit.id,
+          workPerformed: workPerformed.trim(),
+          rootCauseCode,
+          remedyCode,
+          recommendations: recommendations.trim() || undefined,
+          beforePhotoUrls: beforePhotos,
+          afterPhotoUrls: afterPhotos,
+          customerSignerName: signerName.trim() || undefined,
+          customerSignerTitle: signerTitle.trim() || undefined,
+          customerSignatureUrl: customerSig ?? undefined,
+          technicianSignatureUrl: techSig ?? undefined,
+          completeVisit: true,
+        },
+        onSuccess: async () => {
+          setBanner({ kind: 'ok', text: 'Field Service Report signed & saved!' });
+          setWorkPerformed('');
+          setRecommendations('');
+          setBeforePhotos([]);
+          setAfterPhotos([]);
+          setSignerName('');
+          setSignerTitle('');
+          setCustomerSig(null);
+          setTechSig(null);
+          await loadVisits();
+          await loadVisitDetails();
+        },
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // Send live GPS heartbeat / availability update
+  const handleGpsHeartbeat = async (availabilityStatus?: string) => {
+    if (!selectedTechId) return;
+    const coords = await captureCoords(selectedVisit?.siteLat, selectedVisit?.siteLng);
+    setLastGps({ lat: coords.latitude, lng: coords.longitude, at: new Date().toISOString() });
+    await sendOrQueue({
+      label: availabilityStatus ? `Status → ${availabilityStatus}` : 'Live GPS Heartbeat',
+      endpoint: '/api/service-tickets/technicians/location',
+      method: 'POST',
+      body: {
+        technicianId: selectedTechId,
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+        accuracyM: coords.accuracyM,
+        availabilityStatus,
+      },
+      onSuccess: async () => {
+        setBanner({
+          kind: 'ok',
+          text: availabilityStatus
+            ? `Status updated to ${availabilityStatus}`
+            : `GPS synced (${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)})`,
+        });
+        await loadRoster();
+      },
+    });
+  };
+
+  // Email FSR PDF from mobile
+  const handleEmailFsr = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!emailModalReport || !emailTo.trim()) return;
+    setEmailSending(true);
+    try {
+      const res = await fetch(`/api/service-tickets/service-reports/${emailModalReport.id}/email`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ recipients: emailTo, lang: lang === 'ar' ? 'ar' : 'en' }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
+      setBanner({
+        kind: json.sent ? 'ok' : 'warn',
+        text: json.sent
+          ? `Emailed ${emailModalReport.reportNumber}.pdf to ${emailTo}`
+          : `PDF ready — email transport returned "${json.reason || 'not_configured'}".`,
+      });
+      setEmailModalReport(null);
+      setEmailTo('');
+      await loadVisitDetails();
+    } catch (err) {
+      setBanner({ kind: 'err', text: err instanceof Error ? err.message : 'Email failed' });
+    } finally {
+      setEmailSending(false);
+    }
+  };
+
+  const filteredVisits = useMemo(() => {
+    return visits.filter((v) => {
+      if (jobFilter === 'completed') return v.status === 'COMPLETED';
+      if (jobFilter === 'active') return v.status !== 'COMPLETED' && v.status !== 'CANCELLED';
+      return true;
+    });
+  }, [visits, jobFilter]);
+
+  const activeTech = technicians.find((tc) => tc.id === selectedTechId) ?? null;
+
+  const nextActionFor = (v: FsmWorkVisit): { status: VisitStatus; label: string; color: string } | null => {
+    switch (v.status) {
+      case 'SCHEDULED':
+      case 'DISPATCHED':
+        return { status: 'EN_ROUTE', label: t.startTravel, color: 'bg-cyan-600 hover:bg-cyan-500' };
+      case 'EN_ROUTE':
+        return { status: 'ON_SITE', label: t.arriveOnSite, color: 'bg-sky-600 hover:bg-sky-500' };
+      case 'ON_SITE':
+        return { status: 'IN_PROGRESS', label: t.startWork, color: 'bg-emerald-600 hover:bg-emerald-500' };
+      case 'PAUSED':
+        return { status: 'IN_PROGRESS', label: t.resumeWork, color: 'bg-emerald-600 hover:bg-emerald-500' };
+      case 'IN_PROGRESS':
+        return { status: 'COMPLETED', label: t.completeJob, color: 'bg-emerald-600 hover:bg-emerald-500' };
+      default:
+        return null;
+    }
+  };
+
+  return (
+    <div className={darkMode ? 'dark' : ''} dir={dir}>
+      <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-24">
+        {/* Compact Mobile Sticky Header */}
+        <header className="sticky top-0 z-30 backdrop-blur-md bg-white/90 dark:bg-slate-900/90 border-b border-slate-200 dark:border-slate-800 px-4 py-3">
+          <div className="max-w-lg mx-auto flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-600 to-teal-600 flex items-center justify-center text-white shadow-sm shrink-0">
+                <Wrench className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <h1 className="text-sm font-bold leading-tight truncate">{t.appTitle}</h1>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                  {activeTech ? `${activeTech.fullName} · ${activeTech.employeeCode}` : t.appSubtitle}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setTab('sync')}
+                className={`px-2 py-1 rounded-full text-[10px] font-bold inline-flex items-center gap-1 border ${
+                  isOnline
+                    ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                    : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/40'
+                }`}
+              >
+                {isOnline ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
+                <span>{isOnline ? t.online : t.offline}</span>
+                {queue.length > 0 && (
+                  <span className="ml-0.5 px-1.5 rounded-full bg-amber-500 text-white text-[9px]">
+                    {queue.length}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => changeLang(lang === 'en' ? 'ar' : lang === 'ar' ? 'ur' : 'en')}
+                className="px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-700 text-[10px] font-bold uppercase"
+                title="Switch Language (EN / AR / UR)"
+              >
+                {lang}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void loadVisits()}
+                className="p-1.5 rounded-lg border border-slate-300 dark:border-slate-700"
+                title="Refresh"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
+          </div>
+        </header>
+
+        {/* Main Mobile Viewport */}
+        <main className="max-w-lg mx-auto px-4 pt-4 space-y-4">
+          {banner && (
+            <div
+              className={`rounded-xl border px-3.5 py-2.5 text-xs flex items-center justify-between gap-2 ${
+                banner.kind === 'ok'
+                  ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                  : banner.kind === 'warn'
+                    ? 'bg-amber-500/10 border-amber-500/30 text-amber-700 dark:text-amber-300'
+                    : 'bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300'
+              }`}
+            >
+              <span>{banner.text}</span>
+              <button type="button" onClick={() => setBanner(null)}>
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* ── TAB 1: MY JOBS ───────────────────────────────────────────── */}
+          {tab === 'jobs' && (
+            <div className="space-y-3">
+              {/* Technician selector + Filter pills */}
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                    {t.selectTechnician}
+                  </label>
+                  {cachedAt && (
+                    <span className="text-[10px] text-slate-400 tabular-nums">
+                      {t.cachedSnapshot}: {cachedAt.slice(11, 16)} UTC
+                    </span>
+                  )}
+                </div>
+                <select
+                  value={selectedTechId}
+                  onChange={(e) => setSelectedTechId(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-semibold"
+                >
+                  {technicians.length === 0 && <option value="">All Technicians</option>}
+                  {technicians.map((tc) => (
+                    <option key={tc.id} value={tc.id}>
+                      {tc.fullName} ({tc.employeeCode}) — {tc.availabilityStatus}
+                    </option>
+                  ))}
+                </select>
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  {([
+                    { key: 'active', label: t.filterActive },
+                    { key: 'completed', label: t.filterCompleted },
+                    { key: 'all', label: t.filterAll },
+                  ] as const).map((f) => (
+                    <button
+                      key={f.key}
+                      type="button"
+                      onClick={() => setJobFilter(f.key)}
+                      className={`py-1.5 rounded-xl text-xs font-semibold transition-colors ${
+                        jobFilter === f.key
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {filteredVisits.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-800 p-8 text-center space-y-1.5">
+                  <Smartphone className="w-8 h-8 text-slate-400 mx-auto" />
+                  <div className="text-sm font-bold">{t.noJobsTitle}</div>
+                  <p className="text-xs text-slate-500">{t.noJobsHint}</p>
+                </div>
+              ) : (
+                filteredVisits.map((v) => {
+                  const navUrl = buildNavigationDeepLink({
+                    lat: v.siteLat,
+                    lng: v.siteLng,
+                    address: v.siteAddress || v.siteName,
+                  });
+                  const nextAction = nextActionFor(v);
+                  return (
+                    <div
+                      key={v.id}
+                      className={`rounded-2xl border p-4 bg-white dark:bg-slate-900 space-y-3 shadow-sm ${
+                        selectedVisit?.id === v.id
+                          ? 'border-emerald-500 ring-1 ring-emerald-500/30'
+                          : 'border-slate-200 dark:border-slate-800'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                            <span>{v.ticketReadableId ?? v.ticketId.slice(0, 8)}</span>
+                            <span className="text-slate-400">· #{v.visitNumber}</span>
+                            <span className="text-rose-500 font-sans">{v.ticketPriority}</span>
+                          </div>
+                          <h2 className="text-sm font-bold mt-0.5 leading-snug">{v.ticketTitle}</h2>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${
+                            STATUS_PILL[v.status] ?? STATUS_PILL.SCHEDULED
+                          }`}
+                        >
+                          {statusLabelFor(v.status, t)}
+                        </span>
+                      </div>
+
+                      <div className="text-xs text-slate-600 dark:text-slate-400 space-y-1">
+                        {(v.siteName || v.siteAddress) && (
+                          <div className="flex items-start gap-1.5">
+                            <MapPin className="w-3.5 h-3.5 text-emerald-500 shrink-0 mt-0.5" />
+                            <span>{[v.siteName, v.siteAddress].filter(Boolean).join(' — ')}</span>
+                          </div>
+                        )}
+                        <div className="text-[11px] tabular-nums text-slate-500">
+                          {v.scheduledStartAt.slice(0, 16).replace('T', ' ')} → {v.scheduledEndAt.slice(11, 16)}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        {nextAction && (
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => void runVisitTransition(v, nextAction.status)}
+                            className={`flex-1 py-2.5 px-3 rounded-xl text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 ${nextAction.color} disabled:opacity-50`}
+                          >
+                            <Play className="w-3.5 h-3.5" /> {nextAction.label}
+                          </button>
+                        )}
+                        {v.status === 'IN_PROGRESS' && (
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => void runVisitTransition(v, 'PAUSED')}
+                            className="py-2.5 px-3 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold inline-flex items-center gap-1"
+                          >
+                            <Pause className="w-3.5 h-3.5" /> {t.pauseWork}
+                          </button>
+                        )}
+                        {navUrl && (
+                          <a
+                            href={navUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="py-2.5 px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1"
+                          >
+                            <Navigation className="w-3.5 h-3.5 text-sky-500" /> {t.navigate}
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedVisitId(v.id);
+                            setTab('work');
+                          }}
+                          className="py-2.5 px-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs font-bold"
+                        >
+                          {t.openJob}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+
+          {/* ── TAB 2: ACTIVE JOB WORKSPACE ──────────────────────────────── */}
+          {tab === 'work' && (
+            <div className="space-y-4">
+              {!selectedVisit ? (
+                <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-800 p-8 text-center text-xs text-slate-500">
+                  {t.noActiveJobHint}
+                </div>
+              ) : (
+                <>
+                  {/* Active Visit Banner */}
+                  <div className="rounded-2xl bg-gradient-to-br from-emerald-700 to-teal-800 text-white p-4 space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] opacity-90">
+                      <span className="font-mono font-bold">
+                        {selectedVisit.ticketReadableId ?? selectedVisit.ticketId.slice(0, 8)} · Visit #
+                        {selectedVisit.visitNumber}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-white/20 font-bold text-[10px]">
+                        {statusLabelFor(selectedVisit.status, t)}
+                      </span>
+                    </div>
+                    <h2 className="text-base font-bold">{selectedVisit.ticketTitle}</h2>
+                    {selectedVisit.siteName && (
+                      <p className="text-xs opacity-90 flex items-center gap-1">
+                        <MapPin className="w-3.5 h-3.5" /> {selectedVisit.siteName}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* QR / Barcode Asset Verification */}
+                  <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-xs font-bold flex items-center gap-1.5">
+                        <QrCode className="w-4 h-4 text-emerald-500" /> {t.assetScanTitle}
+                      </h3>
+                      <button
+                        type="button"
+                        onClick={() => (scanningQr ? stopQrScanner() : void startQrScanner())}
+                        className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                      >
+                        <Camera className="w-3.5 h-3.5" /> {scanningQr ? t.stopCamera : t.scanQrCamera}
+                      </button>
+                    </div>
+                    {scanningQr && (
+                      <div className="rounded-xl overflow-hidden border border-indigo-500/40 bg-black">
+                        <video ref={videoRef} playsInline muted className="w-full h-44 object-cover" />
+                      </div>
+                    )}
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={scannedAssetTag}
+                        onChange={(e) => setScannedAssetTag(e.target.value)}
+                        placeholder={t.assetTagPlaceholder}
+                        className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-mono"
+                      />
+                    </div>
+                  </section>
+
+                  {/* Sub-Tasks */}
+                  <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-2.5">
+                    <h3 className="text-xs font-bold">{t.subTasksTitle} ({tasks.length})</h3>
+                    {tasks.length === 0 ? (
+                      <p className="text-xs text-slate-500">{t.noSubTasks}</p>
+                    ) : (
+                      tasks.map((tk) => (
+                        <button
+                          key={tk.id}
+                          type="button"
+                          onClick={() => void handleToggleTask(tk)}
+                          className="w-full flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 text-left text-xs"
+                        >
+                          {tk.status === 'COMPLETED' ? (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                          ) : (
+                            <Circle className="w-4 h-4 text-slate-400 shrink-0" />
+                          )}
+                          <span className={tk.status === 'COMPLETED' ? 'line-through text-slate-400' : 'font-medium'}>
+                            {tk.title}
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </section>
+
+                  {/* Digital Checklists */}
+                  <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
+                    <h3 className="text-xs font-bold flex items-center gap-1.5">
+                      <ClipboardCheck className="w-4 h-4 text-indigo-500" /> {t.checklistsTitle}
+                    </h3>
+                    {templates.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {templates.map((tpl) => (
+                          <button
+                            key={tpl.id}
+                            type="button"
+                            onClick={() => void handleStartChecklist(tpl.id)}
+                            className="px-2.5 py-1.5 rounded-lg border border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 text-[11px] font-semibold inline-flex items-center gap-1"
+                          >
+                            <Plus className="w-3 h-3" /> {tpl.name}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {runs.map((run) => {
+                      const summary = evaluateChecklistCompletion(run.responses);
+                      return (
+                        <div
+                          key={run.id}
+                          className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3 space-y-2.5"
+                        >
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-bold">{run.templateName}</span>
+                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-600 dark:text-indigo-300">
+                              {run.status} ({summary.answeredCount}/{summary.totalCount})
+                            </span>
+                          </div>
+                          {run.responses.map((item) => (
+                            <div key={item.itemId} className="space-y-1.5 border-t border-slate-200 dark:border-slate-800 pt-2">
+                              <div className="text-xs font-medium">{item.label}</div>
+                              {item.type === 'BOOL' ? (
+                                <div className="grid grid-cols-2 gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleUpdateChecklistItem(run, item.itemId, true)}
+                                    className={`py-2 rounded-lg text-xs font-bold border ${
+                                      item.value === true
+                                        ? 'bg-emerald-600 text-white border-emerald-600'
+                                        : 'border-slate-300 dark:border-slate-700'
+                                    }`}
+                                  >
+                                    {t.passYes}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleUpdateChecklistItem(run, item.itemId, false)}
+                                    className={`py-2 rounded-lg text-xs font-bold border ${
+                                      item.value === false
+                                        ? 'bg-rose-600 text-white border-rose-600'
+                                        : 'border-slate-300 dark:border-slate-700'
+                                    }`}
+                                  >
+                                    {t.failNo}
+                                  </button>
+                                </div>
+                              ) : (
+                                <input
+                                  type={item.type === 'NUMBER' ? 'number' : 'text'}
+                                  value={item.value !== null && item.value !== undefined ? String(item.value) : ''}
+                                  onChange={(e) =>
+                                    void handleUpdateChecklistItem(
+                                      run,
+                                      item.itemId,
+                                      item.type === 'NUMBER' ? Number(e.target.value) : e.target.value
+                                    )
+                                  }
+                                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs"
+                                />
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    })}
+                  </section>
+
+                  {/* Before / After Compressed Camera Photos */}
+                  <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
+                    <h3 className="text-xs font-bold flex items-center gap-1.5">
+                      <Camera className="w-4 h-4 text-sky-500" /> {t.photosTitle}
+                    </h3>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="cursor-pointer py-2.5 px-3 rounded-xl border border-dashed border-sky-500/50 bg-sky-500/10 text-sky-700 dark:text-sky-300 text-xs font-bold text-center">
+                        {t.addBeforePhoto}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          capture="environment"
+                          className="hidden"
+                          onChange={(e) => void handlePhotoCapture(e, 'before')}
+                        />
+                      </label>
+                      <label className="cursor-pointer py-2.5 px-3 rounded-xl border border-dashed border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs font-bold text-center">
+                        {t.addAfterPhoto}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          capture="environment"
+                          className="hidden"
+                          onChange={(e) => void handlePhotoCapture(e, 'after')}
+                        />
+                      </label>
+                    </div>
+                    {(beforePhotos.length > 0 || afterPhotos.length > 0) && (
+                      <div className="grid grid-cols-3 gap-2">
+                        {beforePhotos.map((src, i) => (
+                          <div key={`b-${i}`} className="relative rounded-lg overflow-hidden border border-slate-300 dark:border-slate-700">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={src} alt={`Before ${i + 1}`} className="w-full h-20 object-cover" />
+                            <button
+                              type="button"
+                              onClick={() => setBeforePhotos((p) => p.filter((_, idx) => idx !== i))}
+                              className="absolute top-1 right-1 p-0.5 rounded bg-black/70 text-white"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ))}
+                        {afterPhotos.map((src, i) => (
+                          <div key={`a-${i}`} className="relative rounded-lg overflow-hidden border border-emerald-500/50">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={src} alt={`After ${i + 1}`} className="w-full h-20 object-cover" />
+                            <button
+                              type="button"
+                              onClick={() => setAfterPhotos((p) => p.filter((_, idx) => idx !== i))}
+                              className="absolute top-1 right-1 p-0.5 rounded bg-black/70 text-white"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
+                  {/* e-Sign Field Service Report (FSR) */}
+                  <form
+                    onSubmit={handleSubmitFsr}
+                    className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3"
+                  >
+                    <h3 className="text-xs font-bold flex items-center gap-1.5">
+                      <FileSignature className="w-4 h-4 text-emerald-500" /> {t.fsrTitle}
+                    </h3>
+
+                    <div className="space-y-2.5 text-xs">
+                      <div>
+                        <label className="block font-semibold mb-1">{t.workPerformedLabel}</label>
+                        <textarea
+                          rows={3}
+                          value={workPerformed}
+                          onChange={(e) => setWorkPerformed(e.target.value)}
+                          placeholder={t.workPerformedPlaceholder}
+                          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2"
+                          required
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block font-semibold mb-1">{t.rootCauseLabel}</label>
+                          <select
+                            value={rootCauseCode}
+                            onChange={(e) => setRootCauseCode(e.target.value)}
+                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2 py-2"
+                          >
+                            {ROOT_CAUSE_CODES.map((c) => (
+                              <option key={c} value={c}>{c.replace(/_/g, ' ')}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block font-semibold mb-1">{t.remedyLabel}</label>
+                          <select
+                            value={remedyCode}
+                            onChange={(e) => setRemedyCode(e.target.value)}
+                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2 py-2"
+                          >
+                            {REMEDY_CODES.map((c) => (
+                              <option key={c} value={c}>{c.replace(/_/g, ' ')}</option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          value={signerName}
+                          onChange={(e) => setSignerName(e.target.value)}
+                          placeholder={t.customerNameLabel}
+                          className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2"
+                        />
+                        <input
+                          type="text"
+                          value={signerTitle}
+                          onChange={(e) => setSignerTitle(e.target.value)}
+                          placeholder={t.customerTitleLabel}
+                          className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2"
+                        />
+                      </div>
+
+                      <SignaturePad label={t.customerSignature} value={customerSig} onChange={setCustomerSig} />
+                      <SignaturePad label={t.technicianSignature} value={techSig} onChange={setTechSig} />
+
+                      <button
+                        type="submit"
+                        disabled={submitting}
+                        className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50"
+                      >
+                        {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileSignature className="w-4 h-4" />}
+                        {t.submitFsrBtn}
+                      </button>
+                    </div>
+
+                    {reports.length > 0 && (
+                      <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                        <div className="text-[11px] font-bold text-slate-500 uppercase">{t.submittedReports}</div>
+                        {reports.map((r) => (
+                          <div
+                            key={r.id}
+                            className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs"
+                          >
+                            <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                              {r.reportNumber}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <a
+                                href={`/api/service-tickets/service-reports/${r.id}/pdf?download=1&lang=${lang === 'ar' ? 'ar' : 'en'}`}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                              >
+                                <Download className="w-3 h-3" /> {t.downloadPdf}
+                              </a>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEmailModalReport(r);
+                                  setEmailTo((r.emailedTo ?? []).join(', '));
+                                }}
+                                className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                              >
+                                <Mail className="w-3 h-3" /> {t.emailPdf}
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </form>
+                </>
+              )}
+            </div>
+          )}
+
+          {/* ── TAB 3: INDEXEDDB OFFLINE SYNC QUEUE ─────────────────────── */}
+          {tab === 'sync' && (
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-bold flex items-center gap-1.5">
+                    <UploadCloud className="w-4 h-4 text-emerald-500" /> {t.syncQueueTitle}
+                  </h2>
+                  <span className="text-xs font-bold tabular-nums">{queue.length}</span>
+                </div>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={!isOnline || syncing || queue.length === 0}
+                    onClick={() => void handleSyncQueue(true)}
+                    className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} /> {t.syncNow}
+                  </button>
+                  {queue.some((q) => q.status === 'FAILED') && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await clearFailedOfflineMutations();
+                        setQueue(await listOfflineMutations());
+                      }}
+                      className="px-3 py-2.5 rounded-xl border border-rose-500/40 text-rose-600 dark:text-rose-400 text-xs font-bold"
+                    >
+                      {t.clearFailed}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {queue.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-800 p-8 text-center space-y-2">
+                  <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto" />
+                  <p className="text-xs text-slate-500">{t.queueEmpty}</p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {queue.map((item) => (
+                    <div
+                      key={item.id}
+                      className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 text-xs space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold">{item.label}</span>
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              item.status === 'FAILED'
+                                ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                                : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                            }`}
+                          >
+                            {item.status}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await removeOfflineMutation(item.id);
+                              setQueue(await listOfflineMutations());
+                            }}
+                            className="p-1 text-slate-400 hover:text-rose-500"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                      <div className="text-[10px] text-slate-500 tabular-nums">
+                        {item.queuedAt.slice(0, 19).replace('T', ' ')} · retries: {item.retryCount}
+                      </div>
+                      {item.lastError && <div className="text-[11px] text-rose-500">{item.lastError}</div>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ── TAB 4: PROFILE, GPS & LANGUAGE SETTINGS ─────────────────── */}
+          {tab === 'profile' && (
+            <div className="space-y-4">
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-4">
+                <h2 className="text-sm font-bold flex items-center gap-1.5">
+                  <User className="w-4 h-4 text-emerald-500" /> {t.profileTitle}
+                </h2>
+
+                <button
+                  type="button"
+                  disabled={!selectedTechId}
+                  onClick={() => void handleGpsHeartbeat()}
+                  className="w-full py-3 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                >
+                  <Radio className="w-4 h-4" /> {t.sendGpsPing}
+                </button>
+                {lastGps && (
+                  <p className="text-[11px] text-slate-500 text-center tabular-nums">
+                    GPS: {lastGps.lat.toFixed(5)}, {lastGps.lng.toFixed(5)} · {lastGps.at.slice(11, 19)} UTC
+                  </p>
+                )}
+
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-slate-500">{t.availabilityLabel}</div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {AVAILABILITY_OPTIONS.map((st) => (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => void handleGpsHeartbeat(st)}
+                        className={`py-2 px-2 rounded-xl text-[10px] font-bold border ${
+                          activeTech?.availabilityStatus === st
+                            ? 'bg-emerald-600 text-white border-emerald-600'
+                            : 'border-slate-300 dark:border-slate-700'
+                        }`}
+                      >
+                        {st.replace('_', ' ')}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                  <div className="text-xs font-semibold text-slate-500 flex items-center gap-1">
+                    <Globe className="w-3.5 h-3.5" /> {t.languageLabel}
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {([
+                      { key: 'en', label: 'English' },
+                      { key: 'ar', label: 'العربية' },
+                      { key: 'ur', label: 'اردو' },
+                    ] as const).map((l) => (
+                      <button
+                        key={l.key}
+                        type="button"
+                        onClick={() => changeLang(l.key)}
+                        className={`py-2 rounded-xl text-xs font-bold border ${
+                          lang === l.key
+                            ? 'bg-indigo-600 text-white border-indigo-600'
+                            : 'border-slate-300 dark:border-slate-700'
+                        }`}
+                      >
+                        {l.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between pt-2 border-t border-slate-200 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={toggleTheme}
+                    className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    {darkMode ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5" />}
+                    {darkMode ? 'Light Mode' : 'Dark Mode'}
+                  </button>
+                  <Link
+                    href="/service-tickets"
+                    className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1"
+                  >
+                    {t.desktopPortalLink} <ExternalLink className="w-3 h-3" />
+                  </Link>
+                </div>
+              </div>
+            </div>
+          )}
+        </main>
+
+        {/* Bottom Mobile Navigation Bar */}
+        <nav className="fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-2 py-2">
+          <div className="max-w-lg mx-auto grid grid-cols-4 gap-1">
+            {([
+              { key: 'jobs', label: t.tabJobs, icon: Wrench, badge: filteredVisits.length },
+              { key: 'work', label: t.tabWork, icon: ClipboardCheck, badge: 0 },
+              { key: 'sync', label: t.tabSync, icon: CloudOff, badge: queue.length },
+              { key: 'profile', label: t.tabProfile, icon: User, badge: 0 },
+            ] as const).map((item) => {
+              const Icon = item.icon;
+              const active = tab === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setTab(item.key)}
+                  className={`relative flex flex-col items-center justify-center py-1.5 rounded-xl text-[10px] font-bold transition-colors ${
+                    active
+                      ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/10'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 mb-0.5" />
+                  <span className="truncate max-w-full px-1">{item.label}</span>
+                  {item.badge > 0 && (
+                    <span className="absolute top-1 right-4 px-1.5 rounded-full bg-emerald-600 text-white text-[9px] tabular-nums">
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+
+        {/* Geofence Override Modal */}
+        {geoPrompt && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+            <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-5 space-y-3 shadow-2xl text-xs">
+              <div className="flex items-center gap-2 font-bold text-amber-600 dark:text-amber-400 text-sm">
+                <AlertTriangle className="w-5 h-5" /> {t.geofenceTitle}
+              </div>
+              <p className="text-slate-600 dark:text-slate-300">{geoPrompt.message}</p>
+              <input
+                value={geoPrompt.reason}
+                onChange={(e) => setGeoPrompt({ ...geoPrompt, reason: e.target.value })}
+                placeholder={t.geofencePlaceholder}
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2"
+              />
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setGeoPrompt(null)}
+                  className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 font-semibold"
+                >
+                  {t.cancel}
+                </button>
+                <button
+                  type="button"
+                  disabled={!geoPrompt.reason.trim()}
+                  onClick={async () => {
+                    const p = geoPrompt;
+                    setGeoPrompt(null);
+                    await runVisitTransition(p.visit, 'ON_SITE', {
+                      latitude: p.lat,
+                      longitude: p.lng,
+                      geofenceOverrideReason: p.reason.trim(),
+                    });
+                  }}
+                  className="px-4 py-2 rounded-xl bg-amber-600 text-white font-bold disabled:opacity-50"
+                >
+                  {t.geofenceConfirm}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Email FSR PDF Modal */}
+        {emailModalReport && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+            <form
+              onSubmit={handleEmailFsr}
+              className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-5 space-y-3 shadow-2xl text-xs"
+            >
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-bold">{t.emailPdf}: {emailModalReport.reportNumber}</h3>
+                <button type="button" onClick={() => setEmailModalReport(null)}>
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <input
+                type="text"
+                value={emailTo}
+                onChange={(e) => setEmailTo(e.target.value)}
+                placeholder="customer@company.ae"
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2"
+                required
+              />
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEmailModalReport(null)}
+                  className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 font-semibold"
+                >
+                  {t.cancel}
+                </button>
+                <button
+                  type="submit"
+                  disabled={emailSending}
+                  className="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold inline-flex items-center gap-1 disabled:opacity-50"
+                >
+                  <Send className="w-3.5 h-3.5" /> {emailSending ? 'Sending…' : t.emailPdf}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

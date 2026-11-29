@@ -584,6 +584,12 @@ export default function TechnicianFieldAppPage() {
               </button>
             )}
             <Link
+              href="/technician-app"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-sm"
+            >
+              <Smartphone className="w-3.5 h-3.5" /> Mobile PWA (/technician-app)
+            </Link>
+            <Link
               href="/service-tickets/dispatch"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-main)]"
             >
