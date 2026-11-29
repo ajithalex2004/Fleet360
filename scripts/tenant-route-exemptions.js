@@ -117,6 +117,22 @@ const RULE_EXEMPTIONS = [
     owner: 'Bus Operations Engineering',
     test: 'tests/unit/bus-gateway-events-auth.test.ts',
   },
+  {
+    file: 'src/app/api/service-tickets/iot-ingest/route.ts', method: 'POST', type: 'missing_auth',
+    reason: 'External IoT/BMS hardware and SCADA relays have no staff session. The handler verifies the SHA-256 hash of X-FSM-Ingest-Key against fsm_ingestion_keys inside withWebhookTenant and runs all ticket creation and deduplication strictly inside withTenantRls for the key owner tenant. Client tenant headers and body fields are stripped.',
+    authMechanism: 'Per-tenant SHA-256 hashed API key (X-FSM-Ingest-Key) via withWebhookTenant',
+    dataScope: 'IoT alerts, asset matches and tickets of the key owner tenant only',
+    owner: 'Field Service Management Engineering',
+    test: 'tests/unit/fsm-route-and-integrations.test.ts',
+  },
+  {
+    file: 'src/app/api/service-tickets/email-ingest/route.ts', method: 'POST', type: 'missing_auth',
+    reason: 'External inbound mail webhooks (Resend/SendGrid/Mailgun) have no staff session. The handler verifies the SHA-256 hash of X-FSM-Ingest-Key against fsm_ingestion_keys inside withWebhookTenant and threads or creates tickets strictly inside withTenantRls for the key owner tenant. Client tenant headers and body fields are stripped.',
+    authMechanism: 'Per-tenant SHA-256 hashed API key (X-FSM-Ingest-Key) via withWebhookTenant',
+    dataScope: 'Inbound email events and tickets of the key owner tenant only',
+    owner: 'Field Service Management Engineering',
+    test: 'tests/unit/fsm-route-and-integrations.test.ts',
+  },
   // ── Session & Platform Bootstrap ───────────────────────────────────────────
   {
     file: 'src/app/api/admin/session/route.ts',

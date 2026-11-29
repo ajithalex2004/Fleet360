@@ -41,6 +41,8 @@ export const FSM_WEBHOOK_EVENTS = [
   'fsm.fsr.signed',
   'fsm.parts.consumed',
   'fsm.inventory.low_stock',
+  'fsm.route.committed',
+  'fsm.invoice.pushed',
   'fsm.webhook.test',
 ] as const;
 export type FsmWebhookEventType = (typeof FSM_WEBHOOK_EVENTS)[number];
