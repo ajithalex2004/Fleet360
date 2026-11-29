@@ -4871,6 +4871,15 @@
   },
   {
    "area": "service-tickets",
+   "list": "/api/service-tickets/routes",
+   "detail": "/api/service-tickets/routes/{id}",
+   "writes": [
+    "DELETE",
+    "POST"
+   ]
+  },
+  {
+   "area": "service-tickets",
    "list": "/api/service-tickets/technicians",
    "detail": "/api/service-tickets/technicians/{id}",
    "writes": [

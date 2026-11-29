@@ -97,8 +97,10 @@ Do not edit by hand: run `UPDATE_AUTHZ_MATRIX=1 npx vitest run tests/unit/authz-
 | `search` | 1 | self | self |
 | `service` | 0 | module `maintenance` | module `maintenance` |
 | `service-requests` | 2 | module `service-tickets` | module `service-tickets` |
-| `service-tickets` | 61 | module `service-tickets` | module `service-tickets` |
+| `service-tickets` | 66 | module `service-tickets` | module `service-tickets` |
 | `service-tickets/catalog` | 1 | module `service-tickets` | tenant-admin |
+| `service-tickets/email-ingest` | 1 | external | external |
+| `service-tickets/iot-ingest` | 1 | external | external |
 | `setup` | 1 | external | external |
 | `shipper-portal` | 9 | external | external |
 | `stripe` | 1 | external | external |

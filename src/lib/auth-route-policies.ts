@@ -62,6 +62,11 @@ export const PUBLIC_EXACT: readonly string[] = [
   // and takes tenantId from the gateway row. Exact match only: the rest of
   // /api/assets/ble/ stays session-protected.
   '/api/assets/ble/ingest',
+  // FSM IoT/BMS alert & Inbound Email-to-Ticket webhooks — external hardware/mail
+  // providers authenticate via per-tenant SHA-256 hashed X-FSM-Ingest-Key inside
+  // withWebhookTenant; exact path match only.
+  '/api/service-tickets/iot-ingest',
+  '/api/service-tickets/email-ingest',
   '/api/esign/verify',
   // /api/auth/me is NOT public — it must receive the injected headers
 ];

@@ -115,6 +115,8 @@ export const AREAS: Readonly<Record<string, AreaRule>> = {
   'integrations/enterprise/webhook': EXTERNAL,
   'bus-ops/gateway': EXTERNAL,
   'assets/ble/ingest': EXTERNAL,
+  'service-tickets/iot-ingest': EXTERNAL,
+  'service-tickets/email-ingest': EXTERNAL,
   'push/run-scheduler': EXTERNAL,
   'documents/intelligence/cron': EXTERNAL,
   'esign/verify': EXTERNAL,

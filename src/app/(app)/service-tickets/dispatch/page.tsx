@@ -429,6 +429,13 @@ export default function FsmDispatchBoardPage() {
               </button>
             ))}
           </div>
+          <Link
+            href="/service-tickets/routes"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-blue-500/40 bg-blue-500/10 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-500/20"
+            title="Multi-Stop VRPTW Route Optimizer & Enterprise Integrations"
+          >
+            <Navigation className="w-3.5 h-3.5" /> Route Optimizer
+          </Link>
           <button
             type="button"
             onClick={() => void loadBoard()}

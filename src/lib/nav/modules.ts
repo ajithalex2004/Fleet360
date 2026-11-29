@@ -502,6 +502,7 @@ export const MODULES: ModuleDef[] = [
       { label: 'Executive Dashboard', href: '/service-tickets/dashboard', icon: BarChart3 },
       { label: 'Service Tickets', href: '/service-tickets', icon: LayoutDashboard },
       { label: 'Dispatch Board & Map', href: '/service-tickets/dispatch', icon: Calendar },
+      { label: 'Route Optimizer & ERP', href: '/service-tickets/routes', icon: Route },
       { label: 'Technician Field App', href: '/service-tickets/field-app', icon: Smartphone },
       { label: 'Technician Mobile PWA', href: '/technician-app', icon: Smartphone },
       { label: 'Checklist Templates', href: '/service-tickets/checklists', icon: ClipboardList },

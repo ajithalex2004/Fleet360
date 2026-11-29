@@ -69,6 +69,8 @@ const PUBLIC_ROUTE_AUTH: Record<string, string> = {
   '/api/health/db-role': 'x-deployment-health-secret header',
   '/api/version': 'none — build info',
   '/api/assets/ble/ingest': 'X-Gateway-Key (SHA-256 lookup)',
+  '/api/service-tickets/iot-ingest': 'X-FSM-Ingest-Key (SHA-256 lookup via withWebhookTenant)',
+  '/api/service-tickets/email-ingest': 'X-FSM-Ingest-Key (SHA-256 lookup via withWebhookTenant)',
   '/api/esign/verify': 'per-request signingToken capability token + OTP verification (lookupEsignByToken)',
   '/api/approval-link/': 'signed per-approver decision token',
   '/api/setup/': 'SETUP_SECRET',
