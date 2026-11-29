@@ -503,6 +503,7 @@ export const MODULES: ModuleDef[] = [
       { label: 'Service Tickets', href: '/service-tickets', icon: LayoutDashboard },
       { label: 'Dispatch Board & Map', href: '/service-tickets/dispatch', icon: Calendar },
       { label: 'Technician Field App', href: '/service-tickets/field-app', icon: Smartphone },
+      { label: 'Technician Mobile PWA', href: '/technician-app', icon: Smartphone },
       { label: 'Checklist Templates', href: '/service-tickets/checklists', icon: ClipboardList },
       { label: 'Technicians & Teams', href: '/service-tickets/technicians', icon: Users },
       { label: 'AMC & Warranties', href: '/service-tickets/contracts', icon: ShieldCheck },
@@ -539,6 +540,7 @@ export const MODULES: ModuleDef[] = [
     icon: AppWindow,
     subPages: [
       { label: 'PWA Gallery', href: '/mobile-apps', icon: AppWindow },
+      { label: 'Technician App (FSM)', href: '/technician-app', icon: Wrench },
       { label: 'Driver App', href: '/driver-app', icon: Truck },
       { label: 'Booking App', href: '/m', icon: Smartphone },
       { label: 'STS Driver', href: '/bus-ops/driver', icon: BusFront },

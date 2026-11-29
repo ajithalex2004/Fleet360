@@ -76,6 +76,27 @@ const APPS: MobileApp[] = [
     ],
   },
   {
+    id: 'fsm-technician-app',
+    name: 'Fleet360 Field Technician App',
+    audience: 'HVAC, MEP, Electrical & FM Field Technicians',
+    description:
+      'Offline-first mobile PWA & Capacitor app for field service technicians — IndexedDB offline job cache & photo queue, EN/AR/UR RTL support, 250 m GPS geofenced check-in, QR asset scanner, SOP checklists, and dual e-Sign FSR PDF.',
+    href: '/technician-app',
+    icon: Wrench,
+    gradient: 'from-emerald-600 via-teal-600 to-cyan-600',
+    ring: 'ring-emerald-500/50',
+    tag: 'Field Service (FSM)',
+    module: 'service-tickets',
+    capabilities: [
+      'IndexedDB Offline Sync',
+      'EN / AR / UR (RTL)',
+      '250m GPS Geofence',
+      'QR Asset Scanner',
+      'Digital SOP Checklists',
+      'e-Sign FSR PDF',
+    ],
+  },
+  {
     id: 'sts-driver',
     name: 'Fleet360 STS Driver',
     audience: 'Staff Transport Drivers',
