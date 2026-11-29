@@ -17,7 +17,7 @@
 
 import { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import Link from 'next/link';
-import { Headphones, Plus, AlertCircle, Clock, ChevronRight, Star, Send, Inbox, ExternalLink, ListTree, Users, Calendar, Smartphone, ShieldCheck, BarChart3, FileSpreadsheet } from 'lucide-react';
+import { Headphones, Plus, AlertCircle, Clock, ChevronRight, Star, Send, Inbox, ExternalLink, ListTree, Users, Calendar, Smartphone, ShieldCheck, BarChart3, FileSpreadsheet, ClipboardCheck } from 'lucide-react';
 import { PageHeader } from '@/components/ui/page-theme';
 import SmartDataGrid, { type SmartDataGridColumn, type KpiTile, type BulkAction } from '@/components/ui/SmartDataGrid';
 import { TICKET_DEPARTMENTS, TICKET_PRIORITIES } from '@/types/service-tickets';
@@ -606,6 +606,12 @@ export default function ServiceTicketsHome() {
               className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 border border-emerald-500/30 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-950/40 hover:border-emerald-500/60 transition-all shadow-sm"
             >
               <Smartphone className="w-3.5 h-3.5 text-emerald-400" /> Field App
+            </Link>
+            <Link
+              href="/service-tickets/checklists"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 border border-lime-500/30 px-3.5 py-2 text-xs font-semibold text-lime-300 hover:bg-lime-950/40 hover:border-lime-500/60 transition-all shadow-sm"
+            >
+              <ClipboardCheck className="w-3.5 h-3.5 text-lime-400" /> Checklists
             </Link>
             <Link
               href="/service-tickets/technicians"

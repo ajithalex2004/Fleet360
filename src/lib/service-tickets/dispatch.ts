@@ -241,6 +241,7 @@ export interface FsmServiceReport {
   customerSignatureUrl: string | null;
   technicianSignatureUrl: string | null;
   signedAt: string | null;
+  emailedTo?: string[];
   createdAt: string;
 }
 

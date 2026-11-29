@@ -1149,7 +1149,7 @@ export default function TechnicianFieldAppPage() {
                           {reports.map((r) => (
                             <div
                               key={r.id}
-                              className="p-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-subtle)] flex items-center justify-between"
+                              className="p-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2"
                             >
                               <div>
                                 <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300">
@@ -1157,9 +1157,17 @@ export default function TechnicianFieldAppPage() {
                                 </span>
                                 <span className="ml-2 text-[var(--text-muted)]">{r.workPerformed.slice(0, 70)}</span>
                               </div>
-                              <span className="text-[10px] text-[var(--text-faint)]">
-                                {r.signedAt ? 'Signed' : 'Draft'}
-                              </span>
+                              <div className="flex items-center gap-2">
+                                <span className="text-[10px] text-[var(--text-faint)]">
+                                  {r.signedAt ? 'Signed' : 'Draft'}
+                                </span>
+                                <a
+                                  href={`/api/service-tickets/service-reports/${r.id}/pdf?download=1`}
+                                  className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-semibold"
+                                >
+                                  Download PDF
+                                </a>
+                              </div>
                             </div>
                           ))}
                         </div>

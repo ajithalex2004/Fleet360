@@ -23,6 +23,10 @@ import {
   Loader2,
   Users,
   MapPin,
+  Download,
+  Mail,
+  Send,
+  Settings2,
 } from 'lucide-react';
 import type {
   ChecklistResponseItem,
@@ -65,6 +69,12 @@ export function TicketFieldExecutionPanel({
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [saving, setSaving] = useState(false);
   const [previewReport, setPreviewReport] = useState<FsmServiceReport | null>(null);
+  const [emailReport, setEmailReport] = useState<FsmServiceReport | null>(null);
+  const [emailRecipients, setEmailRecipients] = useState('');
+  const [emailMessage, setEmailMessage] = useState('');
+  const [emailLang, setEmailLang] = useState<'en' | 'ar'>('en');
+  const [emailSending, setEmailSending] = useState(false);
+  const [emailFeedback, setEmailFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -110,6 +120,55 @@ export function TicketFieldExecutionPanel({
       }
     } finally {
       setSaving(false);
+    }
+  };
+
+  const openEmailModal = (report: FsmServiceReport) => {
+    setEmailReport(report);
+    setEmailRecipients((report.emailedTo ?? []).join(', '));
+    setEmailMessage('');
+    setEmailFeedback(null);
+  };
+
+  const handleSendFsrEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!emailReport) return;
+    setEmailSending(true);
+    setEmailFeedback(null);
+    try {
+      const res = await fetch(`/api/service-tickets/service-reports/${emailReport.id}/email`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          recipients: emailRecipients,
+          message: emailMessage.trim() || undefined,
+          lang: emailLang,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.ok) {
+        throw new Error(json.error || `HTTP ${res.status}`);
+      }
+      if (json.sent) {
+        setEmailFeedback({
+          ok: true,
+          text: `Sent ${emailReport.reportNumber}.pdf to ${(json.recipients as string[]).join(', ')}.`,
+        });
+        await load();
+        onUpdated?.();
+      } else {
+        setEmailFeedback({
+          ok: false,
+          text: `PDF generated, but email transport returned "${json.reason || 'not_configured'}". You can still download the PDF directly.`,
+        });
+      }
+    } catch (err) {
+      setEmailFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Failed to email FSR PDF.',
+      });
+    } finally {
+      setEmailSending(false);
     }
   };
 
@@ -385,6 +444,12 @@ export function TicketFieldExecutionPanel({
                 </button>
               ))
             )}
+            <Link
+              href="/service-tickets/checklists"
+              className="ml-auto px-2.5 py-1.5 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 text-indigo-300 text-xs font-semibold inline-flex items-center gap-1"
+            >
+              <Settings2 className="w-3 h-3" /> Manage Templates
+            </Link>
           </div>
 
           {runs.map((run) => {
@@ -480,18 +545,36 @@ export function TicketFieldExecutionPanel({
                     <span className="ml-2 text-slate-400">Signed by {r.customerSignerName}</span>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setPreviewReport(r)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold"
-                >
-                  <Printer className="w-3 h-3" /> View / Print FSR
-                </button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <a
+                    href={`/api/service-tickets/service-reports/${r.id}/pdf?download=1`}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold"
+                  >
+                    <Download className="w-3 h-3" /> Download PDF
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => openEmailModal(r)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold"
+                  >
+                    <Mail className="w-3 h-3" /> Email PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewReport(r)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold"
+                  >
+                    <Printer className="w-3 h-3" /> Preview
+                  </button>
+                </div>
               </div>
               <p className="text-slate-300">{r.workPerformed}</p>
-              <div className="flex flex-wrap gap-2 text-[11px] text-slate-400">
+              <div className="flex flex-wrap gap-3 text-[11px] text-slate-400">
                 {r.rootCauseCode && <span>Root cause: {r.rootCauseCode}</span>}
                 {r.remedyCode && <span>Remedy: {r.remedyCode}</span>}
+                {r.emailedTo && r.emailedTo.length > 0 && (
+                  <span className="text-emerald-400">Emailed to: {r.emailedTo.join(', ')}</span>
+                )}
               </div>
             </div>
           ))}
@@ -507,13 +590,26 @@ export function TicketFieldExecutionPanel({
                 <div className="text-xs uppercase font-bold text-violet-700">Field Service Report</div>
                 <h3 className="text-lg font-bold">{previewReport.reportNumber}</h3>
               </div>
-              <div className="flex items-center gap-2 print:hidden">
+              <div className="flex flex-wrap items-center gap-2 print:hidden">
+                <a
+                  href={`/api/service-tickets/service-reports/${previewReport.id}/pdf?download=1`}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold inline-flex items-center gap-1"
+                >
+                  <Download className="w-3.5 h-3.5" /> Download PDF
+                </a>
+                <button
+                  type="button"
+                  onClick={() => openEmailModal(previewReport)}
+                  className="px-3 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-semibold inline-flex items-center gap-1"
+                >
+                  <Mail className="w-3.5 h-3.5" /> Email Customer
+                </button>
                 <button
                   type="button"
                   onClick={() => window.print()}
                   className="px-3 py-1.5 rounded-lg bg-violet-600 text-white text-xs font-semibold inline-flex items-center gap-1"
                 >
-                  <Printer className="w-3.5 h-3.5" /> Print / Save PDF
+                  <Printer className="w-3.5 h-3.5" /> Print
                 </button>
                 <button
                   type="button"
@@ -580,6 +676,104 @@ export function TicketFieldExecutionPanel({
               </div>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Email Signed FSR PDF Modal */}
+      {emailReport && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <form
+            onSubmit={handleSendFsrEmail}
+            className="w-full max-w-md rounded-2xl bg-slate-900 border border-slate-700 text-slate-100 p-5 shadow-2xl space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <div>
+                <div className="text-[10px] uppercase font-bold text-indigo-400">Email Signed FSR PDF</div>
+                <h3 className="text-sm font-bold text-white">{emailReport.reportNumber}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEmailReport(null)}
+                className="text-xs text-slate-400 hover:text-white"
+              >
+                Close
+              </button>
+            </div>
+
+            {emailFeedback && (
+              <div
+                className={`p-2.5 rounded-lg border text-xs ${
+                  emailFeedback.ok
+                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                    : 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                }`}
+              >
+                {emailFeedback.text}
+              </div>
+            )}
+
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="block text-slate-300 font-semibold mb-1">
+                  Recipient Email(s) *
+                </label>
+                <input
+                  type="text"
+                  value={emailRecipients}
+                  onChange={(e) => setEmailRecipients(e.target.value)}
+                  placeholder="customer@company.ae, fm@site.ae"
+                  className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-white"
+                  required
+                />
+                <p className="text-[10px] text-slate-400 mt-1">
+                  Separate multiple addresses with commas. The signed {emailReport.reportNumber}.pdf is attached automatically.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-slate-300 font-semibold mb-1">PDF Language</label>
+                <select
+                  value={emailLang}
+                  onChange={(e) => setEmailLang(e.target.value === 'ar' ? 'ar' : 'en')}
+                  className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-white"
+                >
+                  <option value="en">English (LTR)</option>
+                  <option value="ar">Arabic / العربية (RTL)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-slate-300 font-semibold mb-1">
+                  Optional Note to Customer
+                </label>
+                <textarea
+                  rows={3}
+                  value={emailMessage}
+                  onChange={(e) => setEmailMessage(e.target.value)}
+                  placeholder="Thank you for signing off on today's service visit…"
+                  className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-white"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={() => setEmailReport(null)}
+                className="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={emailSending}
+                className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+              >
+                {emailSending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                {emailSending ? 'Sending PDF…' : 'Send FSR PDF'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>
