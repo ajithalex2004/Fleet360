@@ -199,6 +199,7 @@ export const PROTECTED_UI_PREFIXES: readonly string[] = [
   '/outsourcing',
   '/chat',
   '/m',
+  '/technician-app',
 ];
 
 /**
