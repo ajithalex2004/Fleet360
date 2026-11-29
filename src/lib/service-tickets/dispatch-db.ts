@@ -2024,6 +2024,56 @@ export async function getServiceReportPdfBundle(
     ...(row.visit_id ? { visitId: row.visit_id } : {}),
   });
 
+  // Consumed spare parts (guarded if Phase 2A inventory migration is not yet applied)
+  let partsUsed: FieldServiceReportPdfData['partsUsed'] = [];
+  try {
+    const [reg] = await tx.$queryRawUnsafe<Array<{ reg: string | null }>>(
+      `SELECT to_regclass('public.fsm_work_order_parts')::text AS reg`,
+    );
+    if (reg?.reg) {
+      const partRows = await tx.$queryRawUnsafe<
+        Array<{
+          sku: string;
+          name: string;
+          uom: string;
+          qty_consumed: string | number;
+          serial_number: string | null;
+          warehouse_name: string | null;
+          covered_by_contract: boolean;
+          billable_amount: string | number;
+          currency: string;
+        }>
+      >(
+        `SELECT p.sku, p.name, p.uom, wop.qty_consumed, wop.serial_number,
+                w.name AS warehouse_name, wop.covered_by_contract,
+                wop.billable_amount, wop.currency
+           FROM fsm_work_order_parts wop
+           JOIN fsm_part_catalog p ON p.id = wop.part_id AND p.tenant_id = wop.tenant_id
+           LEFT JOIN fsm_warehouses w ON w.id = wop.warehouse_id AND w.tenant_id = wop.tenant_id
+          WHERE wop.tenant_id = $1
+            AND wop.ticket_id = $2::uuid
+            AND wop.status = 'CONSUMED'
+            AND wop.qty_consumed > 0
+          ORDER BY wop.consumed_at ASC NULLS LAST, wop.created_at ASC`,
+        tenantId,
+        row.ticket_id,
+      );
+      partsUsed = partRows.map((p) => ({
+        sku: p.sku,
+        name: p.name,
+        uom: p.uom || 'EA',
+        qty: Number(p.qty_consumed ?? 0),
+        serialNumber: p.serial_number,
+        warehouseName: p.warehouse_name,
+        coveredByContract: Boolean(p.covered_by_contract),
+        billableAmount: Number(p.billable_amount ?? 0),
+        currency: p.currency || 'AED',
+      }));
+    }
+  } catch {
+    partsUsed = [];
+  }
+
   const pdfData: FieldServiceReportPdfData = {
     id: report.id,
     reportNumber: report.reportNumber,
@@ -2061,6 +2111,7 @@ export async function getServiceReportPdfBundle(
         notes: item.notes,
       })),
     })),
+    partsUsed,
     beforePhotoUrls: report.beforePhotoUrls,
     afterPhotoUrls: report.afterPhotoUrls,
     customerSignerName: report.customerSignerName,

@@ -82,6 +82,11 @@ export interface TechAppStrings {
   languageLabel: string;
   desktopPortalLink: string;
   noActiveJobHint: string;
+  partsUsedTitle: string;
+  logPartBtn: string;
+  noPartsUsed: string;
+  vanStockLabel: string;
+  serialPlaceholder: string;
 }
 
 export const TECH_APP_I18N: Record<TechAppLang, TechAppStrings> = {
@@ -162,6 +167,11 @@ export const TECH_APP_I18N: Record<TechAppLang, TechAppStrings> = {
     languageLabel: 'App Language',
     desktopPortalLink: 'Open Staff Web Desk',
     noActiveJobHint: 'Select a job from My Jobs to access QR scan, checklists, photos & e-Sign FSR.',
+    partsUsedTitle: 'Van Stock & Spare Parts Used',
+    logPartBtn: 'Log Part Used',
+    noPartsUsed: 'No spare parts logged on this job yet.',
+    vanStockLabel: 'Van / Warehouse Stock',
+    serialPlaceholder: 'Serial # (if serialized)',
   },
   ar: {
     appTitle: 'تطبيق الفني الميداني',
@@ -240,6 +250,11 @@ export const TECH_APP_I18N: Record<TechAppLang, TechAppStrings> = {
     languageLabel: 'لغة التطبيق',
     desktopPortalLink: 'فتح لوحة المكتب',
     noActiveJobHint: 'اختر زيارة من مهامي للوصول إلى مسح QR وقوائم التحقق والصور والتوقيع الإلكتروني.',
+    partsUsedTitle: 'مخزون المركبة وقطع الغيار المستخدمة',
+    logPartBtn: 'تسجيل قطعة غيار',
+    noPartsUsed: 'لم يتم تسجيل قطع غيار لهذه المهمة بعد.',
+    vanStockLabel: 'مخزون المركبة / المستودع',
+    serialPlaceholder: 'الرقم التسلسلي (إن وجد)',
   },
   ur: {
     appTitle: 'فیلڈ ٹیکنیشن ایپ',
@@ -318,6 +333,11 @@ export const TECH_APP_I18N: Record<TechAppLang, TechAppStrings> = {
     languageLabel: 'ایپ کی زبان',
     desktopPortalLink: 'ویب ڈیسک کھولیں',
     noActiveJobHint: 'QR اسکین، چیک لسٹ، تصاویر اور ای-سائن کے لیے میرے کام سے وزٹ منتخب کریں۔',
+    partsUsedTitle: 'وین اسٹاک اور استعمال شدہ پرزے',
+    logPartBtn: 'پرزہ درج کریں',
+    noPartsUsed: 'اس کام پر ابھی کوئی پرزہ درج نہیں کیا گیا۔',
+    vanStockLabel: 'وین / گودام اسٹاک',
+    serialPlaceholder: 'سیریل نمبر (اگر ضروری ہو)',
   },
 };
 

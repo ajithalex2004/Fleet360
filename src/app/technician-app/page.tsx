@@ -29,6 +29,7 @@ import {
   MapPin,
   Moon,
   Navigation,
+  Package,
   Pause,
   Play,
   Plus,
@@ -79,6 +80,7 @@ import {
   type TechOfflineMutation,
 } from '@/lib/service-tickets/technician-offline-store';
 import { SignaturePad } from '@/app/(app)/service-tickets/components/signature-pad';
+import type { FsmStockBalance, FsmWorkOrderPart } from '@/lib/service-tickets/inventory';
 
 type BottomTab = 'jobs' | 'work' | 'sync' | 'profile';
 type JobFilter = 'active' | 'completed' | 'all';
@@ -128,6 +130,13 @@ export default function StandaloneTechnicianMobileApp() {
   const [templates, setTemplates] = useState<FsmChecklistTemplate[]>([]);
   const [reports, setReports] = useState<FsmServiceReport[]>([]);
   const [scannedAssetTag, setScannedAssetTag] = useState('');
+
+  // Van / warehouse stock & consumed spare parts (Phase 2A)
+  const [stockBalances, setStockBalances] = useState<FsmStockBalance[]>([]);
+  const [usedParts, setUsedParts] = useState<FsmWorkOrderPart[]>([]);
+  const [selectedStockKey, setSelectedStockKey] = useState('');
+  const [partQty, setPartQty] = useState('1');
+  const [partSerial, setPartSerial] = useState('');
 
   // Camera QR Scanner state
   const [scanningQr, setScanningQr] = useState(false);
@@ -322,6 +331,68 @@ export default function StandaloneTechnicianMobileApp() {
   useEffect(() => {
     void loadVisitDetails();
   }, [loadVisitDetails]);
+
+  // Load van/warehouse stock & work-order parts (with offline IndexedDB snapshot)
+  const loadPartsContext = useCallback(async () => {
+    const stockKey = `tech-stock:${selectedTechId || 'all'}`;
+    try {
+      const stockUrl = selectedTechId
+        ? `/api/service-tickets/inventory/stock?technicianId=${encodeURIComponent(selectedTechId)}`
+        : '/api/service-tickets/inventory/stock';
+      let stockList: FsmStockBalance[] = [];
+      const stockRes = await fetch(stockUrl, { cache: 'no-store' });
+      if (stockRes.ok) {
+        const json = await stockRes.json();
+        stockList = Array.isArray(json.balances) ? json.balances : [];
+      }
+      // Fallback to all warehouses if this technician doesn't have a dedicated van stock yet
+      if (stockList.length === 0 && selectedTechId) {
+        const allRes = await fetch('/api/service-tickets/inventory/stock', { cache: 'no-store' });
+        if (allRes.ok) {
+          const allJson = await allRes.json();
+          stockList = Array.isArray(allJson.balances) ? allJson.balances : [];
+        }
+      }
+      const available = stockList.filter((b) => b.qtyAvailable > 0);
+      setStockBalances(available);
+      await saveOfflineSnapshot(stockKey, available);
+      if (available.length > 0) {
+        setSelectedStockKey((prev) => prev || `${available[0].warehouseId}::${available[0].partId}`);
+      }
+    } catch {
+      const cached = await readOfflineSnapshot<FsmStockBalance[]>(stockKey);
+      if (cached?.data) {
+        setStockBalances(cached.data);
+        if (cached.data.length > 0) {
+          setSelectedStockKey((prev) => prev || `${cached.data[0].warehouseId}::${cached.data[0].partId}`);
+        }
+      }
+    }
+
+    if (!selectedVisit) return;
+    const woKey = `wo-parts:${selectedVisit.ticketId}`;
+    try {
+      const res = await fetch(
+        `/api/service-tickets/inventory/work-order-parts?ticketId=${encodeURIComponent(selectedVisit.ticketId)}`,
+        { cache: 'no-store' }
+      );
+      if (res.ok) {
+        const json = await res.json();
+        const list: FsmWorkOrderPart[] = Array.isArray(json.workOrderParts) ? json.workOrderParts : [];
+        setUsedParts(list);
+        await saveOfflineSnapshot(woKey, list);
+        return;
+      }
+    } catch {
+      // Offline fallback
+    }
+    const cachedWo = await readOfflineSnapshot<FsmWorkOrderPart[]>(woKey);
+    if (cachedWo?.data) setUsedParts(cachedWo.data);
+  }, [selectedTechId, selectedVisit]);
+
+  useEffect(() => {
+    void loadPartsContext();
+  }, [loadPartsContext]);
 
   // Flush IndexedDB offline queue on demand or auto-reconnect
   const handleSyncQueue = useCallback(
@@ -591,6 +662,42 @@ export default function StandaloneTechnicianMobileApp() {
         visitId: run.visitId,
         responses: updatedResponses,
         completedBy: selectedTechId || undefined,
+      },
+    });
+  };
+
+  // Log part consumed from technician van or depot stock (offline-capable with idempotencyKey!)
+  const handleConsumePart = async () => {
+    if (!selectedVisit || !selectedStockKey) return;
+    const [warehouseId, partId] = selectedStockKey.split('::');
+    const bal = stockBalances.find((b) => b.warehouseId === warehouseId && b.partId === partId);
+    const qty = Number(partQty);
+    if (!warehouseId || !partId || !Number.isFinite(qty) || qty <= 0) return;
+    if (bal?.isSerialized && !partSerial.trim()) {
+      setBanner({ kind: 'warn', text: `Serial number required for ${bal.partSku}.` });
+      return;
+    }
+    const idempotencyKey = createTechUuid();
+    await sendOrQueue({
+      label: `Part ${bal?.partSku ?? 'SKU'} ×${qty}`,
+      endpoint: '/api/service-tickets/inventory/work-order-parts',
+      method: 'POST',
+      body: {
+        action: 'CONSUME',
+        ticketId: selectedVisit.ticketId,
+        visitId: selectedVisit.id,
+        warehouseId,
+        partId,
+        qty,
+        serialNumber: partSerial.trim() || undefined,
+        consumedByTechId: selectedTechId || undefined,
+        idempotencyKey,
+      },
+      onSuccess: () => {
+        setPartQty('1');
+        setPartSerial('');
+        setBanner({ kind: 'ok', text: `Logged ${bal?.partSku ?? 'part'} ×${qty} & updated stock.` });
+        void loadPartsContext();
       },
     });
   };
@@ -1134,6 +1241,85 @@ export default function StandaloneTechnicianMobileApp() {
                         </div>
                       );
                     })}
+                  </section>
+
+                  {/* Van Stock & Spare Parts Used (Phase 2A) */}
+                  <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
+                    <h3 className="text-xs font-bold flex items-center gap-1.5">
+                      <Package className="w-4 h-4 text-teal-500" /> {t.partsUsedTitle}
+                    </h3>
+
+                    {stockBalances.length > 0 && (
+                      <div className="space-y-2 text-xs">
+                        <select
+                          value={selectedStockKey}
+                          onChange={(e) => setSelectedStockKey(e.target.value)}
+                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs"
+                        >
+                          {stockBalances.map((b) => (
+                            <option key={`${b.warehouseId}::${b.partId}`} value={`${b.warehouseId}::${b.partId}`}>
+                              [{b.warehouseType === 'VAN' ? 'VAN' : b.warehouseCode}] {b.partSku} — {b.partName} ({b.qtyAvailable} {b.partUom})
+                            </option>
+                          ))}
+                        </select>
+                        <div className="grid grid-cols-3 gap-2">
+                          <input
+                            type="number"
+                            min="0.1"
+                            step="0.5"
+                            value={partQty}
+                            onChange={(e) => setPartQty(e.target.value)}
+                            className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs"
+                          />
+                          <input
+                            type="text"
+                            value={partSerial}
+                            onChange={(e) => setPartSerial(e.target.value)}
+                            placeholder={t.serialPlaceholder}
+                            className="col-span-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleConsumePart()}
+                          className="w-full py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                        >
+                          <Plus className="w-3.5 h-3.5" /> {t.logPartBtn}
+                        </button>
+                      </div>
+                    )}
+
+                    {usedParts.length === 0 ? (
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">{t.noPartsUsed}</p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {usedParts.map((wp) => (
+                          <div
+                            key={wp.id}
+                            className="flex items-center justify-between rounded-xl bg-slate-50 dark:bg-slate-800/70 px-3 py-2 text-[11px]"
+                          >
+                            <div className="min-w-0 pr-2">
+                              <div className="font-bold truncate">
+                                {wp.partSku} × {wp.status === 'RESERVED' ? wp.qtyReserved : wp.qtyConsumed} {wp.partUom}
+                              </div>
+                              <div className="text-slate-500 dark:text-slate-400 truncate">
+                                {wp.partName}
+                                {wp.serialNumber ? ` · S/N ${wp.serialNumber}` : ''}
+                              </div>
+                            </div>
+                            <span
+                              className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                wp.coveredByContract
+                                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                  : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                              }`}
+                            >
+                              {wp.coveredByContract ? 'AMC' : `${wp.currency} ${wp.billableAmount}`}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </section>
 
                   {/* Before / After Compressed Camera Photos */}

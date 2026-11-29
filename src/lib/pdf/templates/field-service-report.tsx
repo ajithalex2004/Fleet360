@@ -25,6 +25,18 @@ export interface FsrPdfChecklistRun {
   items: FsrPdfChecklistItem[];
 }
 
+export interface FsrPdfPartUsed {
+  sku: string;
+  name: string;
+  qty: number;
+  uom: string;
+  serialNumber?: string | null;
+  warehouseName?: string | null;
+  coveredByContract: boolean;
+  billableAmount: number;
+  currency: string;
+}
+
 export interface FieldServiceReportPdfData {
   id: string;
   reportNumber: string;
@@ -63,6 +75,7 @@ export interface FieldServiceReportPdfData {
   remedyCode?: string | null;
   recommendations?: string | null;
   checklists: FsrPdfChecklistRun[];
+  partsUsed?: FsrPdfPartUsed[];
   beforePhotoUrls: string[];
   afterPhotoUrls: string[];
   customerSignerName?: string | null;
@@ -410,6 +423,42 @@ export function FieldServiceReportPdf({
                     <Text style={s.colNotes}>{item.notes || '—'}</Text>
                   </View>
                 ))}
+              </View>
+            ))}
+          </View>
+        )}
+
+        {/* Spare Parts & Materials Consumed */}
+        {data.partsUsed && data.partsUsed.length > 0 && (
+          <View style={s.section} wrap={false}>
+            <Text style={[s.sectionTitle, { fontFamily: font }]}>
+              {isAr ? 'قطع الغيار والمواد المستخدمة' : 'Spare Parts & Materials Consumed'}
+            </Text>
+            <View style={s.tableHeader}>
+              <Text style={[s.tableHeaderText, { width: '18%' }]}>SKU</Text>
+              <Text style={[s.tableHeaderText, { width: '36%' }]}>Part / Serial No.</Text>
+              <Text style={[s.tableHeaderText, { width: '14%' }]}>Qty</Text>
+              <Text style={[s.tableHeaderText, { width: '16%' }]}>Coverage</Text>
+              <Text style={[s.tableHeaderText, { width: '16%', textAlign: 'right' }]}>Billable</Text>
+            </View>
+            {data.partsUsed.map((part, pIdx) => (
+              <View key={pIdx} style={[s.tableRow, pIdx % 2 === 1 ? s.tableRowAlt : {}]}>
+                <Text style={{ width: '18%', fontWeight: 'bold' }}>{part.sku}</Text>
+                <Text style={{ width: '36%' }}>
+                  {part.name}
+                  {part.serialNumber ? ` (S/N: ${part.serialNumber})` : ''}
+                </Text>
+                <Text style={{ width: '14%' }}>
+                  {part.qty} {part.uom}
+                </Text>
+                <Text style={{ width: '16%' }}>
+                  {part.coveredByContract ? 'AMC / Warranty' : 'Chargeable'}
+                </Text>
+                <Text style={{ width: '16%', textAlign: 'right' }}>
+                  {part.coveredByContract
+                    ? `${part.currency} 0.00`
+                    : `${part.currency} ${part.billableAmount.toFixed(2)}`}
+                </Text>
               </View>
             ))}
           </View>
