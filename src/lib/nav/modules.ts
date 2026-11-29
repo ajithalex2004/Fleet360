@@ -506,6 +506,7 @@ export const MODULES: ModuleDef[] = [
       { label: 'Technician Mobile PWA', href: '/technician-app', icon: Smartphone },
       { label: 'Checklist Templates', href: '/service-tickets/checklists', icon: ClipboardList },
       { label: 'Technicians & Teams', href: '/service-tickets/technicians', icon: Users },
+      { label: 'Inventory & Van Stock', href: '/service-tickets/inventory', icon: Package },
       { label: 'AMC & Warranties', href: '/service-tickets/contracts', icon: ShieldCheck },
       { label: 'Service Catalog & SLA', href: '/service-tickets/catalog', icon: ListTree },
       { label: 'SLA Matrix', href: '/service-tickets/sla', icon: Clock },

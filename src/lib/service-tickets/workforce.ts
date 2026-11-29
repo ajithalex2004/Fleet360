@@ -398,6 +398,8 @@ export type FsmPermissionAction =
   | 'dispatch:assign'
   | 'tickets:escalate'
   | 'contracts:manage'
+  | 'inventory:manage'
+  | 'inventory:consume'
   | 'rbac:manage';
 
 const ROLE_PERMISSIONS: Record<FsmRole, ReadonlySet<FsmPermissionAction>> = {
@@ -407,17 +409,20 @@ const ROLE_PERMISSIONS: Record<FsmRole, ReadonlySet<FsmPermissionAction>> = {
     'dispatch:assign',
     'tickets:escalate',
     'contracts:manage',
+    'inventory:manage',
+    'inventory:consume',
     'rbac:manage',
   ]),
-  FSM_DISPATCHER: new Set(['workforce:read', 'dispatch:assign', 'tickets:escalate']),
-  FSM_TEAM_LEAD: new Set(['workforce:read', 'dispatch:assign', 'tickets:escalate']),
-  FSM_TECHNICIAN: new Set(['workforce:read']),
-  FSM_COMMERCIAL_MANAGER: new Set(['workforce:read', 'contracts:manage']),
+  FSM_DISPATCHER: new Set(['workforce:read', 'dispatch:assign', 'tickets:escalate', 'inventory:manage', 'inventory:consume']),
+  FSM_TEAM_LEAD: new Set(['workforce:read', 'dispatch:assign', 'tickets:escalate', 'inventory:manage', 'inventory:consume']),
+  FSM_TECHNICIAN: new Set(['workforce:read', 'inventory:consume']),
+  FSM_COMMERCIAL_MANAGER: new Set(['workforce:read', 'contracts:manage', 'inventory:manage']),
   FSM_VIEWER: new Set(['workforce:read']),
 };
 
 const PLATFORM_ADMIN_ROLES = new Set(['SUPER_ADMIN', 'TENANT_ADMIN']);
-const PLATFORM_OPS_ROLES = new Set(['OPERATIONS_MANAGER', 'FLEET_MANAGER', 'OPERATIONS']);
+const PLATFORM_OPS_ROLES = new Set(['OPERATIONS_MANAGER', 'FLEET_MANAGER', 'OPERATIONS', 'MAINTENANCE_MANAGER', 'DISPATCHER']);
+const PLATFORM_FIELD_ROLES = new Set(['TECHNICIAN', 'FIELD_TECHNICIAN', 'DRIVER', 'MECHANIC']);
 
 /**
  * Evaluates whether a caller with `platformRole` + tenant `fsmScopes` can perform
@@ -454,6 +459,10 @@ export function checkFsmPermission(input: {
     if (input.action === 'rbac:manage') {
       return { allowed: false, reason: 'Only Tenant Admins or FSM Admins can manage FSM role scopes.' };
     }
+    return { allowed: true };
+  }
+
+  if (PLATFORM_FIELD_ROLES.has(role) && input.action === 'inventory:consume') {
     return { allowed: true };
   }
 
