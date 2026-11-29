@@ -3,6 +3,7 @@ export const dynamic = 'force-dynamic';
 /**
  * GET    /api/service-tickets/checklists/templates         — list reusable SOP/Safety/QA templates
  * POST   /api/service-tickets/checklists/templates         — create template (or seedDefaults: true)
+ * PATCH  /api/service-tickets/checklists/templates         — update existing template
  * DELETE /api/service-tickets/checklists/templates?id=...  — soft-delete template
  */
 
@@ -20,6 +21,7 @@ import {
   deleteChecklistTemplate,
   listChecklistTemplates,
   seedStarterChecklistTemplates,
+  updateChecklistTemplate,
 } from '@/lib/service-tickets/dispatch-db';
 
 export const runtime = 'nodejs';
@@ -117,5 +119,51 @@ async function handleDELETE(req: NextRequest) {
   });
 }
 
+async function handlePATCH(req: NextRequest) {
+  const authz = requireAuthorizedTenant({ headers: req.headers, nextUrl: req.nextUrl });
+  if (!authz.ok) return NextResponse.json({ error: authz.error }, { status: authz.status });
+  const { tenantId, userId } = authz;
+  const platformRole = req.headers.get('x-user-role') || '';
+
+  let body: Record<string, unknown>;
+  try {
+    body = stripTenantOwnershipFields(await req.json());
+  } catch {
+    return NextResponse.json({ ok: false, error: 'Invalid JSON body.' }, { status: 400 });
+  }
+  const id = typeof body.id === 'string' ? body.id : req.nextUrl.searchParams.get('id') || '';
+  if (!id) return NextResponse.json({ ok: false, error: 'Template id is required.' }, { status: 400 });
+
+  return withTenantRls(prisma, tenantId, async (tx) => {
+    try {
+      const scopes = await getUserFsmScopes(tx, tenantId, userId ?? '');
+      const perm = checkFsmPermission({ platformRole, fsmScopes: scopes, action: 'workforce:write' });
+      if (!perm.allowed) {
+        return NextResponse.json({ ok: false, error: perm.reason ?? 'Forbidden' }, { status: 403 });
+      }
+
+      const template = await updateChecklistTemplate(tx, tenantId, id, body);
+      void logAudit({
+        tenantId,
+        userId: userId ?? undefined,
+        userRole: platformRole || undefined,
+        entityType: 'FsmChecklistTemplate',
+        entityId: template.id,
+        entityName: template.name,
+        action: 'UPDATE',
+        details: `Updated checklist template "${template.name}" (${template.items.length} items)`,
+      });
+      return NextResponse.json({ ok: true, template });
+    } catch (err) {
+      if (err instanceof WorkforceError) {
+        return NextResponse.json({ ok: false, error: err.message }, { status: err.status });
+      }
+      captureException(err, { context: 'fsm.checklists.templates.update', tags: { tenantId, id } });
+      return NextResponse.json({ ok: false, error: 'Failed to update checklist template.' }, { status: 500 });
+    }
+  });
+}
+
 export const POST = withAuditedAction(handlePOST);
+export const PATCH = withAuditedAction(handlePATCH);
 export const DELETE = withAuditedAction(handleDELETE);

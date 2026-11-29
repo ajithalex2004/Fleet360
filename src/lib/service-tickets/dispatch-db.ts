@@ -8,6 +8,8 @@
  */
 
 import type { TxClient } from '@/lib/rls';
+import type { FieldServiceReportPdfData } from '@/lib/pdf/templates/field-service-report';
+import { sanitizeChecklistItems } from './fsr-helpers';
 import { normalizeCode, type FsmTechnicianShift } from './workforce';
 import { WorkforceError, listTeams, listTechnicians, listTerritories } from './workforce-db';
 import {
@@ -1372,12 +1374,12 @@ export async function createChecklistTemplate(
   const checklistType: ChecklistType = (CHECKLIST_TYPES as readonly string[]).includes(typeRaw)
     ? (typeRaw as ChecklistType)
     : 'JOB_SOP';
-  const items = Array.isArray(input.items) ? input.items : [];
+  const items = sanitizeChecklistItems(input.items);
 
   try {
     const [row] = await tx.$queryRawUnsafe<TemplateRow[]>(
-      `INSERT INTO fsm_checklist_templates (tenant_id, code, name, checklist_type, service_type_key, is_mandatory, items)
-       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
+      `INSERT INTO fsm_checklist_templates (tenant_id, code, name, checklist_type, service_type_key, is_mandatory, items, is_active)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8)
        RETURNING id::text, tenant_id, code, name, checklist_type, service_type_key,
                  is_mandatory, items, is_active, created_at::text, updated_at::text`,
       tenantId,
@@ -1387,11 +1389,81 @@ export async function createChecklistTemplate(
       optText(input.serviceTypeKey, 64),
       input.isMandatory !== false,
       JSON.stringify(items),
+      input.isActive !== false,
     );
     return mapTemplate(row);
   } catch (err) {
     if (err instanceof Error && /unique/i.test(err.message)) {
       throw new WorkforceError(`Checklist code "${code}" already exists.`, 409);
+    }
+    throw err;
+  }
+}
+
+export async function updateChecklistTemplate(
+  tx: TxClient,
+  tenantId: string,
+  id: string,
+  input: Record<string, unknown>,
+): Promise<FsmChecklistTemplate> {
+  const tplId = assertUuid(id, 'template');
+  const sets: string[] = ['updated_at = NOW()'];
+  const params: unknown[] = [tplId, tenantId];
+  let idx = 3;
+
+  if (input.name !== undefined) {
+    const name = optText(input.name, 160);
+    if (!name) throw new WorkforceError('Checklist template name cannot be empty.', 400);
+    sets.push(`name = $${idx++}`);
+    params.push(name);
+  }
+  if (input.code !== undefined) {
+    const code = normalizeCode(String(input.code), 48);
+    if (!code) throw new WorkforceError('Valid checklist code is required.', 400);
+    sets.push(`code = $${idx++}`);
+    params.push(code);
+  }
+  if (input.checklistType !== undefined) {
+    const typeRaw = String(input.checklistType).toUpperCase();
+    if (!(CHECKLIST_TYPES as readonly string[]).includes(typeRaw)) {
+      throw new WorkforceError(`Invalid checklistType "${typeRaw}".`, 400);
+    }
+    sets.push(`checklist_type = $${idx++}`);
+    params.push(typeRaw);
+  }
+  if (input.serviceTypeKey !== undefined) {
+    sets.push(`service_type_key = $${idx++}`);
+    params.push(optText(input.serviceTypeKey, 64));
+  }
+  if (input.isMandatory !== undefined) {
+    sets.push(`is_mandatory = $${idx++}`);
+    params.push(Boolean(input.isMandatory));
+  }
+  if (input.isActive !== undefined) {
+    sets.push(`is_active = $${idx++}`);
+    params.push(Boolean(input.isActive));
+  }
+  if (input.items !== undefined) {
+    const items = sanitizeChecklistItems(input.items);
+    sets.push(`items = $${idx++}::jsonb`);
+    params.push(JSON.stringify(items));
+  }
+
+  try {
+    const rows = await tx.$queryRawUnsafe<TemplateRow[]>(
+      `UPDATE fsm_checklist_templates
+          SET ${sets.join(', ')}
+        WHERE id = $1::uuid AND tenant_id = $2 AND deleted_at IS NULL
+        RETURNING id::text, tenant_id, code, name, checklist_type, service_type_key,
+                  is_mandatory, items, is_active, created_at::text, updated_at::text`,
+      ...params,
+    );
+    if (!rows[0]) throw new WorkforceError('Checklist template not found.', 404);
+    return mapTemplate(rows[0]);
+  } catch (err) {
+    if (err instanceof WorkforceError) throw err;
+    if (err instanceof Error && /unique/i.test(err.message)) {
+      throw new WorkforceError('Checklist code already exists for this tenant.', 409);
     }
     throw err;
   }
@@ -1624,6 +1696,7 @@ interface ReportRow {
   customer_signature_url: string | null;
   technician_signature_url: string | null;
   signed_at: string | null;
+  emailed_to: string[] | null;
   created_at: string;
 }
 
@@ -1647,6 +1720,7 @@ function mapReport(r: ReportRow): FsmServiceReport {
     customerSignatureUrl: r.customer_signature_url,
     technicianSignatureUrl: r.technician_signature_url,
     signedAt: r.signed_at,
+    emailedTo: Array.isArray(r.emailed_to) ? r.emailed_to : [],
     createdAt: r.created_at,
   };
 }
@@ -1674,7 +1748,7 @@ export async function listServiceReports(
             r.recommendations, r.before_photo_urls, r.after_photo_urls,
             r.customer_signer_name, r.customer_signer_title,
             r.customer_signature_url, r.technician_signature_url,
-            r.signed_at::text, r.created_at::text
+            r.signed_at::text, r.emailed_to, r.created_at::text
        FROM fsm_service_reports r
        LEFT JOIN service_tickets st ON st.id = r.ticket_id
       WHERE ${where.join(' AND ')}
@@ -1710,7 +1784,7 @@ export async function createServiceReport(
               r.recommendations, r.before_photo_urls, r.after_photo_urls,
               r.customer_signer_name, r.customer_signer_title,
               r.customer_signature_url, r.technician_signature_url,
-              r.signed_at::text, r.created_at::text
+              r.signed_at::text, r.emailed_to, r.created_at::text
          FROM fsm_service_reports r
          LEFT JOIN service_tickets st ON st.id = r.ticket_id
         WHERE r.tenant_id = $1 AND r.idempotency_key = $2::uuid`,
@@ -1800,6 +1874,241 @@ export async function createServiceReport(
 
   const reports = await listServiceReports(tx, tenantId, { ticketId });
   return reports.find((r) => r.id === created.id)!;
+}
+
+export interface ServiceReportPdfBundle {
+  report: FsmServiceReport;
+  pdfData: FieldServiceReportPdfData;
+  customerEmail: string | null;
+}
+
+export async function getServiceReportPdfBundle(
+  tx: TxClient,
+  tenantId: string,
+  reportId: string,
+): Promise<ServiceReportPdfBundle> {
+  const id = assertUuid(reportId, 'report');
+  const rows = await tx.$queryRawUnsafe<
+    Array<
+      ReportRow & {
+        ticket_type: string | null;
+        ticket_priority: string | null;
+        ticket_status: string | null;
+        vehicle_id: string | null;
+        customer_id: string | null;
+        customer_site_id: string | null;
+        asset_id: string | null;
+      }
+    >
+  >(
+    `SELECT r.id::text, r.tenant_id, r.report_number, r.ticket_id::text,
+            st.readable_id AS ticket_readable_id, st.title AS ticket_title,
+            st.ticket_type, st.priority AS ticket_priority, st.status AS ticket_status,
+            st.vehicle_id,
+            to_jsonb(st) ->> 'customer_id' AS customer_id,
+            to_jsonb(st) ->> 'customer_site_id' AS customer_site_id,
+            to_jsonb(st) ->> 'asset_id' AS asset_id,
+            r.visit_id::text, r.work_performed, r.root_cause_code, r.remedy_code,
+            r.recommendations, r.before_photo_urls, r.after_photo_urls,
+            r.customer_signer_name, r.customer_signer_title,
+            r.customer_signature_url, r.technician_signature_url,
+            r.signed_at::text, r.emailed_to, r.created_at::text
+       FROM fsm_service_reports r
+       LEFT JOIN service_tickets st ON st.id = r.ticket_id
+      WHERE r.id = $1::uuid AND r.tenant_id = $2`,
+    id,
+    tenantId,
+  );
+  if (!rows[0]) throw new WorkforceError('Field Service Report not found.', 404);
+  const row = rows[0];
+  const report = mapReport(row);
+
+  // Company / vendor header (best-effort lookup from company_profiles or tenants)
+  let vendor = {
+    name: 'Fleet360 Field Service',
+    address: null as string | null,
+    phone: null as string | null,
+    email: null as string | null,
+  };
+  try {
+    const [reg] = await tx.$queryRawUnsafe<Array<{ reg: string | null }>>(
+      `SELECT to_regclass('public.company_profiles')::text AS reg`,
+    );
+    if (reg?.reg) {
+      const [cp] = await tx.$queryRawUnsafe<
+        Array<{ company_name: string | null; address: string | null; phone: string | null; email: string | null }>
+      >(
+        `SELECT to_jsonb(cp) ->> 'company_name' AS company_name,
+                to_jsonb(cp) ->> 'address' AS address,
+                to_jsonb(cp) ->> 'phone' AS phone,
+                to_jsonb(cp) ->> 'email' AS email
+           FROM company_profiles cp
+          WHERE cp.tenant_id = $1
+          LIMIT 1`,
+        tenantId,
+      );
+      if (cp?.company_name) {
+        vendor = {
+          name: cp.company_name,
+          address: cp.address ?? null,
+          phone: cp.phone ?? null,
+          email: cp.email ?? null,
+        };
+      }
+    }
+  } catch {
+    // Fallback to default Fleet360 Field Service header
+  }
+
+  // Customer & Site details
+  let customerName: string | null = null;
+  let customerEmail: string | null = null;
+  if (row.customer_id) {
+    try {
+      const [cu] = await tx.$queryRawUnsafe<Array<{ name_en: string | null; email: string | null }>>(
+        `SELECT name_en, to_jsonb(customers) ->> 'email' AS email
+           FROM customers
+          WHERE id = $1 AND tenant_id = $2
+          LIMIT 1`,
+        row.customer_id,
+        tenantId,
+      );
+      customerName = cu?.name_en ?? null;
+      customerEmail = cu?.email ?? null;
+    } catch {
+      // Optional customer enrichment
+    }
+  }
+
+  let siteName: string | null = null;
+  let siteAddress: string | null = null;
+  if (row.customer_site_id && UUID_RE.test(row.customer_site_id)) {
+    try {
+      const [cs] = await tx.$queryRawUnsafe<Array<{ name: string | null; address: string | null }>>(
+        `SELECT name, address FROM customer_sites WHERE id = $1::uuid AND tenant_id = $2 LIMIT 1`,
+        row.customer_site_id,
+        tenantId,
+      );
+      siteName = cs?.name ?? null;
+      siteAddress = cs?.address ?? null;
+    } catch {
+      // Optional site enrichment
+    }
+  }
+
+  // Visit & Crew summary
+  let visitSummary: FieldServiceReportPdfData['visit'] = null;
+  let leadTechName: string | null = null;
+  if (row.visit_id) {
+    try {
+      const visit = await getWorkVisit(tx, tenantId, row.visit_id);
+      const crewNames = visit.crew.map((c) => c.fullName);
+      leadTechName = visit.crew.find((c) => c.role === 'LEAD')?.fullName ?? crewNames[0] ?? null;
+      visitSummary = {
+        visitNumber: visit.visitNumber,
+        status: visit.status,
+        arrivedAt: visit.arrivedAt,
+        completedAt: visit.completedAt,
+        actualTravelMins: visit.actualTravelMins,
+        actualWorkMins: visit.actualWorkMins,
+        crewNames,
+      };
+    } catch {
+      // Visit may have been deleted
+    }
+  }
+
+  // Linked digital checklist runs
+  const runs = await listChecklistRuns(tx, tenantId, {
+    ticketId: row.ticket_id,
+    ...(row.visit_id ? { visitId: row.visit_id } : {}),
+  });
+
+  const pdfData: FieldServiceReportPdfData = {
+    id: report.id,
+    reportNumber: report.reportNumber,
+    createdAt: report.createdAt,
+    signedAt: report.signedAt,
+    vendor,
+    ticket: {
+      id: report.ticketId,
+      readableId: report.ticketReadableId,
+      title: report.ticketTitle || 'Field Service Work Order',
+      ticketType: row.ticket_type || 'FIELD_SERVICE',
+      priority: row.ticket_priority || 'Medium',
+      status: row.ticket_status || 'Completed',
+      customerName,
+      siteName,
+      siteAddress,
+      assetTag: row.asset_id,
+      vehicleRef: row.vehicle_id,
+    },
+    visit: visitSummary,
+    workPerformed: report.workPerformed,
+    rootCauseCode: report.rootCauseCode,
+    remedyCode: report.remedyCode,
+    recommendations: report.recommendations,
+    checklists: runs.map((r) => ({
+      templateName: r.templateName,
+      checklistType: r.checklistType,
+      status: r.status,
+      completedByName: r.completedByName,
+      completedAt: r.completedAt,
+      items: r.responses.map((item) => ({
+        label: item.label,
+        type: item.type,
+        value: item.value,
+        notes: item.notes,
+      })),
+    })),
+    beforePhotoUrls: report.beforePhotoUrls,
+    afterPhotoUrls: report.afterPhotoUrls,
+    customerSignerName: report.customerSignerName,
+    customerSignerTitle: report.customerSignerTitle,
+    customerSignatureUrl: report.customerSignatureUrl,
+    technicianSignatureUrl: report.technicianSignatureUrl,
+    leadTechnicianName: leadTechName,
+  };
+
+  return { report, pdfData, customerEmail };
+}
+
+export async function recordServiceReportEmailed(
+  tx: TxClient,
+  tenantId: string,
+  reportId: string,
+  recipients: string[],
+  actor: string,
+): Promise<string[]> {
+  const id = assertUuid(reportId, 'report');
+  const [existing] = await tx.$queryRawUnsafe<
+    Array<{ ticket_id: string; report_number: string; emailed_to: string[] | null }>
+  >(
+    `SELECT ticket_id::text, report_number, emailed_to
+       FROM fsm_service_reports
+      WHERE id = $1::uuid AND tenant_id = $2`,
+    id,
+    tenantId,
+  );
+  if (!existing) throw new WorkforceError('Field Service Report not found.', 404);
+
+  const merged = Array.from(new Set([...(existing.emailed_to ?? []), ...recipients]));
+  await tx.$executeRawUnsafe(
+    `UPDATE fsm_service_reports
+        SET emailed_to = $3::text[]
+      WHERE id = $1::uuid AND tenant_id = $2`,
+    id,
+    tenantId,
+    merged,
+  );
+
+  await appendTicketHistory(tx, tenantId, existing.ticket_id, {
+    status: 'Completed',
+    actor,
+    note: `Emailed Field Service Report PDF ${existing.report_number} to ${recipients.join(', ')}`,
+  });
+
+  return merged;
 }
 
 // ── Dispatch Board Composite Query ───────────────────────────────────────────

@@ -503,6 +503,7 @@ export const MODULES: ModuleDef[] = [
       { label: 'Service Tickets', href: '/service-tickets', icon: LayoutDashboard },
       { label: 'Dispatch Board & Map', href: '/service-tickets/dispatch', icon: Calendar },
       { label: 'Technician Field App', href: '/service-tickets/field-app', icon: Smartphone },
+      { label: 'Checklist Templates', href: '/service-tickets/checklists', icon: ClipboardList },
       { label: 'Technicians & Teams', href: '/service-tickets/technicians', icon: Users },
       { label: 'AMC & Warranties', href: '/service-tickets/contracts', icon: ShieldCheck },
       { label: 'Service Catalog & SLA', href: '/service-tickets/catalog', icon: ListTree },

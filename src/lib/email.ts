@@ -148,6 +148,12 @@ export async function isEmailTransportConfigured(): Promise<boolean> {
   return resolveEmailTransport(platformCfg).kind !== 'none';
 }
 
+export interface EmailAttachment {
+  filename: string;
+  content: Buffer | string; // Buffer or base64-encoded string
+  contentType?: string;
+}
+
 export interface EmailMessage {
   to: string | string[];
   subject: string;
@@ -155,6 +161,7 @@ export interface EmailMessage {
   text?: string;
   from?: string;          // override default
   replyTo?: string;
+  attachments?: EmailAttachment[];
 }
 
 interface SmtpConfig {
@@ -326,6 +333,15 @@ async function sendViaResend(
     ...(msg.text ? { text: msg.text } : {}),
     ...(!msg.html && !msg.text ? { text: cleanSubject } : {}),
     ...(replyTo ? { reply_to: replyTo } : {}),
+    ...(msg.attachments && msg.attachments.length > 0
+      ? {
+          attachments: msg.attachments.map((a) => ({
+            filename: sanitizeHeaderValue(a.filename),
+            content: Buffer.isBuffer(a.content) ? a.content.toString('base64') : a.content,
+            ...(a.contentType ? { content_type: a.contentType } : {}),
+          })),
+        }
+      : {}),
   };
 
   try {
@@ -410,6 +426,16 @@ async function sendViaSendGrid(msg: EmailMessage, recipients: string[]): Promise
       msg.text ? { type: 'text/plain', value: msg.text } : null,
       msg.html ? { type: 'text/html', value: msg.html } : null,
     ].filter(Boolean) as { type: string; value: string }[],
+    ...(msg.attachments && msg.attachments.length > 0
+      ? {
+          attachments: msg.attachments.map((a) => ({
+            filename: sanitizeHeaderValue(a.filename),
+            content: Buffer.isBuffer(a.content) ? a.content.toString('base64') : a.content,
+            type: a.contentType || 'application/octet-stream',
+            disposition: 'attachment',
+          })),
+        }
+      : {}),
   };
   if (body.content.length === 0) {
     body.content.push({ type: 'text/plain', value: msg.subject });
@@ -472,6 +498,15 @@ async function sendViaSmtp(
       text: msg.text,
       html: msg.html,
       ...(replyTo ? { replyTo } : {}),
+      ...(msg.attachments && msg.attachments.length > 0
+        ? {
+            attachments: msg.attachments.map((a) => ({
+              filename: sanitizeHeaderValue(a.filename),
+              content: Buffer.isBuffer(a.content) ? a.content : Buffer.from(a.content, 'base64'),
+              contentType: a.contentType,
+            })),
+          }
+        : {}),
     });
     return { sent: true, transport: 'smtp', id: typeof info?.messageId === 'string' ? info.messageId : undefined };
   } catch (err) {
