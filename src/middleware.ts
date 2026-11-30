@@ -493,9 +493,9 @@ export const config = {
      * Match all paths EXCEPT:
      *  - _next/static (static files)
      *  - _next/image  (image optimisation)
-     *  - favicon.ico, manifest*.json, counter-sw.js (static PWA files)
+     *  - static brand icons & PWA files in public/ (avoiding unnecessary session/Redis hits)
      *  - /static/* (public static assets)
      */
-    '/((?!_next/static|_next/image|favicon\\.ico|manifest\\.json|manifest-technician\\.json|counter-sw\\.js|static/).*)',
+    '/((?!_next/static|_next/image|favicon\\.ico|favicon\\.png|icon-192\\.png|icon-512\\.png|logo-fleet360\\.png|manifest\\.json|manifest-technician\\.json|counter-sw\\.js|static/).*)',
   ],
 };

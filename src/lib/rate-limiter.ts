@@ -79,6 +79,15 @@ class InMemoryRateLimiter {
  * one instance per distinct limit value we encounter.
  */
 const _redisLimiters: Map<string, import('@upstash/ratelimit').Ratelimit> = new Map();
+const _ephemeralBlockCache: Map<string, number> = new Map();
+const MAX_EPHEMERAL_CACHE_ENTRIES = 10_000;
+
+/**
+ * When Upstash Redis fails (network blip, timeout, or monthly request quota
+ * exhaustion), fall back to the in-process limiter for this cooldown instead
+ * of hammering the failing Redis endpoint on every request.
+ */
+export const REDIS_RATE_LIMIT_BACKOFF_MS = 60_000;
 
 async function checkWithRedis(
   key: string,
@@ -89,6 +98,10 @@ async function checkWithRedis(
   const { Ratelimit } = await import('@upstash/ratelimit');
   const redis = getRedis()!;
 
+  if (_ephemeralBlockCache.size >= MAX_EPHEMERAL_CACHE_ENTRIES) {
+    _ephemeralBlockCache.clear();
+  }
+
   const cacheKey = `${windowMs}:${limit}`;
   if (!_redisLimiters.has(cacheKey)) {
     _redisLimiters.set(
@@ -97,6 +110,7 @@ async function checkWithRedis(
         redis,
         limiter: Ratelimit.slidingWindow(limit, `${Math.round(windowMs / 1000)} s`),
         prefix:  'rl:fleet360',
+        ephemeralCache: _ephemeralBlockCache,
       }),
     );
   }
@@ -117,6 +131,7 @@ export class RateLimiter {
   private readonly windowMs: number;
   private readonly maxRequests: number;
   private readonly fallback: InMemoryRateLimiter;
+  private redisBackoffUntil = 0;
 
   constructor(options: RateLimiterOptions) {
     this.windowMs    = options.windowMs;
@@ -132,14 +147,17 @@ export class RateLimiter {
   async check(key: string, limit?: number): Promise<RateLimitResult> {
     const effectiveLimit = limit ?? this.maxRequests;
     const redis = getRedis();
+    const now = Date.now();
 
-    if (redis) {
+    if (redis && now >= this.redisBackoffUntil) {
       try {
         return await checkWithRedis(key, this.windowMs, effectiveLimit);
       } catch (err) {
-        // Redis unreachable — degrade gracefully to in-memory so requests
-        // aren't blocked due to an infrastructure hiccup.
-        console.warn('[rate-limiter] Redis error, falling back to in-memory:', err);
+        // Redis unreachable or quota-exhausted — open a short circuit-breaker
+        // and degrade gracefully to in-memory so requests aren't blocked and
+        // failing Upstash calls aren't spammed on every request.
+        this.redisBackoffUntil = now + REDIS_RATE_LIMIT_BACKOFF_MS;
+        console.warn('[rate-limiter] Redis error, falling back to in-memory for 60s:', err);
       }
     }
 

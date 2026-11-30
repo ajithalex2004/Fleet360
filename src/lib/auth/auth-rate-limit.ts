@@ -164,6 +164,7 @@ async function incrementCounter(key: string, windowSec = AUTH_THROTTLE_WINDOW_SE
       const count = await withRedisTimeout(redis.incr(key));
       if (count === 1 && typeof redis.expire === 'function') {
         await withRedisTimeout(redis.expire(key, windowSec));
+        return { count, retryAfterSec: windowSec };
       }
       let retryAfterSec = windowSec;
       if (typeof redis.ttl === 'function') {

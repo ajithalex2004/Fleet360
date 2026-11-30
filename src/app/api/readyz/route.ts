@@ -34,7 +34,12 @@ export async function GET() {
   }
 
   // 2b. Ensure Redis revocation mirror is hydrated before pod serves traffic.
-  await rehydrateRevocationsToRedis({ onlyUnsyncedIfHydrated: true }).catch(() => {});
+  // Once verified hydrated, throttle repeat readiness checks to at most once
+  // per minute so frequent uptime probes do not burn Upstash Redis quota.
+  await rehydrateRevocationsToRedis({
+    onlyUnsyncedIfHydrated: true,
+    minIntervalMs: 60_000,
+  }).catch(() => {});
 
   // 3. Optional Go backend version discovery: decoupled from readiness
   // (unreachability or degraded Go service does NOT cause 503)
