@@ -42,9 +42,20 @@ if (guard.replaced.length > 0 && !process.env.__FLEET360_DB_GUARD_REPORTED) {
   );
 }
 
+// Never burn production Upstash Redis request quota from local test runs that
+// inherit UPSTASH_REDIS_REST_URL from `.env`. Tests that exercise Redis mock
+// `@/lib/upstash` or explicitly set `ALLOW_REMOTE_TEST_REDIS=1`.
+if (process.env.ALLOW_REMOTE_TEST_REDIS !== '1') {
+  const upstashUrl = process.env.UPSTASH_REDIS_REST_URL?.trim();
+  if (upstashUrl && !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?/i.test(upstashUrl)) {
+    process.env.UPSTASH_REDIS_REST_URL = '';
+    process.env.UPSTASH_REDIS_REST_TOKEN = '';
+  }
+}
+
 // Web Crypto polyfill (Node < 20)
 if (typeof globalThis.crypto === 'undefined' || !globalThis.crypto.subtle) {
-  globalThis.crypto = (crypto as any).webcrypto;
+  globalThis.crypto = (crypto as unknown as { webcrypto: Crypto }).webcrypto;
 }
 
 /**

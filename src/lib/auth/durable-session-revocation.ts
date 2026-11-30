@@ -52,7 +52,33 @@ const REVOCATION_HYDRATED_KEY = 'revocation:hydrated:v1';
 
 const DEFAULT_PRUNE_BATCH = 100;
 const MIRROR_TTL_SECONDS = 25 * 60 * 60;
-const SYNC_LOOP_INTERVAL_MS = 15_000;
+/**
+ * Background outbox & cold-Redis reconciliation cadence (5 minutes).
+ *
+ * Interactive logouts and scope revocations mirror to Redis synchronously at
+ * t = 0 s, transient write failures trigger fast bounded retries (1.5 s / 5 s
+ * / 15 s) via `scheduleRevocationRedisSync()`, and boot hydration runs once on
+ * startup. Polling every 5 minutes instead of 15 seconds reduces idle Upstash
+ * Redis checks by 20x (~172.8k/mo -> ~8.6k/mo per replica).
+ */
+export const SYNC_LOOP_INTERVAL_MS = 5 * 60 * 1000;
+/**
+ * Minimum interval between refreshes of the 25-hour `revocation:hydrated:v1`
+ * sentinel during steady-state outbox sweeps (1 hour vs 25 h TTL).
+ */
+export const SENTINEL_REFRESH_INTERVAL_MS = 60 * 60 * 1000;
+const MAX_TRACKED_SCOPE_KEYS = 5_000;
+
+let lastSentinelRefreshAt = 0;
+let lastSentinelVerifiedAt = 0;
+const mirroredScopeNotBefore = new Map<string, number>();
+
+/** Tests only: clear in-process outbox & sentinel refresh watermarks. */
+export function resetRehydrationTrackingForTests(): void {
+  lastSentinelRefreshAt = 0;
+  lastSentinelVerifiedAt = 0;
+  mirroredScopeNotBefore.clear();
+}
 
 /**
  * In non-production unit tests that explicitly stub `@/lib/prisma` as `{}` while
@@ -459,10 +485,17 @@ export interface RehydrateOptions {
   limit?: number;
   /**
    * When true AND `revocation:hydrated:v1` is already present in Redis, only
-   * drain token rows where `redis_synced_at IS NULL` (outbox mode). When the
-   * sentinel is missing (cold/flushed Redis), always runs a full active sweep.
+   * drain token rows where `redis_synced_at IS NULL` (outbox mode) and skip
+   * re-writing unchanged scope revocations or a freshly-refreshed sentinel.
+   * When the sentinel is missing (cold/flushed Redis), always runs a full active sweep.
    */
   onlyUnsyncedIfHydrated?: boolean;
+  /**
+   * Optional minimum interval (ms) between consecutive Redis checks when this
+   * process has ALREADY verified hydration recently (used by frequent `/api/readyz`
+   * probes so health monitors do not burn Upstash Redis quota).
+   */
+  minIntervalMs?: number;
 }
 
 let inFlightRehydrate: Promise<{ tokensMirrored: number; scopesMirrored: number; hydratedSentinelSet: boolean }> | null = null;
@@ -480,6 +513,16 @@ export async function rehydrateRevocationsToRedis(
   const opts: RehydrateOptions =
     typeof limitOrOpts === 'number' ? { limit: limitOrOpts } : limitOrOpts;
 
+  if (
+    opts.onlyUnsyncedIfHydrated &&
+    typeof opts.minIntervalMs === 'number' &&
+    opts.minIntervalMs > 0 &&
+    lastSentinelVerifiedAt > 0 &&
+    Date.now() - lastSentinelVerifiedAt < opts.minIntervalMs
+  ) {
+    return { tokensMirrored: 0, scopesMirrored: 0, hydratedSentinelSet: true };
+  }
+
   const run = (async () => {
     const redis = getRedis();
     if (!redis || isEmptyTestPrismaStub()) {
@@ -491,7 +534,16 @@ export async function rehydrateRevocationsToRedis(
       const val = await redis.get(REVOCATION_HYDRATED_KEY);
       sentinelPresent = val !== null && val !== undefined;
     } catch {
+      lastSentinelVerifiedAt = 0;
       return { tokensMirrored: 0, scopesMirrored: 0, hydratedSentinelSet: false };
+    }
+
+    if (!sentinelPresent) {
+      // Cold/flushed Redis: drop all local mirror watermarks so every active
+      // revocation and scope gets re-mirrored cleanly before stamping sentinel.
+      mirroredScopeNotBefore.clear();
+      lastSentinelRefreshAt = 0;
+      lastSentinelVerifiedAt = 0;
     }
 
     const outboxOnly = Boolean(opts.onlyUnsyncedIfHydrated && sentinelPresent);
@@ -559,9 +611,12 @@ export async function rehydrateRevocationsToRedis(
       if (page === maxPages - 1) truncated = true;
     }
 
-    // Always re-mirror recent bulk `session_revocations` (25h window, small table)
-    // even in outbox mode so a transient Redis write-miss on `revokeSessions()`
-    // heals on retry and on the 15 s background loop.
+    // Check recent bulk `session_revocations` (25h window, small table).
+    // In outbox mode against an already-hydrated Redis, skip keys whose exact
+    // `not_before` timestamp was already mirrored by this process so steady-state
+    // sweeps issue zero redundant Redis SET commands. Any new revocation has a
+    // strictly newer `not_before` and mirrors immediately; a Redis flush clears
+    // `mirroredScopeNotBefore` above and re-mirrors every active scope.
     const scopes = await withPlatformAdmin(
       prisma,
       (tx) =>
@@ -593,24 +648,47 @@ export async function rehydrateRevocationsToRedis(
       } else {
         continue;
       }
+      if (outboxOnly && mirroredScopeNotBefore.get(key) === nbfMs) {
+        continue;
+      }
       try {
         await redis.set(key, nbfMs, { ex: MIRROR_TTL_SECONDS });
+        if (mirroredScopeNotBefore.size >= MAX_TRACKED_SCOPE_KEYS) {
+          mirroredScopeNotBefore.clear();
+        }
+        mirroredScopeNotBefore.set(key, nbfMs);
         scopesMirrored += 1;
       } catch {
         scopeMirrorFailures += 1;
       }
     }
 
-    // Only stamp the hydration sentinel when EVERY active/unsynced row in this
-    // sweep mirrored cleanly without truncation, so Edge never unblocks on a
-    // half-hydrated cache.
+    // Only stamp/refresh the 25-hour hydration sentinel when EVERY active/unsynced
+    // row in this sweep mirrored cleanly without truncation. During steady-state
+    // outbox ticks against an already-hydrated Redis, refresh at most once per
+    // SENTINEL_REFRESH_INTERVAL_MS (1 h) unless new rows were drained.
+    const now = Date.now();
+    const shouldRefreshSentinel =
+      !sentinelPresent ||
+      !outboxOnly ||
+      tokensMirrored > 0 ||
+      scopesMirrored > 0 ||
+      now - lastSentinelRefreshAt >= SENTINEL_REFRESH_INTERVAL_MS;
+
     let hydratedSentinelSet = sentinelPresent;
     if (!truncated && tokenMirrorFailures === 0 && scopeMirrorFailures === 0) {
-      try {
-        await redis.set(REVOCATION_HYDRATED_KEY, '1', { ex: MIRROR_TTL_SECONDS });
-        hydratedSentinelSet = true;
-      } catch {
-        hydratedSentinelSet = false;
+      if (shouldRefreshSentinel) {
+        try {
+          await redis.set(REVOCATION_HYDRATED_KEY, '1', { ex: MIRROR_TTL_SECONDS });
+          hydratedSentinelSet = true;
+          lastSentinelRefreshAt = now;
+          lastSentinelVerifiedAt = now;
+        } catch {
+          hydratedSentinelSet = false;
+          lastSentinelVerifiedAt = 0;
+        }
+      } else if (sentinelPresent) {
+        lastSentinelVerifiedAt = now;
       }
     }
 

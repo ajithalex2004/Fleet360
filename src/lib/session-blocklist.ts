@@ -103,10 +103,22 @@ export async function revokeSessionKeyInRedis(
   return writeRedisKeys([redisKey], ttlSec);
 }
 
+function isUpstashQuotaExceeded(why: unknown): boolean {
+  const msg = why instanceof Error ? why.message : String(why ?? '');
+  return /max requests limit exceeded/i.test(msg);
+}
+
 function unavailable(why: unknown): boolean {
   if (process.env.NODE_ENV !== 'production') {
     console.warn('[session-blocklist] isSessionRevoked failed (allowing outside production):', why);
     return false;
+  }
+  if (isUpstashQuotaExceeded(why)) {
+    console.error(
+      '[session-blocklist] isSessionRevoked failed; refusing the token (fail closed) — Upstash Redis monthly request quota exhausted (upgrade Upstash plan or rotate UPSTASH_REDIS_REST_URL):',
+      why instanceof Error ? why.message : String(why),
+    );
+    return true;
   }
   console.error('[session-blocklist] isSessionRevoked failed; refusing the token (fail closed):', why);
   return true;
