@@ -196,6 +196,8 @@ export const PROTECTED_UI_PREFIXES: readonly string[] = [
   '/mobile-apps',
   '/portal',
   '/driver',
+  '/driver-app',
+  '/driver-feedback',
   '/approvals',
   '/ai-platform',
   '/vendors',
@@ -220,9 +222,16 @@ export function isPublicPath(pathname: string): boolean {
 /**
  * Returns true if the given pathname is a tenant-protected UI route
  * that should redirect to /login on unauthenticated access.
+ *
+ * Uses strict path-segment boundary matching (`pathname === prefix` or
+ * `pathname.startsWith(prefix + '/')`) so short prefixes like `'/m'` do not
+ * accidentally capture unrelated root files such as `/manifest.json` or
+ * `/manifest-technician.json`.
  */
 export function isProtectedUiPath(pathname: string): boolean {
-  return PROTECTED_UI_PREFIXES.some(prefix => pathname.startsWith(prefix));
+  return PROTECTED_UI_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
 }
 
 /**
