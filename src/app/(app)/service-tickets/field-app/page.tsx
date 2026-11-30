@@ -34,6 +34,7 @@ import {
   Clock,
   X,
   UploadCloud,
+  Download,
 } from 'lucide-react';
 import { PageHeader } from '@/components/ui/page-theme';
 import type { FsmTechnician } from '@/lib/service-tickets/workforce';
@@ -589,6 +590,13 @@ export default function TechnicianFieldAppPage() {
             >
               <Smartphone className="w-3.5 h-3.5" /> Mobile PWA (/technician-app)
             </Link>
+            <a
+              href="/api/mobile/download-apk?app=technician"
+              download="Fleet360-Technician.apk"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-xs font-semibold text-emerald-700 dark:text-emerald-300"
+            >
+              <Download className="w-3.5 h-3.5" /> Download Android APK
+            </a>
             <Link
               href="/service-tickets/dispatch"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-main)]"

@@ -22,6 +22,7 @@ interface MobileApp {
   description: string;
   href: string;
   apkHref?: string;
+  apkFilename?: string;
   icon: LucideIcon;
   gradient: string;
   ring: string;
@@ -39,6 +40,7 @@ const APPS: MobileApp[] = [
       'Simplest container drayage driver app — My Jobs (Active Jobs & History), Single Next-Action L1/L2/Reassign progression, 1-Tap Ramp Offload ETC (1/2/3/4 Hrs), and Turn-by-Turn Google Maps navigation.',
     href: '/driver-app/today',
     apkHref: '/api/mobile/download-apk?app=driver',
+    apkFilename: 'Fleet360-Driver.apk',
     icon: BusFront,
     gradient: 'from-blue-600 via-indigo-600 to-cyan-600',
     ring: 'ring-blue-500/50',
@@ -61,6 +63,7 @@ const APPS: MobileApp[] = [
       'Universal mobile booking app for all mobility domains (Freight & Logistics, Chauffeur, School Bus, Staff Transport, Car Rental). Features 1-Touch Biometrics, Dual-Channel OTP, Multi-Stop Routing, GS1 Barcode Scanning, Live IoT Reefer Temp, e-BOL & e-POD with Photo.',
     href: '/m',
     apkHref: '/api/mobile/download-apk',
+    apkFilename: 'Fleet360 Booking App.apk',
     icon: Smartphone,
     gradient: 'from-orange-600 via-amber-600 to-yellow-600',
     ring: 'ring-orange-500/50',
@@ -80,8 +83,10 @@ const APPS: MobileApp[] = [
     name: 'Fleet360 Field Technician App',
     audience: 'HVAC, MEP, Electrical & FM Field Technicians',
     description:
-      'Offline-first mobile PWA & Capacitor app for field service technicians — IndexedDB offline job cache & photo queue, EN/AR/UR RTL support, 250 m GPS geofenced check-in, QR asset scanner, SOP checklists, and dual e-Sign FSR PDF.',
+      'Offline-first mobile PWA & standalone Android APK for field service technicians — IndexedDB offline job cache & photo queue, EN/AR/UR RTL support, 250 m GPS geofenced check-in, QR asset scanner, SOP checklists, Van Stock / spare parts consumption, and dual e-Sign FSR PDF.',
     href: '/technician-app',
+    apkHref: '/api/mobile/download-apk?app=technician',
+    apkFilename: 'Fleet360-Technician.apk',
     icon: Wrench,
     gradient: 'from-emerald-600 via-teal-600 to-cyan-600',
     ring: 'ring-emerald-500/50',
@@ -91,9 +96,10 @@ const APPS: MobileApp[] = [
       'IndexedDB Offline Sync',
       'EN / AR / UR (RTL)',
       '250m GPS Geofence',
-      'QR Asset Scanner',
+      'Van Stock & Parts',
       'Digital SOP Checklists',
       'e-Sign FSR PDF',
+      'Native Android APK',
     ],
   },
   {
@@ -261,7 +267,7 @@ export default function MobileAppsPage() {
                     {app.apkHref && (
                       <a
                         href={app.apkHref}
-                        download={app.id === 'fleet360-driver' ? 'Fleet360-Driver.apk' : 'Fleet360 Booking App.apk'}
+                        download={app.apkFilename ?? 'Fleet360.apk'}
                         className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-400 text-xs sm:text-sm font-semibold border border-emerald-500/30 transition-all shadow-md"
                       >
                         <Download className="w-4 h-4 text-emerald-400" />
