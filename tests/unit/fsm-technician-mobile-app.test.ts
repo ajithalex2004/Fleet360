@@ -40,6 +40,10 @@ describe('Offline-First Technician Mobile App (/technician-app — PR 6)', () =>
     expect(getTechDir('en')).toBe('ltr');
     expect(getTechDir('ar')).toBe('rtl');
     expect(getTechDir('ur')).toBe('rtl');
+    expect(getTechI18n('en').tabWork).toBe('Job Details');
+    expect(getTechI18n('en').openJob).toBe('Job Details');
+    expect(getTechI18n('en').scanRfid).toContain('RFID');
+    expect(getTechI18n('en').scanQrCamera).toContain('QR');
     expect(statusLabelFor('EN_ROUTE', getTechI18n('ar'))).toBe('في الطريق');
     expect(statusLabelFor('COMPLETED', getTechI18n('ur'))).toBe('مکمل');
   });

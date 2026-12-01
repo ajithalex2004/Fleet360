@@ -12,8 +12,15 @@ import android.content.pm.PackageManager;
 import android.media.AudioAttributes;
 import android.media.RingtoneManager;
 import android.net.Uri;
+import android.nfc.NdefMessage;
+import android.nfc.NdefRecord;
+import android.nfc.NfcAdapter;
+import android.nfc.Tag;
+import android.nfc.tech.Ndef;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import androidx.core.app.ActivityCompat;
@@ -21,9 +28,12 @@ import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeActivity;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import org.json.JSONObject;
 
@@ -42,6 +52,8 @@ public class MainActivity extends BridgeActivity {
     private static final String CHANNEL_ID = Fleet360DispatchService.ALERT_CHANNEL_ID;
     private static final String CHANNEL_NAME = Fleet360DispatchService.ALERT_CHANNEL_NAME;
     private static final int REQ_POST_NOTIFICATIONS = 4360;
+    private static final int REQ_CAMERA = 4361;
+    private volatile boolean rfidScanActive = false;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -75,6 +87,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onPause() {
+        disableRfidReaderMode();
         syncWebViewTokenToNativeService();
         super.onPause();
         // Keep WebView JS timers running when the driver switches to Google Maps
@@ -223,6 +236,164 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private void requestCameraPermissionIfNeeded() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+            != PackageManager.PERMISSION_GRANTED) {
+            ActivityCompat.requestPermissions(
+                this,
+                new String[]{Manifest.permission.CAMERA},
+                REQ_CAMERA
+            );
+        }
+    }
+
+    private String enableRfidReaderMode() {
+        try {
+            NfcAdapter adapter = NfcAdapter.getDefaultAdapter(this);
+            if (adapter == null) {
+                return "{\"ok\":false,\"status\":\"NO_NFC_HARDWARE\"}";
+            }
+            if (!adapter.isEnabled()) {
+                return "{\"ok\":false,\"status\":\"NFC_DISABLED\"}";
+            }
+            int flags = NfcAdapter.FLAG_READER_NFC_A
+                | NfcAdapter.FLAG_READER_NFC_B
+                | NfcAdapter.FLAG_READER_NFC_F
+                | NfcAdapter.FLAG_READER_NFC_V
+                | NfcAdapter.FLAG_READER_NFC_BARCODE;
+            rfidScanActive = true;
+            runOnUiThread(() -> {
+                try {
+                    adapter.enableReaderMode(this, this::handleRfidTagDiscovered, flags, null);
+                } catch (Exception ignored) {
+                    rfidScanActive = false;
+                }
+            });
+            return "{\"ok\":true,\"status\":\"SCANNING\"}";
+        } catch (Exception e) {
+            rfidScanActive = false;
+            return "{\"ok\":false,\"status\":\"ERROR\"}";
+        }
+    }
+
+    private void disableRfidReaderMode() {
+        rfidScanActive = false;
+        try {
+            NfcAdapter adapter = NfcAdapter.getDefaultAdapter(this);
+            if (adapter != null) {
+                runOnUiThread(() -> {
+                    try {
+                        adapter.disableReaderMode(this);
+                    } catch (Exception ignored) {
+                    }
+                });
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void handleRfidTagDiscovered(Tag tag) {
+        if (tag == null) return;
+        String uidHex = bytesToHex(tag.getId());
+        String ndefText = extractNdefText(tag);
+        String tagId = (ndefText != null && !ndefText.isEmpty()) ? ndefText : uidHex;
+        String[] techList = tag.getTechList();
+        String tech = (techList != null && techList.length > 0) ? techList[0] : "NFC_RFID";
+
+        disableRfidReaderMode();
+        vibrateBrief();
+
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("tagId", tagId);
+            payload.put("uid", uidHex);
+            payload.put("ndef", ndefText != null ? ndefText : "");
+            payload.put("tech", tech);
+            payload.put("source", "RFID_NFC");
+            String js = "window.dispatchEvent(new CustomEvent('fleet360:rfid-scan', { detail: "
+                + payload.toString() + " }));";
+            runOnUiThread(() -> {
+                Bridge b = getBridge();
+                if (b != null && b.getWebView() != null) {
+                    b.getWebView().evaluateJavascript(js, null);
+                }
+            });
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static String bytesToHex(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) return "";
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) {
+            sb.append(String.format(Locale.US, "%02X", b & 0xFF));
+        }
+        return sb.toString();
+    }
+
+    private static String extractNdefText(Tag tag) {
+        Ndef ndef = null;
+        try {
+            ndef = Ndef.get(tag);
+            if (ndef == null) return null;
+            ndef.connect();
+            NdefMessage msg = ndef.getNdefMessage();
+            if (msg == null) return null;
+            for (NdefRecord record : msg.getRecords()) {
+                if (record == null) continue;
+                short tnf = record.getTnf();
+                byte[] type = record.getType();
+                byte[] payload = record.getPayload();
+                if (payload == null || payload.length == 0) continue;
+
+                // Well-known Text Record (RTD_TEXT)
+                if (tnf == NdefRecord.TNF_WELL_KNOWN && Arrays.equals(type, NdefRecord.RTD_TEXT)) {
+                    int langLen = payload[0] & 0x3F;
+                    if (payload.length > 1 + langLen) {
+                        boolean isUtf16 = (payload[0] & 0x80) != 0;
+                        String decoded = new String(
+                            payload,
+                            1 + langLen,
+                            payload.length - 1 - langLen,
+                            isUtf16 ? StandardCharsets.UTF_16 : StandardCharsets.UTF_8
+                        ).trim();
+                        if (!decoded.isEmpty()) return decoded;
+                    }
+                }
+                // URI Record
+                Uri uri = record.toUri();
+                if (uri != null && !uri.toString().trim().isEmpty()) {
+                    return uri.toString().trim();
+                }
+                // Fallback printable UTF-8 payload
+                String raw = new String(payload, StandardCharsets.UTF_8).replaceAll("[\\p{Cntrl}]", "").trim();
+                if (!raw.isEmpty()) return raw;
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (ndef != null) {
+                try {
+                    ndef.close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        return null;
+    }
+
+    private void vibrateBrief() {
+        try {
+            Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            if (v == null || !v.hasVibrator()) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                v.vibrate(VibrationEffect.createOneShot(80, VibrationEffect.DEFAULT_AMPLITUDE));
+            } else {
+                v.vibrate(80);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     public class Fleet360NotificationBridge {
         private final Context context;
 
@@ -360,6 +531,40 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public String getLastKnownLocationJson() {
             return Fleet360DispatchService.getLatestLocationJson(context);
+        }
+
+        @JavascriptInterface
+        public void requestCameraPermission() {
+            runOnUiThread(MainActivity.this::requestCameraPermissionIfNeeded);
+        }
+
+        @JavascriptInterface
+        public boolean isNfcSupported() {
+            try {
+                return NfcAdapter.getDefaultAdapter(context) != null;
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean isNfcEnabled() {
+            try {
+                NfcAdapter a = NfcAdapter.getDefaultAdapter(context);
+                return a != null && a.isEnabled();
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public String startRfidScan() {
+            return enableRfidReaderMode();
+        }
+
+        @JavascriptInterface
+        public void stopRfidScan() {
+            disableRfidReaderMode();
         }
     }
 }

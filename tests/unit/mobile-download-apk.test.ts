@@ -16,7 +16,7 @@ describe('GET /api/mobile/download-apk?app=technician', () => {
     const res = await GET(new NextRequest('https://fleet360.example.com/api/mobile/download-apk?app=technician'));
     expect(res.status).toBe(302);
     expect(res.headers.get('location')).toBe(
-      'https://github.com/ajithalex2004/Fleet360/releases/download/technician-v1.0.0/Fleet360-Technician.apk',
+      'https://github.com/ajithalex2004/Fleet360/releases/download/technician-v1.1.0/Fleet360-Technician.apk',
     );
   });
 
@@ -32,7 +32,7 @@ describe('GET /api/mobile/download-apk?app=technician', () => {
     const fallback = await GET(new NextRequest('https://fleet360.example.com/api/mobile/download-apk?app=technician'));
     expect(fallback.status).toBe(302);
     expect(fallback.headers.get('location')).toBe(
-      'https://github.com/ajithalex2004/Fleet360/releases/download/technician-v1.0.0/Fleet360-Technician.apk',
+      'https://github.com/ajithalex2004/Fleet360/releases/download/technician-v1.1.0/Fleet360-Technician.apk',
     );
   });
 
