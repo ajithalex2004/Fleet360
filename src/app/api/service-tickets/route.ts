@@ -20,78 +20,16 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
-import { nextReadableId } from '@/lib/service-tickets/schema';
-import { TICKET_TYPE_KEY_RE, isTicketPriority, type TicketType, type TicketPriority } from '@/types/service-tickets';
-import { listEnabledTicketTypes } from '@/lib/service-tickets/catalogue';
-import { loadServiceConfig } from '@/lib/service-config/load';
-import {
-  resolveTicketInitialStatus,
-  resolveTicketSlaMatrixBatch, pickSlaHours,
-  type SlaMatrix,
-} from '@/lib/service-config/resolvers';
-import { logAudit } from '@/lib/audit';
-import { captureException } from '@/lib/sentry';
-
+import { resolveHistoryActors } from '@/lib/service-tickets/history-actors';
+import { TICKET_TYPE_KEY_RE, type TicketType } from '@/types/service-tickets';
+import { resolveTicketSlaMatrixBatch } from '@/lib/service-config/resolvers';
+import { createServiceTicket, type CreateTicketBody } from '@/lib/service-tickets/create-ticket';
+import { FSM_REQUEST_COLS, ticketRowToApi, type TicketRow } from '@/lib/service-tickets/ticket-row';
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 export const runtime = 'nodejs';
 
-// Row shape from raw SQL — snake_case columns, camelCase out.
-interface Row {
-  id: string;
-  tenant_id: string;
-  ticket_type: string;
-  readable_id: string | null;
-  requestor_id: string;
-  requestor_name: string | null;
-  vehicle_id: string | null;
-  related_driver_id: string | null;
-  title: string;
-  description: string | null;
-  priority: string;
-  status: string;
-  due_date: string | null;
-  assigned_to: string | null;
-  maintenance_request_id: string | null;
-  history: unknown;
-  attachments: unknown;
-  comments: unknown;
-  custom_fields: unknown;
-  created_at: string;
-  updated_at: string;
-}
-
-function rowToApi(r: Row, matrix?: SlaMatrix) {
-  const priority = r.priority as TicketPriority;
-  const customFields = (r.custom_fields && typeof r.custom_fields === 'object') ? r.custom_fields as Record<string, unknown> : {};
-  const assignedDepartment = (customFields.assignedDepartment as any) || 'OPERATIONS_TRIAGE';
-  const source = (customFields.source as any) || 'WEB';
-  return {
-    id: r.id,
-    tenantId: r.tenant_id,
-    ticketType: r.ticket_type,
-    readableId: r.readable_id,
-    requestorId: r.requestor_id,
-    requestorName: r.requestor_name,
-    vehicleId: r.vehicle_id,
-    relatedDriverId: r.related_driver_id,
-    title: r.title,
-    description: r.description,
-    priority: r.priority,
-    status: r.status,
-    dueDate: r.due_date,
-    assignedTo: r.assigned_to,
-    maintenanceRequestId: r.maintenance_request_id,
-    assignedDepartment,
-    source,
-    history: Array.isArray(r.history) ? r.history : [],
-    attachments: Array.isArray(r.attachments) ? r.attachments : [],
-    comments: Array.isArray(r.comments) ? r.comments : [],
-    customFields,
-    createdAt: r.created_at,
-    updatedAt: r.updated_at,
-    slaTargetHours: matrix ? pickSlaHours(matrix, priority) : undefined,
-  };
-}
+type Row = TicketRow;
+const rowToApi = ticketRowToApi;
 
 export async function GET(req: NextRequest) {
 
@@ -148,7 +86,7 @@ export async function GET(req: NextRequest) {
         SELECT id::text, tenant_id, ticket_type, readable_id, requestor_id, requestor_name,
                vehicle_id, related_driver_id, title, description, priority, status,
                due_date::text, assigned_to, maintenance_request_id, history, attachments, comments, custom_fields,
-               created_at::text, updated_at::text
+               created_at::text, updated_at::text, ${FSM_REQUEST_COLS}
         FROM service_tickets
         WHERE ${conditions.join(' AND ')}
         ORDER BY created_at DESC
@@ -163,185 +101,24 @@ export async function GET(req: NextRequest) {
 
       return NextResponse.json({
         ok: true,
-        tickets: rows.map(r => rowToApi(r, matrices.get(r.ticket_type as TicketType))),
+        // Lifecycle: resolve who made each change (history actor ids → names).
+        tickets: await resolveHistoryActors(tx, rows.map(r => rowToApi(r, matrices.get(r.ticket_type as TicketType)))),
       });
   });
 }
 
 
 export async function POST(req: NextRequest) {
-
   const authz = requireAuthorizedTenant({ headers: req.headers, nextUrl: req.nextUrl });
-
   if (!authz.ok) {
-
     return NextResponse.json({ error: authz.error }, { status: authz.status });
-
   }
-
   const { tenantId, userId } = authz;
 
-  return withTenantRls(prisma, tenantId, async (tx) => {
-    let body: {
-        ticketType?: string; title?: string; description?: string;
-        priority?: string; vehicleId?: string; relatedDriverId?: string;
-        dueDate?: string; requestorName?: string;
-        customFields?: Record<string, unknown>;
-      };
-      try { const bodyRaw = await req.json(); body = stripTenantOwnershipFields(bodyRaw); } catch { return NextResponse.json({ ok: false, error: 'Invalid JSON' }, { status: 400 }); }
+  let body: CreateTicketBody;
+  try { body = stripTenantOwnershipFields(await req.json()) as CreateTicketBody; }
+  catch { return NextResponse.json({ ok: false, error: 'Invalid JSON' }, { status: 400 }); }
 
-      const ticketType = body.ticketType as TicketType | undefined;
-      const title       = String(body.title ?? '').trim();
-      const description = String(body.description ?? '').trim();
-
-      if (!ticketType || !TICKET_TYPE_KEY_RE.test(ticketType)) {
-        return NextResponse.json({ ok: false, error: 'Invalid or missing ticketType.' }, { status: 400 });
-      }
-      if (!title) return NextResponse.json({ ok: false, error: 'Title is required.' }, { status: 400 });
-
-      // Load the central service config once. This auto-seeds the tenant on
-      // first call and gives us everything we need (longLabel, defaults,
-      // vehicleRequired, formFields, prefix) without round-tripping the
-      // resolvers. The initial-status resolver still runs separately so its
-      // emergency-bypass logic stays in one place.
-      const cfg = await loadServiceConfig(tenantId, ticketType);
-      // Only catalogue types linked to the ticketing module can become tickets.
-      if (!cfg || cfg.mapping?.linkedModule !== 'SERVICE_TICKETING') {
-        return NextResponse.json({ ok: false, error: `Unknown service type ${ticketType}.` }, { status: 400 });
-      }
-      const longLabel = cfg.type.name;
-
-      // Enforce per-tenant access matrix.
-      const enabled = await listEnabledTicketTypes(tenantId);
-      if (!enabled.some((e) => e.key === ticketType)) {
-        return NextResponse.json({
-          ok: false,
-          error: `${longLabel} is not enabled for your tenant. Ask your administrator to enable it.`,
-        }, { status: 403 });
-      }
-
-      // Field Service catalogue types (Service Catalog & SLA master) carry an
-      // on-site arrival SLA. Their priority is set in the master, not by the
-      // requester, and the SLA timers are recorded on the request.
-      const slaRules = cfg.rules.sla;
-      const catalogSla = typeof slaRules?.onSiteArrivalHours === 'number'
-        ? {
-            responseHours: slaRules.responseSlaMinutes != null ? slaRules.responseSlaMinutes / 60 : null,
-            onSiteHours: slaRules.onSiteArrivalHours,
-            resolutionHours: slaRules.resolutionSlaHours ?? null,
-          }
-        : null;
-
-      // Default priority lives on the service_types row.
-      const priority: TicketPriority = catalogSla
-        ? cfg.type.defaultPriority
-        : isTicketPriority(body.priority) ? body.priority : cfg.type.defaultPriority;
-
-      // Vehicle requirement check.
-      if (cfg.rules.vehicle.vehicleRequired && !body.vehicleId) {
-        return NextResponse.json({ ok: false, error: `${longLabel} requires a vehicle.` }, { status: 400 });
-      }
-      // Whenever a vehicleId is supplied (required or optional), it must
-      // reference a real vehicle owned by this tenant. Without this check a
-      // typo'd or code-instead-of-id value (e.g. "VEH-000095" instead of its
-      // UUID) is stored silently and only surfaces later as a foreign-key
-      // crash when a dependent feature — e.g. Forward's auto-created work
-      // order — tries to use it.
-      if (body.vehicleId) {
-        const [vehicleRow] = await tx.$queryRawUnsafe<Array<{ id: string }>>(
-          `SELECT id::text FROM vehicles WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`,
-          body.vehicleId, tenantId,
-        ).catch(() => []);
-        if (!vehicleRow) {
-          return NextResponse.json({ ok: false, error: 'Vehicle not found for this tenant.' }, { status: 400 });
-        }
-      }
-
-      // Validate per-type required fields against the resolved schema.
-      const customFields: Record<string, unknown> = (body.customFields && typeof body.customFields === 'object')
-        ? { ...body.customFields }
-        : {};
-      if (!customFields.assignedDepartment) {
-        customFields.assignedDepartment = 'OPERATIONS_TRIAGE';
-      }
-      if (!customFields.source) {
-        customFields.source = 'WEB';
-      }
-      if (!customFields.trackingToken) {
-        customFields.trackingToken = crypto.randomUUID().replace(/-/g, '');
-      }
-      if (catalogSla) {
-        // Server-set: the SLA committed when the request was raised.
-        customFields.sla = catalogSla;
-      } else {
-        delete customFields.sla;
-      }
-      const resolvedFormFields = cfg.rules.formFields.fields ?? [];
-      for (const f of resolvedFormFields) {
-        if (!f.required) continue;
-        const v = customFields[f.key];
-        const empty = v === undefined || v === null || v === '' || v === false;
-        if (empty && f.type !== 'checkbox') {
-          return NextResponse.json({ ok: false, error: `${f.label} is required for ${longLabel}.` }, { status: 400 });
-        }
-      }
-
-      // Initial status — approval gate lives in resolveTicketInitialStatus.
-      const { status: initialStatus, source: statusSource } =
-        await resolveTicketInitialStatus(tenantId, ticketType, priority);
-
-      try {
-        // Prefix lives on the resolved ticketing rules.
-        const resolvedPrefix = (cfg.rules.ticketing.ticketPrefix?.trim()) || 'GEN';
-        const readableId = await nextReadableId(tenantId, ticketType, resolvedPrefix);
-        const nowIso = new Date().toISOString();
-
-        const initialHistory = [{
-          status: initialStatus,
-          date: nowIso,
-          actor: body.requestorName ?? userId,
-          note: initialStatus === 'Awaiting Approval' ? 'Submitted — awaiting approval' : 'Submitted',
-        }];
-
-        const inserted = await tx.$queryRawUnsafe<Row[]>(
-          `INSERT INTO service_tickets (
-             tenant_id, ticket_type, readable_id, requestor_id, requestor_name,
-             vehicle_id, related_driver_id, title, description, priority, status, due_date,
-             history, custom_fields
-           ) VALUES (
-             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::date, $13::jsonb, $14::jsonb
-           )
-           RETURNING id::text, tenant_id, ticket_type, readable_id, requestor_id, requestor_name,
-                     vehicle_id, related_driver_id, title, description, priority, status,
-                     due_date::text, assigned_to, maintenance_request_id, history, attachments, comments, custom_fields,
-                     created_at::text, updated_at::text`,
-          tenantId, ticketType, readableId, userId, body.requestorName ?? null,
-          body.vehicleId ?? null, body.relatedDriverId ?? null,
-          title, description || null, priority, initialStatus, body.dueDate ?? null,
-          JSON.stringify(initialHistory), JSON.stringify(customFields),
-        );
-
-        const ticket = inserted[0];
-        if (!ticket) throw new Error('Insert returned no row');
-
-        void logAudit({
-          tenantId,
-          userId: userId ?? undefined,
-          userRole: 'USER',
-          entityType: 'ServiceTicket',
-          entityId: ticket.id,
-          entityName: readableId,
-          action: 'CREATE',
-          details: `Created ${longLabel} ${readableId}: ${title} (${priority}) — initial status ${initialStatus} via ${statusSource}`,
-        });
-
-        // Enrich response with the resolved SLA target — single-type lookup.
-        const matrices = await resolveTicketSlaMatrixBatch(tenantId, [ticketType]);
-        return NextResponse.json({ ok: true, ticket: rowToApi(ticket, matrices.get(ticketType)) }, { status: 201 });
-        } catch (err) {
-        captureException(err, { context: 'service-tickets.create', tags: { tenantId, ticketType } });
-        return NextResponse.json({ ok: false, error: 'Failed to create ticket' }, { status: 500 });
-      }
-  });
+  // Validation, numbering and insert are shared with the Customer Portal.
+  return withTenantRls(prisma, tenantId, (tx) => createServiceTicket(tx, { tenantId, actorId: userId ?? null, body }));
 }
-

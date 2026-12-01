@@ -44,8 +44,9 @@ jobs:
       run: npx prisma generate
       
     # Private-repo runners have 7 GB of memory; Node's default heap limit
-    # (~2 GB there) is too small for next build on this codebase.
+    # (~2 GB there) is too small for next build + full TS verification on this
+    # 7,200+ file codebase (matching bus-ops-security.yml's higher ceiling).
     - name: Run build
       run: npm run build
       env:
-        NODE_OPTIONS: --max-old-space-size=4096
+        NODE_OPTIONS: --max-old-space-size=5632

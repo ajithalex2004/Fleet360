@@ -17,21 +17,18 @@
 
 import { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import Link from 'next/link';
-import { Headphones, Plus, AlertCircle, Clock, ChevronRight, Star, Send, Inbox, ExternalLink, ListTree, Wrench, FileText, MapPin, X } from 'lucide-react';
+import { Headphones, Plus, AlertCircle, Clock, ChevronRight, Star, Send, Inbox, ExternalLink, ListTree, Users, Calendar, Smartphone, ShieldCheck, BarChart3, FileSpreadsheet, ClipboardCheck } from 'lucide-react';
 import { PageHeader } from '@/components/ui/page-theme';
 import SmartDataGrid, { type SmartDataGridColumn, type KpiTile, type BulkAction } from '@/components/ui/SmartDataGrid';
 import { TICKET_DEPARTMENTS, TICKET_PRIORITIES } from '@/types/service-tickets';
 import type { TicketType, ServiceTicket, TenantTicketTypeAccess, FormFieldDef, TicketDepartment, TicketDepartmentDef, TicketPriority } from '@/types/service-tickets';
 import type { ServiceTone } from '@/types/service-config';
 import { getServiceIcon } from '@/lib/service-tickets/icons';
-import { formatSlaHours, priorityLabel } from '@/lib/service-tickets/priority-tiers';
-import {
-  FormPanel, FormSection, FormField, FormAlert, FormFooter, ReadOnlyValue, CheckboxField,
-  TextInput, SelectInput, TextAreaInput, PrimaryButton, SecondaryButton,
-} from '@/components/ui/form-kit';
 import { createMaintenanceRequest } from '@/services/mockData';
 import { ContextDrawer360 } from './components/context-drawer-360';
 import { ForwardTicketModal } from './components/forward-ticket-modal';
+import { AssignTechnicianModal, type AssignSelection } from './components/assign-technician-modal';
+import { NewServiceRequestForm } from './components/new-service-request-form';
 import { VehicleRef } from '@/components/ui/EntityRef';
 
 /** Map of ticket type → resolved form fields, sourced from
@@ -159,6 +156,11 @@ export default function ServiceTicketsHome() {
   const [showForm, setShowForm]                 = useState(false);
   const [drawerTicketId, setDrawerTicketId]     = useState<string | null>(null);
   const [forwardingTicket, setForwardingTicket] = useState<ServiceTicket | null>(null);
+  const [assignModal, setAssignModal]           = useState<{
+    mode: 'Assigned' | 'Escalated';
+    tickets: ServiceTicket[];
+    skippedCount?: number;
+  } | null>(null);
 
   /** Enabled types as a sorted list of (type, config) pairs. Sourced from
    *  typeConfigByType (Service Configuration Engine), filtered through
@@ -287,13 +289,9 @@ export default function ServiceTicketsHome() {
     ticket: ServiceTicket,
     newStatus: 'Acknowledged' | 'Resolved' | 'Assigned' | 'Escalated' | 'Pending' | 'Rejected',
   ) => {
-    let assignee: string | null = null;
     if (newStatus === 'Assigned' || newStatus === 'Escalated') {
-      const v = window.prompt(`${newStatus} ${ticket.readableId ?? ''} to which email?`, ticket.assignedTo ?? '');
-      if (!v) return;
-      const trimmed = v.trim();
-      if (!/.+@.+\..+/.test(trimmed)) { alert('Please enter a valid email.'); return; }
-      assignee = trimmed;
+      setAssignModal({ mode: newStatus, tickets: [ticket] });
+      return;
     }
 
     // Approval gate — confirm and capture an optional reason for Reject.
@@ -308,13 +306,11 @@ export default function ServiceTicketsHome() {
     }
 
     let extraNote: string | undefined =
-      assignee
-        ? `${newStatus} to ${assignee}${ticket.assignedTo ? ` (was ${ticket.assignedTo})` : ''}`
-        : newStatus === 'Pending' && ticket.status === 'Awaiting Approval'
-          ? 'Approved — moved to Pending'
-          : newStatus === 'Rejected'
-            ? rejectReason ? `Rejected: ${rejectReason}` : 'Rejected'
-            : undefined;
+      newStatus === 'Pending' && ticket.status === 'Awaiting Approval'
+        ? 'Approved — moved to Pending'
+        : newStatus === 'Rejected'
+          ? rejectReason ? `Rejected: ${rejectReason}` : 'Rejected'
+          : undefined;
 
     let mrId: string | null = null;
 
@@ -343,7 +339,6 @@ export default function ServiceTicketsHome() {
 
     const updated = await patch(ticket.id, {
       status: newStatus,
-      ...(assignee ? { assignedTo: assignee } : {}),
       ...(mrId    ? { maintenanceRequestId: mrId } : {}),
       history: withHistory(ticket, newStatus, userId ?? 'user', extraNote),
     });
@@ -365,20 +360,15 @@ export default function ServiceTicketsHome() {
       return;
     }
 
-    let assignee: string | null = null;
     if (newStatus === 'Assigned' || newStatus === 'Escalated') {
-      const v = window.prompt(`${newStatus} ${targets.length} tickets to which email?`, '');
-      if (!v) return;
-      const trimmed = v.trim();
-      if (!/.+@.+\..+/.test(trimmed)) { alert('Please enter a valid email.'); return; }
-      assignee = trimmed;
+      setAssignModal({ mode: newStatus, tickets: targets, skippedCount: skipped });
+      return;
     }
-    if (!window.confirm(`Apply "${newStatus}"${assignee ? ` (${assignee})` : ''} to ${targets.length} tickets?${skipped ? ` ${skipped} triage ticket(s) will be skipped.` : ''}`)) return;
+    if (!window.confirm(`Apply "${newStatus}" to ${targets.length} tickets?${skipped ? ` ${skipped} triage ticket(s) will be skipped.` : ''}`)) return;
 
     const updates = await Promise.all(targets.map(async t => {
       let mrId: string | null = null;
-      let note: string | undefined =
-        assignee ? `Bulk ${newStatus.toLowerCase()} to ${assignee}${t.assignedTo ? ` (was ${t.assignedTo})` : ''}` : `Bulk ${newStatus.toLowerCase()}`;
+      let note: string | undefined = `Bulk ${newStatus.toLowerCase()}`;
 
       const autoCreatesMR = !!typeConfigByType[t.ticketType]?.autoCreatesMaintenanceRequest;
       if (autoCreatesMR && newStatus === 'Acknowledged' && t.vehicleId) {
@@ -397,7 +387,6 @@ export default function ServiceTicketsHome() {
 
       return patch(t.id, {
         status: newStatus,
-        ...(assignee ? { assignedTo: assignee } : {}),
         ...(mrId ? { maintenanceRequestId: mrId } : {}),
         history: withHistory(t, newStatus, userId ?? 'user', note),
       });
@@ -409,6 +398,40 @@ export default function ServiceTicketsHome() {
   };
   const handleBulkRef = useRef(handleBulk);
   handleBulkRef.current = handleBulk;
+
+  const handleConfirmAssign = async (selection: AssignSelection) => {
+    if (!assignModal) return;
+    const { mode, tickets: targets } = assignModal;
+    const isBulk = targets.length > 1;
+    const updates = await Promise.all(
+      targets.map((t) => {
+        const prefix = isBulk ? `Bulk ${mode.toLowerCase()}` : mode;
+        const note = `${prefix} to ${selection.displayLabel}${t.assignedTo ? ` (was ${t.assignedTo})` : ''}`;
+        const payload: Record<string, unknown> = {
+          status: mode,
+          assignedTo: selection.assignedTo,
+          history: withHistory(t, mode, userId ?? 'user', note),
+        };
+        if (selection.primaryTechnicianId || t.primaryTechnicianId) {
+          payload.primaryTechnicianId = selection.primaryTechnicianId;
+        }
+        if (selection.assignedTeamId || t.assignedTeamId) {
+          payload.assignedTeamId = selection.assignedTeamId;
+        }
+        if (selection.territoryId || t.territoryId) {
+          payload.territoryId = selection.territoryId;
+        }
+        return patch(t.id, payload);
+      }),
+    );
+    const ok = updates.filter(Boolean) as ServiceTicket[];
+    const byId = new Map(ok.map((u) => [u.id, u]));
+    setTickets((prev) => prev.map((t) => byId.get(t.id) ?? t));
+    setAssignModal(null);
+    if (isBulk) {
+      alert(`${ok.length}/${targets.length} tickets updated.`);
+    }
+  };
 
   const drawerTicket = useMemo(
     () => (drawerTicketId ? tickets.find(t => t.id === drawerTicketId) ?? null : null),
@@ -559,7 +582,49 @@ export default function ServiceTicketsHome() {
         icon={Headphones}
         accent="violet"
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/service-tickets/dashboard"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 border border-indigo-500/40 px-3.5 py-2 text-xs font-semibold text-indigo-300 hover:bg-indigo-950/40 hover:border-indigo-500/70 transition-all shadow-sm"
+            >
+              <BarChart3 className="w-3.5 h-3.5 text-indigo-400" /> Executive Dashboard
+            </Link>
+            <Link
+              href="/service-tickets/reports"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 border border-teal-500/30 px-3.5 py-2 text-xs font-semibold text-teal-300 hover:bg-teal-950/40 hover:border-teal-500/60 transition-all shadow-sm"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-teal-400" /> Reports &amp; Exports
+            </Link>
+            <Link
+              href="/service-tickets/dispatch"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 border border-sky-500/30 px-3.5 py-2 text-xs font-semibold text-sky-300 hover:bg-sky-950/40 hover:border-sky-500/60 transition-all shadow-sm"
+            >
+              <Calendar className="w-3.5 h-3.5 text-sky-400" /> Dispatch &amp; Map
+            </Link>
+            <Link
+              href="/service-tickets/field-app"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 border border-emerald-500/30 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-950/40 hover:border-emerald-500/60 transition-all shadow-sm"
+            >
+              <Smartphone className="w-3.5 h-3.5 text-emerald-400" /> Field App
+            </Link>
+            <Link
+              href="/service-tickets/checklists"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 border border-lime-500/30 px-3.5 py-2 text-xs font-semibold text-lime-300 hover:bg-lime-950/40 hover:border-lime-500/60 transition-all shadow-sm"
+            >
+              <ClipboardCheck className="w-3.5 h-3.5 text-lime-400" /> Checklists
+            </Link>
+            <Link
+              href="/service-tickets/technicians"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 border border-cyan-500/30 px-3.5 py-2 text-xs font-semibold text-cyan-300 hover:bg-cyan-950/40 hover:border-cyan-500/60 transition-all shadow-sm"
+            >
+              <Users className="w-3.5 h-3.5 text-cyan-400" /> Technicians &amp; Teams
+            </Link>
+            <Link
+              href="/service-tickets/contracts"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 border border-indigo-500/30 px-3.5 py-2 text-xs font-semibold text-indigo-300 hover:bg-indigo-950/40 hover:border-indigo-500/60 transition-all shadow-sm"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-indigo-400" /> AMC &amp; Warranties
+            </Link>
             <Link
               href="/service-tickets/sla"
               className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 border border-rose-500/30 px-3.5 py-2 text-xs font-semibold text-rose-300 hover:bg-rose-950/40 hover:border-rose-500/60 transition-all shadow-sm"
@@ -636,7 +701,7 @@ export default function ServiceTicketsHome() {
 
       {/* Create form */}
       {showForm && (
-        <NewTicketForm
+        <NewServiceRequestForm
           enabledTypes={enabledTypes.map(c => c.type)}
           formFieldsByType={formFieldsByType}
           typeConfigByType={typeConfigByType}
@@ -720,6 +785,23 @@ export default function ServiceTicketsHome() {
             alert(`Ticket forwarded to Workshop & Maintenance. Created Work Order #${createdMr.workOrderNo || createdMr.id}`);
           }
         }}
+      />
+
+      {/* Assign Technician / Squad / Escalation Modal */}
+      <AssignTechnicianModal
+        isOpen={!!assignModal}
+        mode={assignModal?.mode ?? 'Assigned'}
+        ticketLabel={
+          assignModal
+            ? assignModal.tickets.length === 1
+              ? (assignModal.tickets[0].readableId ?? assignModal.tickets[0].title)
+              : `${assignModal.tickets.length} tickets${assignModal.skippedCount ? ` (${assignModal.skippedCount} triage skipped)` : ''}`
+            : ''
+        }
+        department={assignModal?.tickets.length === 1 ? assignModal.tickets[0].assignedDepartment : null}
+        currentAssignee={assignModal?.tickets.length === 1 ? assignModal.tickets[0].assignedTo : null}
+        onClose={() => setAssignModal(null)}
+        onConfirm={handleConfirmAssign}
       />
     </div>
   );
@@ -842,282 +924,4 @@ function departmentBadge(dept: string, def?: TicketDepartmentDef) {
     return { ...(builtIn ?? DEPT_TONE_STYLE[def.tone] ?? DEPT_TONE_STYLE.slate), label: def.shortLabel || def.label };
   }
   return builtIn || DEPT_BADGE_STYLE.OPERATIONS_TRIAGE;
-}
-
-// ── Create form ──────────────────────────────────────────────────────────────
-function NewTicketForm({
-  enabledTypes,
-  formFieldsByType,
-  typeConfigByType,
-  vehicles,
-  onCreated,
-  onCancel,
-}: {
-  enabledTypes: TicketType[];
-  formFieldsByType: FormFieldsByType;
-  vehicles: VehiclePickerOption[];
-  typeConfigByType: TypeConfigByType;
-  onCreated: (t: ServiceTicket) => void;
-  onCancel: () => void;
-}) {
-  const [ticketType, setTicketType] = useState<TicketType>(enabledTypes[0] ?? 'MAINTENANCE');
-  const [title, setTitle]           = useState('');
-  const [description, setDescription] = useState('');
-  const [category, setCategory]     = useState('');
-  const [vehicleId, setVehicleId]   = useState('');
-  const [dueDate, setDueDate]       = useState('');
-  const [customFields, setCustomFields] = useState<Record<string, unknown>>({});
-  const [submitting, setSubmitting] = useState(false);
-  const [err, setErr]               = useState<string | null>(null);
-
-  // Resolved per-type config from the Service Configuration Engine —
-  // delivered by /api/service-tickets/form-fields. Single source of truth
-  // for everything the create form needs. Fallback values cover the brief
-  // window before the parent's mount fetch completes.
-  /** Enabled types grouped by service category for the type dropdown. */
-  const typeGroups = useMemo(() => {
-    const groups = new Map<string, TicketType[]>();
-    for (const t of enabledTypes) {
-      const c = typeConfigByType[t];
-      if (!c) continue;
-      const g = c.categoryName || 'Other';
-      groups.set(g, [...(groups.get(g) ?? []), t]);
-    }
-    // Field Service catalogue categories (Service Catalog & SLA master) first.
-    const isFsm = (types: TicketType[]) => (typeConfigByType[types[0]]?.categoryKey ?? '').startsWith('FSM_');
-    return [...groups.entries()].sort((a, b) => Number(isFsm(b[1])) - Number(isFsm(a[1])));
-  }, [enabledTypes, typeConfigByType]);
-
-  // Category first, then a service type within it.
-  const categoryTypes = useMemo(
-    () => typeGroups.find(([g]) => g === category)?.[1] ?? [],
-    [typeGroups, category],
-  );
-  useEffect(() => {
-    if (typeGroups.length === 0) return;
-    if (!typeGroups.some(([g]) => g === category)) setCategory(typeGroups[0][0]);
-  }, [typeGroups, category]);
-  useEffect(() => {
-    if (categoryTypes.length && !categoryTypes.includes(ticketType)) setTicketType(categoryTypes[0]);
-  }, [categoryTypes, ticketType]);
-
-  const tc = typeConfigByType[ticketType];
-  const formFields: FormFieldDef[] = formFieldsByType[ticketType] ?? [];
-  const vehicleRequired         = !!tc?.vehicleRequired;
-  const autoCreatesMR           = !!tc?.autoCreatesMaintenanceRequest;
-  const resolvedDefaultPriority = tc?.defaultPriority ?? 'Medium';
-  const longLabel               = tc?.longLabel ?? ticketType;
-  const catalogSla              = tc?.catalogSla ?? null;
-  // Priority is configured per service type in the master, not chosen here.
-  const priority: TicketPriority = resolvedDefaultPriority;
-  const resolutionHours         = catalogSla?.resolutionHours ?? tc?.slaByPriority?.[priority] ?? tc?.defaultSlaHours ?? null;
-  const willAwaitApproval =
-    !!tc?.approvalRequired
-    && !(tc.approvalEmergencyBypass && (priority === 'High' || priority === 'Critical'));
-
-  // Reset per-type custom fields whenever the ticket type changes — different
-  // types have different field schemas, so values don't carry across.
-  useEffect(() => {
-    setCustomFields({});
-  }, [ticketType]);
-
-  const setField = (key: string, value: unknown) => {
-    setCustomFields(prev => ({ ...prev, [key]: value }));
-  };
-
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault(); setErr(null);
-    if (!title.trim()) { setErr('Title is required.'); return; }
-    if (vehicleRequired && !vehicleId.trim()) { setErr(`${longLabel} requires a vehicle ID.`); return; }
-
-    // Client-side mirror of server validation — fail fast before POST.
-    for (const f of formFields) {
-      if (!f.required) continue;
-      const v = customFields[f.key];
-      const empty = v === undefined || v === null || v === '' || v === false;
-      if (empty && f.type !== 'checkbox') {
-        setErr(`${f.label} is required for ${longLabel}.`);
-        return;
-      }
-    }
-
-    setSubmitting(true);
-    try {
-      const res = await fetch('/api/service-tickets', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ticketType,
-          title: title.trim(),
-          description: description.trim() || undefined,
-          priority,
-          vehicleId: vehicleId.trim() || undefined,
-          dueDate: dueDate || undefined,
-          customFields: Object.keys(customFields).length ? customFields : undefined,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) { setErr(data?.error ?? 'Failed to create the request'); return; }
-      onCreated(data.ticket as ServiceTicket);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const vehicleOptionLabel = (v: VehiclePickerOption) =>
-    `${v.vehicleCode ?? v.id.slice(0, 8)}${v.licensePlate ? ` · ${v.licensePlate}` : ''}`
-    + `${v.make || v.model ? ` · ${[v.make, v.model].filter(Boolean).join(' ')}` : ''}`;
-
-  return (
-    <form onSubmit={submit}>
-      <FormPanel
-        title="New Service Request"
-        subtitle="Raise a field service request. Priority and SLA come from the Service Catalog & SLA master."
-        icon={Wrench}
-        accent="blue"
-        actions={<SecondaryButton icon={X} onClick={onCancel}>Close</SecondaryButton>}
-      >
-        {err && <FormAlert>{err}</FormAlert>}
-
-        <FormSection title="Service classification" icon={ListTree} columns={2}>
-          <FormField label="Service category" required hint="Categories come from the Service Catalog & SLA master">
-            <SelectInput value={category} onChange={e => setCategory(e.target.value)} aria-label="Service category">
-              {typeGroups.map(([group, types]) => (
-                <option key={group} value={group}>{group} ({types.length})</option>
-              ))}
-            </SelectInput>
-          </FormField>
-          <FormField label="Service type" required hint={tc?.description || undefined}>
-            <SelectInput value={ticketType} onChange={e => setTicketType(e.target.value as TicketType)} aria-label="Service type">
-              {categoryTypes.map(t => <option key={t} value={t}>{typeConfigByType[t]!.name}</option>)}
-            </SelectInput>
-          </FormField>
-          {/* Priority and SLA — set per service type in the master, shown read-only. */}
-          <div className="md:col-span-full grid grid-cols-2 md:grid-cols-4 gap-2" aria-label="Priority and SLA">
-            <ReadOnlyValue label="Priority" value={priorityLabel(priority)}
-              tone={priority === 'Critical' ? 'rose' : priority === 'High' ? 'amber' : priority === 'Medium' ? 'blue' : 'emerald'} />
-            <ReadOnlyValue label="SLA response" value={catalogSla ? formatSlaHours(catalogSla.responseHours) : '—'} />
-            <ReadOnlyValue label="SLA on-site arrival" value={catalogSla ? formatSlaHours(catalogSla.onSiteHours) : '—'} />
-            <ReadOnlyValue label="SLA resolution" value={formatSlaHours(resolutionHours)} />
-          </div>
-          {(willAwaitApproval || autoCreatesMR) && (
-            <div className="md:col-span-full space-y-2">
-              {willAwaitApproval && (
-                <FormAlert tone="warning">This request will start in <strong>Awaiting Approval</strong>.</FormAlert>
-              )}
-              {autoCreatesMR && (
-                <FormAlert tone="info">A Maintenance Request is created automatically when this request is acknowledged.</FormAlert>
-              )}
-            </div>
-          )}
-        </FormSection>
-
-        <FormSection title="Request details" icon={FileText} columns={2}>
-          <FormField label="Title" required span="full">
-            <TextInput value={title} onChange={e => setTitle(e.target.value)} required placeholder="Short summary of the request" />
-          </FormField>
-          <FormField label="Description" span="full" hint="What is the problem, and anything the technician should know">
-            <TextAreaInput value={description} onChange={e => setDescription(e.target.value)} rows={3} />
-          </FormField>
-          <FormField label="Due date" hint="Optional — when the requester needs it done by">
-            <TextInput type="date" value={dueDate} onChange={e => setDueDate(e.target.value)} />
-          </FormField>
-          {vehicleRequired ? (
-            <FormField label="Vehicle" required hint={vehicles.length === 0 ? 'No active vehicles found for this tenant.' : undefined}>
-              <SelectInput value={vehicleId} onChange={e => setVehicleId(e.target.value)} required>
-                <option value="">— Select a vehicle —</option>
-                {vehicles.map(v => <option key={v.id} value={v.id}>{vehicleOptionLabel(v)}</option>)}
-              </SelectInput>
-            </FormField>
-          ) : (
-            <FormField label="Vehicle" qualifier="(not required)">
-              <SelectInput disabled value="" title={`${longLabel} doesn't require a vehicle`}>
-                <option value="">Not applicable for {longLabel}</option>
-              </SelectInput>
-            </FormField>
-          )}
-        </FormSection>
-
-        {/* Per-type fields from the type's form rules (e.g. site, floor, area). */}
-        {formFields.length > 0 && (
-          <FormSection title="Location & additional details" icon={MapPin} columns={2}>
-            {formFields.map(f => (
-              <DynamicField key={`${ticketType}:${f.key}`}
-                field={f}
-                value={customFields[f.key]}
-                onChange={v => setField(f.key, v)} />
-            ))}
-          </FormSection>
-        )}
-
-        <FormFooter secondary={<SecondaryButton onClick={onCancel}>Cancel</SecondaryButton>}>
-          <PrimaryButton type="submit" icon={Send} busy={submitting}>
-            {submitting ? 'Submitting…' : 'Submit request'}
-          </PrimaryButton>
-        </FormFooter>
-      </FormPanel>
-    </form>
-  );
-}
-
-// ── Dynamic per-type form field ─────────────────────────────────────────────
-// Renders a single field from cfg.formFields. Knows about all 7 input types.
-// Layout: textarea and checkbox span the row; other fields take one column.
-function DynamicField({
-  field, value, onChange,
-}: {
-  field: FormFieldDef;
-  value: unknown;
-  onChange: (v: unknown) => void;
-}) {
-  if (field.type === 'checkbox') {
-    return (
-      <div className="md:col-span-full">
-        <CheckboxField label={field.required ? `${field.label} *` : field.label} checked={!!value} onChange={v => onChange(v)} />
-      </div>
-    );
-  }
-
-  const span = field.type === 'textarea' ? 'full' as const : undefined;
-
-  if (field.type === 'select') {
-    return (
-      <FormField label={field.label} required={field.required} span={span}>
-        <SelectInput value={(value as string) ?? ''} onChange={e => onChange(e.target.value || undefined)} required={field.required}>
-          <option value="">— Select —</option>
-          {field.options?.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-        </SelectInput>
-      </FormField>
-    );
-  }
-
-  if (field.type === 'textarea') {
-    return (
-      <FormField label={field.label} required={field.required} span={span}>
-        <TextAreaInput value={(value as string) ?? ''} onChange={e => onChange(e.target.value)}
-          placeholder={field.placeholder} required={field.required} rows={3} />
-      </FormField>
-    );
-  }
-
-  // text / number / date / datetime — same input shape, different `type` attr.
-  const inputType =
-    field.type === 'number'   ? 'number'           :
-    field.type === 'date'     ? 'date'             :
-    field.type === 'datetime' ? 'datetime-local'   : 'text';
-
-  return (
-    <FormField label={field.label} required={field.required}>
-      <TextInput type={inputType}
-        value={(value as string | number | undefined) ?? ''}
-        onChange={e => {
-          const v = e.target.value;
-          onChange(field.type === 'number' ? (v === '' ? undefined : Number(v)) : v);
-        }}
-        placeholder={field.placeholder}
-        required={field.required}
-        min={field.min}
-        max={field.max} />
-    </FormField>
-  );
 }

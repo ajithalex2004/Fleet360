@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { prisma, ensureDbConnected } from '@/lib/prisma';
 import { withPlatformAdmin, type TxClient } from '@/lib/rls';
 import { schemaReport } from '@/lib/db/schema-registry';
+import { rehydrateRevocationsToRedis } from '@/lib/auth/durable-session-revocation';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,6 +32,14 @@ export async function GET() {
       { status: 503 },
     );
   }
+
+  // 2b. Ensure Redis revocation mirror is hydrated before pod serves traffic.
+  // Once verified hydrated, throttle repeat readiness checks to at most once
+  // per minute so frequent uptime probes do not burn Upstash Redis quota.
+  await rehydrateRevocationsToRedis({
+    onlyUnsyncedIfHydrated: true,
+    minIntervalMs: 60_000,
+  }).catch(() => {});
 
   // 3. Optional Go backend version discovery: decoupled from readiness
   // (unreachability or degraded Go service does NOT cause 503)

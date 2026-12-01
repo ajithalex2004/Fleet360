@@ -62,6 +62,11 @@ export const PUBLIC_EXACT: readonly string[] = [
   // and takes tenantId from the gateway row. Exact match only: the rest of
   // /api/assets/ble/ stays session-protected.
   '/api/assets/ble/ingest',
+  // FSM IoT/BMS alert & Inbound Email-to-Ticket webhooks — external hardware/mail
+  // providers authenticate via per-tenant SHA-256 hashed X-FSM-Ingest-Key inside
+  // withWebhookTenant; exact path match only.
+  '/api/service-tickets/iot-ingest',
+  '/api/service-tickets/email-ingest',
   '/api/esign/verify',
   // /api/auth/me is NOT public — it must receive the injected headers
 ];
@@ -101,6 +106,10 @@ export const PUBLIC_PREFIXES: readonly string[] = [
   '/api/leasing-portal/',
   '/rac-portal',
   '/api/rac-portal/',
+  // Customer Portal — separate auth domain (customer-portal-session cookie);
+  // requireCustomerPortal() guards every protected endpoint.
+  '/customer-portal',
+  '/api/customer-portal/',
   // Carrier portal — token-authed (invite link), no operator session.
   '/carrier-portal/',
   '/api/carrier-portal/',
@@ -187,6 +196,8 @@ export const PROTECTED_UI_PREFIXES: readonly string[] = [
   '/mobile-apps',
   '/portal',
   '/driver',
+  '/driver-app',
+  '/driver-feedback',
   '/approvals',
   '/ai-platform',
   '/vendors',
@@ -195,6 +206,7 @@ export const PROTECTED_UI_PREFIXES: readonly string[] = [
   '/outsourcing',
   '/chat',
   '/m',
+  '/technician-app',
 ];
 
 /**
@@ -210,9 +222,16 @@ export function isPublicPath(pathname: string): boolean {
 /**
  * Returns true if the given pathname is a tenant-protected UI route
  * that should redirect to /login on unauthenticated access.
+ *
+ * Uses strict path-segment boundary matching (`pathname === prefix` or
+ * `pathname.startsWith(prefix + '/')`) so short prefixes like `'/m'` do not
+ * accidentally capture unrelated root files such as `/manifest.json` or
+ * `/manifest-technician.json`.
  */
 export function isProtectedUiPath(pathname: string): boolean {
-  return PROTECTED_UI_PREFIXES.some(prefix => pathname.startsWith(prefix));
+  return PROTECTED_UI_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
 }
 
 /**

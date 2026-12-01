@@ -382,27 +382,18 @@ export default function DrayageAssignmentPage() {
   const [editJobTarget, setEditJobTarget] = useState<DrayageJob | null>(null);
   const [selectedJobIds, setSelectedJobIds] = useState<string[]>([]);
 
-  // Smart Analysis UI state (Show / Hide Widgets toggle)
+  // Smart Analysis UI state (always expanded showing Matches by default on load;
+  // in-session Hide/Show Widgets toggle does not persist collapsed state across visits)
   const [showSmartAnalysis, setShowSmartAnalysis] = useState<boolean>(true);
   useEffect(() => {
     if (typeof window === 'undefined') return;
     try {
-      const saved = localStorage.getItem('fleet360_drayage_show_smart_analysis');
-      if (saved === 'false') setShowSmartAnalysis(false);
-      else if (saved === 'true') setShowSmartAnalysis(true);
+      localStorage.removeItem('fleet360_drayage_show_smart_analysis');
     } catch {}
   }, []);
 
   const handleToggleSmartAnalysis = useCallback((nextVal?: boolean) => {
-    setShowSmartAnalysis((prev) => {
-      const resolved = typeof nextVal === 'boolean' ? nextVal : !prev;
-      if (typeof window !== 'undefined') {
-        try {
-          localStorage.setItem('fleet360_drayage_show_smart_analysis', String(resolved));
-        } catch {}
-      }
-      return resolved;
-    });
+    setShowSmartAnalysis((prev) => (typeof nextVal === 'boolean' ? nextVal : !prev));
   }, []);
   const [showUrgentDemurrageAlert, setShowUrgentDemurrageAlert] = useState(false);
   const [smartAnalysisFilter, setSmartAnalysisFilter] = useState<

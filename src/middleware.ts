@@ -18,7 +18,7 @@ import { proxyToGoBackend } from '@/lib/api-shim';
 import { API_VERSION_HEADER, CURRENT_API_VERSION } from '@/lib/api-version';
 import {
   isPublicPath,
-  PROTECTED_UI_PREFIXES,
+  isProtectedUiPath,
   CRON_SESSION_BYPASS_PATHS,
 } from '@/lib/auth-route-policies';
 import { computeRateLimit, getRateLimiter } from '@/lib/rate-limit-scope';
@@ -84,7 +84,16 @@ function hasValidCronSecret(request: NextRequest): boolean {
 }
 
 function isProtectedUiRoute(pathname: string): boolean {
-  return PROTECTED_UI_PREFIXES.some(prefix => pathname.startsWith(prefix));
+  return isProtectedUiPath(pathname);
+}
+
+/** Static PWA manifest & service-worker files served directly from public/. */
+function isStaticPwaAsset(pathname: string): boolean {
+  return (
+    pathname === '/manifest.json' ||
+    /^\/manifest-[a-z0-9_-]+\.json$/i.test(pathname) ||
+    pathname === '/counter-sw.js'
+  );
 }
 
 /**
@@ -274,9 +283,12 @@ async function middlewareInner(request: NextRequest, origin: string | null): Pro
     if (landing?.role === PARTNER_TENANT_ROLE) return partnerHomeRedirect(request);
   }
 
-  // 1. Public routes — no session required. Client-sent identity headers
-  // are removed; driver-app requests get the identity of their verified
-  // session cookie, if they have one.
+  // 1. Public routes & static PWA manifests — no session required. Browsers
+  // fetch web app manifests with `credentials: 'omit'` by default, so they
+  // must never redirect to /login. Client-sent identity headers are removed.
+  if (isStaticPwaAsset(pathname)) {
+    return NextResponse.next({ request: { headers: sanitizedHeaders } });
+  }
   if (isPublicRoute(pathname)) {
     // Preserve legacy targeting as an untrusted selector. Public job handlers
     // must authenticate independently before honoring it.
@@ -481,9 +493,9 @@ export const config = {
      * Match all paths EXCEPT:
      *  - _next/static (static files)
      *  - _next/image  (image optimisation)
-     *  - favicon.ico
+     *  - static brand icons & PWA files in public/ (avoiding unnecessary session/Redis hits)
      *  - /static/* (public static assets)
      */
-    '/((?!_next/static|_next/image|favicon\\.ico|static/).*)',
+    '/((?!_next/static|_next/image|favicon\\.ico|favicon\\.png|icon-192\\.png|icon-512\\.png|logo-fleet360\\.png|manifest\\.json|manifest-technician\\.json|counter-sw\\.js|static/).*)',
   ],
 };

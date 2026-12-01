@@ -181,6 +181,8 @@ export interface TicketHistoryEntry {
   status: string;
   date: string;          // ISO
   actor?: string;
+  /** Display name for `actor` (resolved by the API when actor is a user id). */
+  actorName?: string;
   note?: string;
 }
 
@@ -191,6 +193,9 @@ export interface TicketAttachment {
   fileName: string;
   url: string;
   uploadedAt: string;
+  size?: number;
+  mimeType?: string;
+  uploadedBy?: string | null;
 }
 
 /** Comment — Phase 1B+ ships the comments engine. */
@@ -231,6 +236,25 @@ export interface ServiceTicket {
 
   /** Email or user ID of the assignee. */
   assignedTo?: string;
+  /** Optional linked FSM technician, team/squad, and service territory (Phase 1 PR 1). */
+  primaryTechnicianId?: string | null;
+  assignedTeamId?: string | null;
+  territoryId?: string | null;
+  /** Optional parent Service Order, scheduled dispatch window & FTFR flag (Phase 1 PR 2). */
+  parentTicketId?: string | null;
+  scheduledStartAt?: string | null;
+  scheduledEndAt?: string | null;
+  firstTimeFix?: boolean | null;
+  /** Optional linked AMC / Warranty contract & entitlement resolution snapshot (Phase 1 PR 3). */
+  contractId?: string | null;
+  entitlementResolution?: Record<string, unknown> | null;
+  /** Dynamic SLA clock pause state & 3-milestone timestamps (Phase 1 PR 4). */
+  slaPausedAt?: string | null;
+  slaPauseReason?: string | null;
+  slaTotalPausedMins?: number;
+  acknowledgedAt?: string | null;
+  arrivedOnSiteAt?: string | null;
+  resolvedAt?: string | null;
 
   /** Per-type custom field values (1C). Schema lives in
    *  TicketTypeConfig.formFields; values are keyed by FormFieldDef.key.
@@ -259,6 +283,18 @@ export interface ServiceTicket {
   history?: TicketHistoryEntry[];
   attachments?: TicketAttachment[];
   comments?: TicketComment[];
+
+  /** Display name of the assignee (resolved by the API). */
+  assignedToName?: string | null;
+  // Field Service request (revamped Service Request form)
+  customerId?: string | null;
+  customerSiteId?: string | null;
+  assetId?: string | null;
+  /** CUSTOMER_PORTAL | WHATSAPP | EMAIL | IOT */
+  requestChannel?: string | null;
+  serviceNeededAt?: string | null;
+  /** AMC | WARRANTY | SLA_CONTRACT | CHARGEABLE | GOODWILL */
+  entitlementType?: string | null;
 }
 
 /** Per-tenant access toggle row. */

@@ -17,7 +17,6 @@
 
 import { bearerToken, secretsEqual } from '@/lib/secure-compare';
 import type { NextRequest } from 'next/server';
-import { getVerifiedRequestSession } from '@/lib/tenant-session';
 
 // ── Job definition ────────────────────────────────────────────────────────────
 
@@ -67,6 +66,8 @@ import { runOutboxPublisher }        from '@/lib/jobs/outbox-publisher';
 import { runBusOpsGenerateScheduleTemplates } from '@/lib/jobs/bus-ops-generate-schedule-templates';
 import { runAlertTripOverdue }       from '@/lib/jobs/alert-trip-overdue';
 import { runWorkflowEscalation }     from '@/lib/jobs/workflow-escalation';
+import { runServiceTicketAutomationSweep } from '@/lib/jobs/service-tickets-automation-sweep';
+import { runServiceTicketDynamicSlaSweep } from '@/lib/jobs/service-tickets-dynamic-sla-sweep';
 import {
   runFuelSweepBill,
   runTrafficFinesSweepBill,
@@ -221,6 +222,20 @@ export const JOB_REGISTRY: JobDef[] = [
     allowedRoles:   ['SUPER_ADMIN', 'TENANT_ADMIN', 'OPERATIONS'],
   },
   {
+    name:           'service-tickets-automation-sweep',
+    description:    'Executes FSM Automation rules: auto-closes quiet Resolved tickets and dispatches periodic assignee reminders',
+    handler:        runServiceTicketAutomationSweep,
+    maxDurationSec: 120,
+    allowedRoles:   ['SUPER_ADMIN', 'TENANT_ADMIN', 'OPERATIONS', 'OPERATIONS_MANAGER', 'FLEET_MANAGER'],
+  },
+  {
+    name:           'service-tickets-dynamic-sla-sweep',
+    description:    'Evaluates 3-milestone Dynamic SLAs (Response/On-Site/Resolution) with Operating Calendars & pauses, logs deduplicated escalations & fires outbound FSM webhooks',
+    handler:        runServiceTicketDynamicSlaSweep,
+    maxDurationSec: 120,
+    allowedRoles:   ['SUPER_ADMIN', 'TENANT_ADMIN', 'OPERATIONS', 'OPERATIONS_MANAGER', 'FLEET_MANAGER'],
+  },
+  {
     name:           'document-lifecycle-sweep',
     description:    'Marks extracted documents EXPIRING / EXPIRED by their expiry date (Document Intelligence)',
     handler:        runDocumentLifecycleSweep,
@@ -275,8 +290,9 @@ export async function verifyJobAuthorization(
     };
   }
 
-  // 2. Operator Session Auth — Cryptographic verification of session cookie
-  const session = await getVerifiedRequestSession(request);
+  // 2. Operator Session Auth — Durable cryptographic verification of session cookie
+  const { getVerifiedRequestSessionDurable } = await import('@/lib/auth/durable-session-revocation');
+  const session = await getVerifiedRequestSessionDurable(request);
 
   // Unauthenticated requests carrying arbitrary forged headers are strictly rejected
   if (!session) {
