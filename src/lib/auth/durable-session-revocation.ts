@@ -31,6 +31,7 @@ import { prisma } from '@/lib/prisma';
 import { SessionRevokedError, withPlatformAdmin, withTenantRls } from '@/lib/rls';
 import * as rlsScope from '@/lib/rls-scope';
 import { getRedis } from '@/lib/upstash';
+import { upstashKey as toRedisKey } from '@/lib/upstash-key';
 import * as sessionBlocklist from '@/lib/session-blocklist';
 import { clearRevocationCache, revocationKeys } from '@/lib/auth/revocation-check';
 import { verifySession, type VerifiedSession } from '@/lib/tenant-session';
@@ -117,7 +118,7 @@ async function mirrorSingleKeyToRedis(
   if (!redis) return { ok: true, persisted: 'unconfigured' };
   const ttlSec = Math.max(1, Math.ceil((expiresAtMs - Date.now()) / 1000));
   try {
-    await redis.set(redisKey, '1', { ex: ttlSec });
+    await redis.set(toRedisKey(redisKey), '1', { ex: ttlSec });
     return { ok: true, persisted: 'redis' };
   } catch {
     return { ok: false, persisted: 'failed' };
@@ -529,9 +530,10 @@ export async function rehydrateRevocationsToRedis(
       return { tokensMirrored: 0, scopesMirrored: 0, hydratedSentinelSet: false };
     }
 
+    const hydratedKey = toRedisKey(REVOCATION_HYDRATED_KEY);
     let sentinelPresent = false;
     try {
-      const val = await redis.get(REVOCATION_HYDRATED_KEY);
+      const val = await redis.get(hydratedKey);
       sentinelPresent = val !== null && val !== undefined;
     } catch {
       lastSentinelVerifiedAt = 0;
@@ -679,7 +681,7 @@ export async function rehydrateRevocationsToRedis(
     if (!truncated && tokenMirrorFailures === 0 && scopeMirrorFailures === 0) {
       if (shouldRefreshSentinel) {
         try {
-          await redis.set(REVOCATION_HYDRATED_KEY, '1', { ex: MIRROR_TTL_SECONDS });
+          await redis.set(hydratedKey, '1', { ex: MIRROR_TTL_SECONDS });
           hydratedSentinelSet = true;
           lastSentinelRefreshAt = now;
           lastSentinelVerifiedAt = now;

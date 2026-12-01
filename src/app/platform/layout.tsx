@@ -1,25 +1,28 @@
 import React from 'react';
 import type { Metadata } from 'next';
-import { Archivo, Plus_Jakarta_Sans, Red_Hat_Mono } from 'next/font/google';
+import localFont from 'next/font/local';
 import './platform-theme.css';
 
-const archivo = Archivo({
-  subsets: ['latin'],
-  weight: ['600', '700'],
+const archivo = localFont({
+  src: '../fonts/archivo-latin-variable.woff2',
+  weight: '600 700',
+  style: 'normal',
   variable: '--font-pf-headline',
   display: 'swap',
 });
 
-const plusJakartaSans = Plus_Jakarta_Sans({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
+const plusJakartaSans = localFont({
+  src: '../fonts/plus-jakarta-sans-latin-variable.woff2',
+  weight: '400 700',
+  style: 'normal',
   variable: '--font-pf-body',
   display: 'swap',
 });
 
-const redHatMono = Red_Hat_Mono({
-  subsets: ['latin'],
-  weight: ['500'],
+const redHatMono = localFont({
+  src: '../fonts/red-hat-mono-latin-500.woff2',
+  weight: '500',
+  style: 'normal',
   variable: '--font-pf-mono',
   display: 'swap',
 });

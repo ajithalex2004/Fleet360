@@ -12,6 +12,7 @@
 
 import crypto from 'crypto';
 import { getRedis } from '@/lib/upstash';
+import { upstashKey as toRedisKey } from '@/lib/upstash-key';
 
 export const AUTH_THROTTLE_WINDOW_SEC = 15 * 60; // 15 minutes
 const AUTH_THROTTLE_WINDOW_MS = AUTH_THROTTLE_WINDOW_SEC * 1000;
@@ -74,14 +75,14 @@ function loginKeys(ip: string, normalizedIdent: string): {
   const safeIp = sanitizeIpSegment(ip);
   const identHash = hashIdentifier(normalizedIdent);
   return {
-    ipAccount: `auth:fail:ip_acct:${safeIp}:${identHash}`,
-    account: `auth:fail:acct:${identHash}`,
-    ipOnly: `auth:fail:ip:${safeIp}`,
+    ipAccount: toRedisKey(`auth:fail:ip_acct:${safeIp}:${identHash}`),
+    account: toRedisKey(`auth:fail:acct:${identHash}`),
+    ipOnly: toRedisKey(`auth:fail:ip:${safeIp}`),
   };
 }
 
 function mfaKey(userId: string): string {
-  return `auth:fail:mfa:${hashIdentifier(userId)}`;
+  return toRedisKey(`auth:fail:mfa:${hashIdentifier(userId)}`);
 }
 
 async function withRedisTimeout<T>(op: Promise<T>): Promise<T> {
@@ -332,8 +333,8 @@ export async function clearMfaFailures(userId: string): Promise<void> {
  * Must be called BEFORE looking up whether the email exists to avoid account enumeration.
  */
 export async function checkForgotPasswordRateLimit(ip: string, normalizedEmail: string): Promise<ThrottleDecision> {
-  const ipKey = `auth:forgot:ip:${sanitizeIpSegment(ip)}`;
-  const emailKey = `auth:forgot:email:${hashIdentifier(normalizedEmail)}`;
+  const ipKey = toRedisKey(`auth:forgot:ip:${sanitizeIpSegment(ip)}`);
+  const emailKey = toRedisKey(`auth:forgot:email:${hashIdentifier(normalizedEmail)}`);
 
   const [ipRes, emailRes] = await Promise.all([
     incrementCounter(ipKey, AUTH_THROTTLE_WINDOW_SEC),
@@ -353,7 +354,7 @@ export async function checkForgotPasswordRateLimit(ip: string, normalizedEmail: 
  * Enforces Redis-backed per-IP rate limiting on POST /api/auth/reset-password.
  */
 export async function checkResetPasswordRateLimit(ip: string): Promise<ThrottleDecision> {
-  const ipKey = `auth:reset:ip:${sanitizeIpSegment(ip)}`;
+  const ipKey = toRedisKey(`auth:reset:ip:${sanitizeIpSegment(ip)}`);
   const res = await incrementCounter(ipKey, AUTH_THROTTLE_WINDOW_SEC);
   if (res.count > RESET_PASSWORD_IP_LIMIT) {
     return { allowed: false, retryAfterSec: res.retryAfterSec, reason: 'reset_ip_limit' };

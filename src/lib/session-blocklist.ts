@@ -14,6 +14,7 @@
  */
 
 import { getRedis } from '@/lib/upstash';
+import { upstashKey as toRedisKey } from '@/lib/upstash-key';
 
 export const SESSION_TOKEN_KEY_PREFIX = 'blocklist:sess:';
 export const SESSION_SID_KEY_PREFIX = 'blocklist:sid:';
@@ -52,7 +53,7 @@ async function writeRedisKeys(keys: string[], ttlSec: number): Promise<RevokeSes
 
   let timerId: ReturnType<typeof setTimeout> | undefined;
   try {
-    const writes = Promise.all(keys.map(key => redis.set(key, '1', { ex: ttlSec })));
+    const writes = Promise.all(keys.map(key => redis.set(toRedisKey(key), '1', { ex: ttlSec })));
     // Prevent late rejection after timeout from becoming UnhandledPromiseRejection.
     writes.catch(() => {});
     const timeout = new Promise<never>((_, reject) => {
@@ -166,17 +167,18 @@ export async function isSessionRevoked(token: string, sid?: string | null): Prom
 
   let timerId: ReturnType<typeof setTimeout> | undefined;
   try {
-    const tokenKey = SESSION_TOKEN_KEY_PREFIX + (await tokenFingerprint(token));
+    const tokenKey = toRedisKey(SESSION_TOKEN_KEY_PREFIX + (await tokenFingerprint(token)));
     const cleanSid = typeof sid === 'string' ? sid.trim() : '';
-    const sidKey = cleanSid ? SESSION_SID_KEY_PREFIX + cleanSid : null;
+    const sidKey = cleanSid ? toRedisKey(SESSION_SID_KEY_PREFIX + cleanSid) : null;
+    const hydratedKey = toRedisKey(REVOCATION_HYDRATED_KEY);
     const requireHydrated = process.env.NODE_ENV === 'production';
 
     const keys = sidKey
       ? requireHydrated
-        ? [tokenKey, sidKey, REVOCATION_HYDRATED_KEY]
+        ? [tokenKey, sidKey, hydratedKey]
         : [tokenKey, sidKey]
       : requireHydrated
-        ? [tokenKey, REVOCATION_HYDRATED_KEY]
+        ? [tokenKey, hydratedKey]
         : [tokenKey];
 
     let lookup: Promise<{ blocked: boolean; hydrated: boolean }>;
