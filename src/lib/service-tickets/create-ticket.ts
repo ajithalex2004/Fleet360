@@ -23,7 +23,8 @@ import {
 import { TICKET_TYPE_KEY_RE, isTicketPriority, type TicketType, type TicketPriority } from '@/types/service-tickets';
 import { listEnabledTicketTypes } from '@/lib/service-tickets/catalogue';
 import { loadServiceConfig } from '@/lib/service-config/load';
-import { resolveTicketInitialStatus, resolveTicketSlaMatrixBatch } from '@/lib/service-config/resolvers';
+import { pickSlaHours, resolveTicketInitialStatus, resolveTicketSlaMatrixBatch } from '@/lib/service-config/resolvers';
+import { sendRequestConfirmationEmail, sendTicketAssignmentAlertEmail } from '@/lib/service-tickets/email-alerts';
 import { customerAllowedFsmTypes } from '@/lib/customer-portal/users';
 import { isFsmTypeAllowedForCustomer } from '@/lib/customer-portal/fsm-types';
 import { listDepartments } from '@/lib/service-tickets/departments';
@@ -427,14 +428,71 @@ export async function createServiceTicket(
       details: `Created ${longLabel} ${readableId}: ${title} (${effectivePriority}) — initial status ${effectiveStatus} via ${statusSource}${portal ? ' from the Customer Portal' : ''}`,
     });
 
+    const matrices = await resolveTicketSlaMatrixBatch(tenantId, [ticketType]);
+    const slaTargetHours = matrices.get(ticketType)
+      ? pickSlaHours(matrices.get(ticketType)!, effectivePriority)
+      : null;
+
+    // Resolve customer email (best-effort) so Portal / Staff / Inbound Email
+    // requests always send a branded Request Confirmation email.
+    let customerRecordEmail: string | null = null;
+    if (fsm?.customer.id) {
+      customerRecordEmail = await bestEffortInTx(tx, 'service-tickets.customer-email', async () => {
+        const [row] = await tx.$queryRawUnsafe<Array<{ email: string | null }>>(
+          `SELECT COALESCE(to_jsonb(c) ->> 'email', to_jsonb(c) ->> 'contact_email') AS email
+             FROM customers c
+            WHERE c.id = $1 AND c.tenant_id = $2
+            LIMIT 1`,
+          fsm.customer.id,
+          tenantId,
+        );
+        return row?.email ?? null;
+      }) ?? null;
+    }
+
+    const notificationsAllowed = cfg.mapping?.notificationEngineEnabled !== false;
+    const requestorEmails = [
+      typeof customFields.contactEmail === 'string' ? customFields.contactEmail : null,
+      typeof customFields.inboundEmailFrom === 'string' ? customFields.inboundEmailFrom : null,
+      customerRecordEmail,
+      typeof requestorName === 'string' && requestorName.includes('@') ? requestorName : null,
+    ];
+
+    if (notificationsAllowed) {
+      void sendRequestConfirmationEmail({
+        readableId,
+        title,
+        serviceTypeName: longLabel,
+        priority: effectivePriority,
+        status: effectiveStatus,
+        requestChannel: body.requestChannel ?? fsm?.channel ?? 'WEB',
+        assignedDepartment: String(customFields.assignedDepartment ?? 'OPERATIONS_TRIAGE'),
+        assignedTo: autoAssignedTo,
+        requestorName,
+        slaTargetHours,
+        recipientEmails: requestorEmails,
+      });
+
+      if (autoAssignedTo) {
+        void sendTicketAssignmentAlertEmail({
+          readableId,
+          title,
+          serviceTypeName: longLabel,
+          priority: effectivePriority,
+          status: effectiveStatus,
+          assignedDepartment: String(customFields.assignedDepartment ?? 'OPERATIONS_TRIAGE'),
+          assigneeEmail: autoAssignedTo,
+        });
+      }
+    }
+
     if (
-      automationRules.emailNotifications ||
       automationRules.whatsappNotifications ||
       automationRules.smsNotifications
     ) {
       void dispatchTicketAutomationNotifications({
         event: 'CREATED',
-        rules: automationRules,
+        rules: { ...automationRules, emailNotifications: false },
         notificationEngineEnabled: cfg.mapping?.notificationEngineEnabled,
         readableId,
         title,
@@ -443,7 +501,7 @@ export async function createServiceTicket(
         serviceTypeName: longLabel,
         assignedDepartment: String(customFields.assignedDepartment ?? 'OPERATIONS_TRIAGE'),
         assignedTo: autoAssignedTo,
-        recipientEmails: [typeof customFields.contactEmail === 'string' ? customFields.contactEmail : null],
+        recipientEmails: requestorEmails,
         recipientPhone:
           (typeof customFields.contactMobile === 'string' ? customFields.contactMobile : null) ??
           fsm?.customer.contactPhone ??
@@ -451,7 +509,6 @@ export async function createServiceTicket(
       });
     }
 
-    const matrices = await resolveTicketSlaMatrixBatch(tenantId, [ticketType]);
     const [created] = await resolveHistoryActors(tx, [ticketRowToApi(ticket, matrices.get(ticketType))]);
     return NextResponse.json({ ok: true, ticket: created }, { status: 201 });
   } catch (err) {

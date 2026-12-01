@@ -611,6 +611,12 @@ export async function ingestIotAlert(
   }
 
   const ticketType = await resolveEnabledTicketType(tenantId, opts.defaultTicketType ?? 'MAINTENANCE');
+  const notifyEmail =
+    typeof rawPayload.notifyEmail === 'string' && rawPayload.notifyEmail.trim()
+      ? rawPayload.notifyEmail.trim()
+      : typeof rawPayload.contactEmail === 'string' && rawPayload.contactEmail.trim()
+        ? rawPayload.contactEmail.trim()
+        : undefined;
   const res = await createServiceTicket(tx, {
     tenantId,
     actorId: opts.actorId ?? null,
@@ -631,6 +637,7 @@ export async function ingestIotAlert(
         iotSeverity: normalized.severity,
         iotMetric: normalized.metricName,
         iotValue: normalized.metricValue,
+        ...(notifyEmail ? { contactEmail: notifyEmail } : {}),
       },
     },
   });
@@ -778,6 +785,7 @@ export async function ingestInboundEmail(
       requestChannel: 'EMAIL',
       customerId: matchedCustomerId ?? undefined,
       customFields: {
+        contactEmail: parsed.senderEmail,
         inboundEmailFrom: parsed.senderEmail,
         inboundEmailMessageId: parsed.messageId,
       },

@@ -26,6 +26,10 @@ import {
   dispatchTicketAutomationNotifications,
   resolveAutomationRules,
 } from '@/lib/service-tickets/automation-engine';
+import {
+  resolveTicketCustomerEmails,
+  sendTicketAssignmentAlertEmail,
+} from '@/lib/service-tickets/email-alerts';
 import { checkFsmPermission } from '@/lib/service-tickets/workforce';
 import { getUserFsmScopes } from '@/lib/service-tickets/workforce-db';
 import { logAudit } from '@/lib/audit';
@@ -245,6 +249,7 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
             ? null
             : undefined;
       let validatedTechId: string | null | undefined = undefined;
+      let validatedTechName: string | null = null;
       let validatedTeamId: string | null | undefined = undefined;
       let validatedTerritoryId: string | null | undefined = undefined;
 
@@ -252,14 +257,15 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
         if (body.primaryTechnicianId === null || body.primaryTechnicianId === '') {
           validatedTechId = null;
         } else if (typeof body.primaryTechnicianId === 'string' && UUID_RE.test(body.primaryTechnicianId)) {
-          const [techRow] = await tx.$queryRawUnsafe<Array<{ id: string; email: string }>>(
-            `SELECT id::text, email FROM fsm_technicians WHERE id = $1::uuid AND tenant_id = $2 AND deleted_at IS NULL`,
+          const [techRow] = await tx.$queryRawUnsafe<Array<{ id: string; email: string; full_name: string | null }>>(
+            `SELECT id::text, email, full_name FROM fsm_technicians WHERE id = $1::uuid AND tenant_id = $2 AND deleted_at IS NULL`,
             body.primaryTechnicianId, tenantId,
           );
           if (!techRow) {
             return NextResponse.json({ ok: false, error: 'Technician not found for this tenant.' }, { status: 404 });
           }
           validatedTechId = techRow.id;
+          validatedTechName = techRow.full_name;
           if (!resolvedAssignedTo) resolvedAssignedTo = techRow.email;
         } else {
           return NextResponse.json({ ok: false, error: 'Invalid primaryTechnicianId.' }, { status: 400 });
@@ -407,16 +413,38 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
 
         const statusChanged = ticket.status !== existing.status;
         const assigneeChanged = (ticket.assigned_to ?? null) !== (existing.assigned_to ?? null);
+        const cf = (ticket.custom_fields && typeof ticket.custom_fields === 'object')
+          ? (ticket.custom_fields as Record<string, unknown>)
+          : {};
+        const ticketContactEmails = [
+          typeof cf.contactEmail === 'string' ? cf.contactEmail : null,
+          typeof cf.inboundEmailFrom === 'string' ? cf.inboundEmailFrom : null,
+        ];
+
+        if (assigneeChanged && ticket.assigned_to && cfg?.mapping?.notificationEngineEnabled !== false) {
+          const customerEmails = await resolveTicketCustomerEmails(tx, tenantId, ticket.id);
+          void sendTicketAssignmentAlertEmail({
+            readableId: ticket.readable_id ?? ticket.id.slice(0, 8),
+            title: ticket.title,
+            serviceTypeName: cfg?.type.name ?? ticket.ticket_type,
+            priority: ticket.priority,
+            status: ticket.status,
+            assignedDepartment: typeof cf.assignedDepartment === 'string' ? cf.assignedDepartment : null,
+            assigneeEmail: ticket.assigned_to,
+            assigneeName: validatedTechName,
+            customerEmails: [...ticketContactEmails, ...customerEmails],
+          });
+        }
+
         if (
           (statusChanged || assigneeChanged) &&
           (automationRules.emailNotifications || automationRules.whatsappNotifications || automationRules.smsNotifications)
         ) {
-          const cf = (ticket.custom_fields && typeof ticket.custom_fields === 'object')
-            ? (ticket.custom_fields as Record<string, unknown>)
-            : {};
           void dispatchTicketAutomationNotifications({
             event: statusChanged ? 'STATUS_CHANGED' : 'ASSIGNED',
-            rules: automationRules,
+            rules: assigneeChanged && !statusChanged
+              ? { ...automationRules, emailNotifications: false }
+              : automationRules,
             notificationEngineEnabled: cfg?.mapping?.notificationEngineEnabled,
             readableId: ticket.readable_id ?? ticket.id.slice(0, 8),
             title: ticket.title,
@@ -425,7 +453,7 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
             serviceTypeName: cfg?.type.name ?? ticket.ticket_type,
             assignedDepartment: typeof cf.assignedDepartment === 'string' ? cf.assignedDepartment : null,
             assignedTo: ticket.assigned_to,
-            recipientEmails: [typeof cf.contactEmail === 'string' ? cf.contactEmail : null],
+            recipientEmails: ticketContactEmails,
             recipientPhone: typeof cf.contactMobile === 'string' ? cf.contactMobile : null,
           });
         }
