@@ -162,10 +162,11 @@ export default function StandaloneTechnicianMobileApp() {
   const [techSig, setTechSig] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // Email FSR modal
+  // Email FSR modal & PDF download state
   const [emailModalReport, setEmailModalReport] = useState<FsmServiceReport | null>(null);
   const [emailTo, setEmailTo] = useState('');
   const [emailSending, setEmailSending] = useState(false);
+  const [downloadingPdfId, setDownloadingPdfId] = useState<string | null>(null);
 
   // Geofence override modal
   const [geoPrompt, setGeoPrompt] = useState<{
@@ -908,6 +909,82 @@ export default function StandaloneTechnicianMobileApp() {
       else setAfterPhotos((prev) => [...prev.slice(0, 5), dataUrl]);
     } catch {
       setBanner({ kind: 'err', text: 'Could not read captured photo.' });
+    }
+  };
+
+  // Authenticated FSR PDF download (supports cookie sessions, Bearer tokens & Android WebView)
+  const handleDownloadPdf = async (report: FsmServiceReport) => {
+    setDownloadingPdfId(report.id);
+    setBanner(null);
+    const filename = `${(report.reportNumber || 'FSR-Report').replace(/[^A-Za-z0-9_-]/g, '_')}.pdf`;
+    try {
+      const headers: Record<string, string> = {};
+      try {
+        const token = localStorage.getItem('fleet360_session_token');
+        if (token) headers.Authorization = `Bearer ${token}`;
+      } catch {
+        // ignore storage errors
+      }
+      const res = await fetch(
+        `/api/service-tickets/service-reports/${report.id}/pdf?download=1&lang=${lang === 'ar' ? 'ar' : 'en'}`,
+        { headers, credentials: 'include' }
+      );
+      if (res.status === 401) {
+        setBanner({ kind: 'err', text: 'Your session expired — please sign in again to download the PDF.' });
+        return;
+      }
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        setBanner({
+          kind: 'err',
+          text: String(errJson?.error || errJson?.message || `PDF download failed (HTTP ${res.status})`),
+        });
+        return;
+      }
+
+      const blob = await res.blob();
+
+      // If running inside Android WebView bridge, save natively into Downloads/Fleet360 and open
+      const w = window as unknown as {
+        Fleet360Android?: { saveAndOpenPdf?: (name: string, b64: string) => string };
+      };
+      if (w.Fleet360Android?.saveAndOpenPdf) {
+        const base64Data = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            const result = typeof reader.result === 'string' ? reader.result : '';
+            const idx = result.indexOf(',');
+            resolve(idx >= 0 ? result.slice(idx + 1) : result);
+          };
+          reader.onerror = () => reject(new Error('Failed to encode PDF'));
+          reader.readAsDataURL(blob);
+        });
+        const nativeRes = JSON.parse(w.Fleet360Android.saveAndOpenPdf(filename, base64Data) || '{}') as {
+          ok?: boolean;
+          savedToDownloads?: boolean;
+        };
+        if (nativeRes.ok) {
+          setBanner({
+            kind: 'ok',
+            text: nativeRes.savedToDownloads ? `Saved ${filename} to Downloads/Fleet360.` : `Opened ${filename}.`,
+          });
+          return;
+        }
+      }
+
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 15_000);
+      setBanner({ kind: 'ok', text: `Downloaded ${filename}.` });
+    } catch {
+      setBanner({ kind: 'err', text: 'Network error downloading PDF — check your connection and try again.' });
+    } finally {
+      setDownloadingPdfId(null);
     }
   };
 
@@ -1719,12 +1796,19 @@ export default function StandaloneTechnicianMobileApp() {
                               {r.reportNumber}
                             </span>
                             <div className="flex items-center gap-1.5">
-                              <a
-                                href={`/api/service-tickets/service-reports/${r.id}/pdf?download=1&lang=${lang === 'ar' ? 'ar' : 'en'}`}
-                                className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                              <button
+                                type="button"
+                                disabled={downloadingPdfId === r.id}
+                                onClick={() => void handleDownloadPdf(r)}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-600 disabled:opacity-50 text-white text-[11px] font-semibold inline-flex items-center gap-1"
                               >
-                                <Download className="w-3 h-3" /> {t.downloadPdf}
-                              </a>
+                                {downloadingPdfId === r.id ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <Download className="w-3 h-3" />
+                                )}{' '}
+                                {t.downloadPdf}
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => {
