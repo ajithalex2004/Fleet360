@@ -25,6 +25,10 @@ import {
   updateVisitAssetTag,
   updateWorkVisit,
 } from '@/lib/service-tickets/dispatch-db';
+import {
+  resolveTicketCustomerEmails,
+  sendVisitAssignmentAlertEmail,
+} from '@/lib/service-tickets/email-alerts';
 
 export const runtime = 'nodejs';
 
@@ -101,6 +105,8 @@ async function handlePATCH(req: NextRequest, { params }: RouteParams) {
       }
 
       const visit = await updateWorkVisit(tx, tenantId, id, userId ?? 'dispatcher', body);
+      const customerEmails = await resolveTicketCustomerEmails(tx, tenantId, visit.ticketId);
+      void sendVisitAssignmentAlertEmail({ visit, isReschedule: true, customerEmails });
       void logAudit({
         tenantId,
         userId: userId ?? undefined,

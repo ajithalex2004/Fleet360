@@ -15,6 +15,10 @@ import { captureException } from '@/lib/sentry';
 import { checkFsmPermission } from '@/lib/service-tickets/workforce';
 import { WorkforceError, getUserFsmScopes } from '@/lib/service-tickets/workforce-db';
 import { createWorkVisit, listWorkVisits } from '@/lib/service-tickets/dispatch-db';
+import {
+  resolveTicketCustomerEmails,
+  sendVisitAssignmentAlertEmail,
+} from '@/lib/service-tickets/email-alerts';
 
 export const runtime = 'nodejs';
 
@@ -70,6 +74,8 @@ async function handlePOST(req: NextRequest) {
       }
 
       const { visit, warnings } = await createWorkVisit(tx, tenantId, userId ?? 'dispatcher', body);
+      const customerEmails = await resolveTicketCustomerEmails(tx, tenantId, visit.ticketId);
+      void sendVisitAssignmentAlertEmail({ visit, isReschedule: false, customerEmails });
       void logAudit({
         tenantId,
         userId: userId ?? undefined,
