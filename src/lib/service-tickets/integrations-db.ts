@@ -621,6 +621,7 @@ export async function ingestIotAlert(
     tenantId,
     actorId: opts.actorId ?? null,
     actorName: `IoT/BMS (${normalized.deviceId})`,
+    automatedIngestion: true,
     body: {
       ticketType,
       title: normalized.title,
@@ -776,6 +777,7 @@ export async function ingestInboundEmail(
     tenantId,
     actorId: opts.actorId ?? null,
     actorName: parsed.senderName ?? parsed.senderEmail,
+    automatedIngestion: true,
     body: {
       ticketType,
       title: parsed.subject,

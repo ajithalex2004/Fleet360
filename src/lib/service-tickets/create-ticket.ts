@@ -71,9 +71,11 @@ export async function createServiceTicket(
     actorName?: string | null;
     body: CreateTicketBody;
     portal?: { customerId: string };
+    /** True when invoked by server-side webhook ingestion (Inbound Email / IoT BMS), bypassing interactive web-form required field checks. */
+    automatedIngestion?: boolean;
   },
 ): Promise<NextResponse> {
-  const { tenantId, actorId, portal } = args;
+  const { tenantId, actorId, portal, automatedIngestion = false } = args;
   const body: CreateTicketBody = portal
     ? {
         ticketType: args.body.ticketType, title: args.body.title, description: args.body.description,
@@ -123,11 +125,13 @@ export async function createServiceTicket(
     }
   }
 
-  const priority: TicketPriority = catalogSla
+  const priority: TicketPriority = catalogSla && !automatedIngestion
     ? cfg.type.defaultPriority
     : isTicketPriority(body.priority) ? body.priority : cfg.type.defaultPriority;
 
-  if (cfg.rules.vehicle.vehicleRequired && !body.vehicleId) return bad(`${longLabel} requires a vehicle.`);
+  if (!automatedIngestion && cfg.rules.vehicle.vehicleRequired && !body.vehicleId) {
+    return bad(`${longLabel} requires a vehicle.`);
+  }
   // A supplied vehicleId must be a real vehicle of this tenant.
   if (body.vehicleId) {
     const [vehicleRow] = await tx.$queryRawUnsafe<Array<{ id: string }>>(
@@ -143,16 +147,18 @@ export async function createServiceTicket(
   if (portal) for (const k of SERVER_OWNED_FIELDS) delete customFields[k];
   if (!customFields.assignedDepartment) customFields.assignedDepartment = 'OPERATIONS_TRIAGE';
   if (portal) customFields.source = 'CUSTOMER_PORTAL';
-  else if (!customFields.source) customFields.source = 'WEB';
+  else if (!customFields.source) customFields.source = body.requestChannel || 'WEB';
   if (!customFields.trackingToken) customFields.trackingToken = crypto.randomUUID().replace(/-/g, '');
   if (catalogSla) customFields.sla = catalogSla;
   else delete customFields.sla;
 
-  for (const f of cfg.rules.formFields.fields ?? []) {
-    if (!f.required) continue;
-    const v = customFields[f.key];
-    if ((v === undefined || v === null || v === '' || v === false) && f.type !== 'checkbox') {
-      return bad(`${f.label} is required for ${longLabel}.`);
+  if (!automatedIngestion) {
+    for (const f of cfg.rules.formFields.fields ?? []) {
+      if (!f.required) continue;
+      const v = customFields[f.key];
+      if ((v === undefined || v === null || v === '' || v === false) && f.type !== 'checkbox') {
+        return bad(`${f.label} is required for ${longLabel}.`);
+      }
     }
   }
 
