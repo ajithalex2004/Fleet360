@@ -619,7 +619,7 @@ export async function ingestIotAlert(
         : undefined;
   const res = await createServiceTicket(tx, {
     tenantId,
-    actorId: opts.actorId ?? null,
+    actorId: opts.actorId ?? 'system:iot-ingest',
     actorName: `IoT/BMS (${normalized.deviceId})`,
     automatedIngestion: true,
     body: {
@@ -775,7 +775,7 @@ export async function ingestInboundEmail(
   const ticketType = await resolveEnabledTicketType(tenantId, opts.defaultTicketType ?? 'MAINTENANCE');
   const res = await createServiceTicket(tx, {
     tenantId,
-    actorId: opts.actorId ?? null,
+    actorId: opts.actorId ?? 'system:email-ingest',
     actorName: parsed.senderName ?? parsed.senderEmail,
     automatedIngestion: true,
     body: {
