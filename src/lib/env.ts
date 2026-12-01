@@ -38,6 +38,7 @@ const serverSchema = z.object({
   // logout-only session invalidation (safe for dev, not recommended in prod).
   UPSTASH_REDIS_REST_URL:   z.string().url().optional().or(z.literal('disabled')).or(z.literal('')),
   UPSTASH_REDIS_REST_TOKEN: z.string().optional(),
+  UPSTASH_KEY_PREFIX:       z.string().optional(),
 
   // Enterprise data-residency regional databases.
   // Each var points to a separate Neon project for that region.

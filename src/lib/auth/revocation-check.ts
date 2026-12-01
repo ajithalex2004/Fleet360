@@ -19,14 +19,15 @@
  * Edge-runtime safe: used by verifySession() in middleware.
  */
 import { getRedis } from '@/lib/upstash';
+import { upstashKey as toRedisKey } from '@/lib/upstash-key';
 
 /** How stale a revocation check may be: the revocation interval. */
 export const REVOCATION_RECHECK_MS = 60_000;
 
 export const revocationKeys = (userId: string, tenantId: string) => [
-  `sess:nbf:u:${userId}`,
-  `sess:nbf:t:${tenantId}`,
-  `sess:nbf:ut:${userId}:${tenantId}`,
+  toRedisKey(`sess:nbf:u:${userId}`),
+  toRedisKey(`sess:nbf:t:${tenantId}`),
+  toRedisKey(`sess:nbf:ut:${userId}:${tenantId}`),
 ];
 
 /** How old a cached answer may be and still stand in for a failed check. */

@@ -16,6 +16,9 @@
  */
 
 import { getRedis } from '@/lib/upstash';
+import { getUpstashKeyPrefix } from '@/lib/upstash-key';
+
+const getRateLimitPrefix = (): string => `${getUpstashKeyPrefix()}rl:fleet360`;
 
 export interface RateLimiterOptions {
   /** Window size in milliseconds. */
@@ -102,14 +105,15 @@ async function checkWithRedis(
     _ephemeralBlockCache.clear();
   }
 
-  const cacheKey = `${windowMs}:${limit}`;
+  const prefix = getRateLimitPrefix();
+  const cacheKey = `${prefix}:${windowMs}:${limit}`;
   if (!_redisLimiters.has(cacheKey)) {
     _redisLimiters.set(
       cacheKey,
       new Ratelimit({
         redis,
         limiter: Ratelimit.slidingWindow(limit, `${Math.round(windowMs / 1000)} s`),
-        prefix:  'rl:fleet360',
+        prefix,
         ephemeralCache: _ephemeralBlockCache,
       }),
     );
