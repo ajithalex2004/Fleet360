@@ -22,6 +22,7 @@ import {
   listServiceReports,
   listVisitTimeLogs,
   listWorkTasks,
+  updateVisitAssetTag,
   updateWorkVisit,
 } from '@/lib/service-tickets/dispatch-db';
 
@@ -73,6 +74,26 @@ async function handlePATCH(req: NextRequest, { params }: RouteParams) {
 
   return withTenantRls(prisma, tenantId, async (tx) => {
     try {
+      const bodyKeys = Object.keys(body);
+      const isAssetTagOnlyUpdate =
+        bodyKeys.length > 0 &&
+        bodyKeys.every((k) => k === 'scannedAssetTag' || k === 'idempotencyKey' || k === 'scanMethod');
+
+      if (isAssetTagOnlyUpdate) {
+        const visit = await updateVisitAssetTag(tx, tenantId, id, userId ?? 'technician', body.scannedAssetTag);
+        void logAudit({
+          tenantId,
+          userId: userId ?? undefined,
+          userRole: platformRole || undefined,
+          entityType: 'FsmWorkVisit',
+          entityId: visit.id,
+          entityName: `${visit.ticketReadableId ?? visit.ticketId} Visit #${visit.visitNumber}`,
+          action: 'UPDATE',
+          details: `Verified asset tag "${visit.scannedAssetTag ?? ''}" on Visit #${visit.visitNumber}`,
+        });
+        return NextResponse.json({ ok: true, visit });
+      }
+
       const scopes = await getUserFsmScopes(tx, tenantId, userId ?? '');
       const perm = checkFsmPermission({ platformRole, fsmScopes: scopes, action: 'dispatch:assign' });
       if (!perm.allowed) {

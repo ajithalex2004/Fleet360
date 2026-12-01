@@ -727,6 +727,34 @@ export async function updateWorkVisit(
   return getWorkVisit(tx, tenantId, existing.id);
 }
 
+export async function updateVisitAssetTag(
+  tx: TxClient,
+  tenantId: string,
+  visitId: string,
+  actor: string,
+  scannedAssetTag: unknown,
+): Promise<FsmWorkVisit> {
+  const existing = await getWorkVisit(tx, tenantId, visitId);
+  const tag = optText(scannedAssetTag, 120);
+  await tx.$executeRawUnsafe(
+    `UPDATE fsm_work_visits
+        SET scanned_asset_tag = $3,
+            updated_at = NOW()
+      WHERE id = $1::uuid AND tenant_id = $2`,
+    existing.id,
+    tenantId,
+    tag,
+  );
+  await appendTicketHistory(tx, tenantId, existing.ticketId, {
+    status: existing.ticketStatus,
+    actor,
+    note: tag
+      ? `Verified asset tag "${tag}" on Visit #${existing.visitNumber}`
+      : `Cleared asset tag on Visit #${existing.visitNumber}`,
+  });
+  return getWorkVisit(tx, tenantId, existing.id);
+}
+
 export async function deleteWorkVisit(tx: TxClient, tenantId: string, visitId: string): Promise<void> {
   const id = assertUuid(visitId, 'visit');
   const count = await tx.$executeRawUnsafe(

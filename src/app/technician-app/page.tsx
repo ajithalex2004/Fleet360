@@ -138,11 +138,16 @@ export default function StandaloneTechnicianMobileApp() {
   const [partQty, setPartQty] = useState('1');
   const [partSerial, setPartSerial] = useState('');
 
-  // Camera QR Scanner state
+  // Camera QR / Barcode & RFID / NFC Scanner state
   const [scanningQr, setScanningQr] = useState(false);
+  const [scanningRfid, setScanningRfid] = useState(false);
+  const [assetScanMethod, setAssetScanMethod] = useState<'QR_BARCODE' | 'RFID_NFC' | 'MANUAL' | null>(null);
+  const [savedAssetTag, setSavedAssetTag] = useState('');
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const scanTimerRef = useRef<number | null>(null);
+  const nfcAbortRef = useRef<AbortController | null>(null);
+  const assetInputRef = useRef<HTMLInputElement | null>(null);
 
   // FSR form & photos
   const [workPerformed, setWorkPerformed] = useState('');
@@ -312,6 +317,7 @@ export default function StandaloneTechnicianMobileApp() {
         setReports(snap.reports);
         setTemplates(snap.templates);
         setScannedAssetTag(snap.scannedAssetTag);
+        setSavedAssetTag(snap.scannedAssetTag);
         await saveOfflineSnapshot(cacheKey, snap);
         return;
       }
@@ -325,6 +331,7 @@ export default function StandaloneTechnicianMobileApp() {
       setReports(cached.data.reports);
       setTemplates(cached.data.templates);
       setScannedAssetTag(cached.data.scannedAssetTag);
+      setSavedAssetTag(cached.data.scannedAssetTag);
     }
   }, [selectedVisit]);
 
@@ -553,6 +560,31 @@ export default function StandaloneTechnicianMobileApp() {
     }
   };
 
+  // Persist verified Asset ID / QR / RFID tag directly to the visit (offline-safe)
+  const handleSaveAssetTag = useCallback(
+    async (tagOverride?: string, methodOverride?: 'QR_BARCODE' | 'RFID_NFC' | 'MANUAL') => {
+      if (!selectedVisit) return;
+      const clean = (tagOverride ?? scannedAssetTag).trim();
+      const method = methodOverride ?? assetScanMethod ?? 'MANUAL';
+      setScannedAssetTag(clean);
+      setAssetScanMethod(method);
+      await sendOrQueue({
+        label: clean ? `Verify Asset Tag ${clean}` : 'Clear Asset Tag',
+        endpoint: `/api/service-tickets/visits/${selectedVisit.id}`,
+        method: 'PATCH',
+        body: { scannedAssetTag: clean || null, scanMethod: method },
+        onSuccess: () => {
+          setSavedAssetTag(clean);
+          setBanner({
+            kind: 'ok',
+            text: clean ? `Asset tag verified & saved (${method.replace('_', '/')}): ${clean}` : 'Asset tag cleared.',
+          });
+        },
+      });
+    },
+    [selectedVisit, scannedAssetTag, assetScanMethod, sendOrQueue],
+  );
+
   // Live camera QR / Barcode scanner using BarcodeDetector (graceful fallback)
   const stopQrScanner = useCallback(() => {
     if (scanTimerRef.current) {
@@ -566,11 +598,57 @@ export default function StandaloneTechnicianMobileApp() {
     setScanningQr(false);
   }, []);
 
-  useEffect(() => () => stopQrScanner(), [stopQrScanner]);
+  const stopRfidScanner = useCallback(() => {
+    if (nfcAbortRef.current) {
+      try {
+        nfcAbortRef.current.abort();
+      } catch {
+        // ignore
+      }
+      nfcAbortRef.current = null;
+    }
+    try {
+      const w = window as unknown as { Fleet360Android?: { stopRfidScan?: () => void } };
+      w.Fleet360Android?.stopRfidScan?.();
+    } catch {
+      // ignore
+    }
+    setScanningRfid(false);
+  }, []);
+
+  useEffect(
+    () => () => {
+      stopQrScanner();
+      stopRfidScanner();
+    },
+    [stopQrScanner, stopRfidScanner],
+  );
+
+  // Listen for native Android RFID / NFC scans dispatched from MainActivity
+  useEffect(() => {
+    const onNativeRfid = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ tagId?: string; uid?: string }>).detail;
+      const raw = (detail?.tagId || detail?.uid || '').trim();
+      if (!raw) return;
+      setScanningRfid(false);
+      setScannedAssetTag(raw);
+      setAssetScanMethod('RFID_NFC');
+      void handleSaveAssetTag(raw, 'RFID_NFC');
+    };
+    window.addEventListener('fleet360:rfid-scan', onNativeRfid as EventListener);
+    return () => window.removeEventListener('fleet360:rfid-scan', onNativeRfid as EventListener);
+  }, [handleSaveAssetTag]);
 
   const startQrScanner = async () => {
+    stopRfidScanner();
+    try {
+      const w = window as unknown as { Fleet360Android?: { requestCameraPermission?: () => void } };
+      w.Fleet360Android?.requestCameraPermission?.();
+    } catch {
+      // ignore
+    }
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setBanner({ kind: 'warn', text: 'Camera unavailable in this browser — enter asset tag manually.' });
+      setBanner({ kind: 'warn', text: 'Camera unavailable in this browser — enter or scan Asset ID with external reader.' });
       return;
     }
     try {
@@ -586,29 +664,143 @@ export default function StandaloneTechnicianMobileApp() {
         }
       }, 60);
 
-      const DetectorCtor = (window as unknown as { BarcodeDetector?: new (opts: { formats: string[] }) => BarcodeDetectorLike })
-        .BarcodeDetector;
+      const DetectorCtor = (
+        window as unknown as {
+          BarcodeDetector?: (new (opts?: { formats: string[] }) => BarcodeDetectorLike) & {
+            getSupportedFormats?: () => Promise<string[]>;
+          };
+        }
+      ).BarcodeDetector;
       if (DetectorCtor) {
-        const detector = new DetectorCtor({ formats: ['qr_code', 'code_128', 'code_39', 'ean_13'] });
+        const preferred = [
+          'qr_code',
+          'code_128',
+          'code_39',
+          'code_93',
+          'ean_13',
+          'ean_8',
+          'upc_a',
+          'upc_e',
+          'data_matrix',
+          'pdf417',
+          'aztec',
+          'itf',
+        ];
+        let formats = preferred;
+        if (typeof DetectorCtor.getSupportedFormats === 'function') {
+          try {
+            const supported = await DetectorCtor.getSupportedFormats();
+            const filtered = preferred.filter((f) => supported.includes(f));
+            if (filtered.length > 0) formats = filtered;
+          } catch {
+            // use preferred list
+          }
+        }
+        const detector = new DetectorCtor({ formats });
         scanTimerRef.current = window.setInterval(async () => {
           if (!videoRef.current || videoRef.current.readyState < 2) return;
           try {
             const codes = await detector.detect(videoRef.current);
             const raw = codes[0]?.rawValue?.trim();
             if (raw) {
-              setScannedAssetTag(raw);
               stopQrScanner();
-              setBanner({ kind: 'ok', text: `Scanned asset tag: ${raw}` });
+              setScannedAssetTag(raw);
+              setAssetScanMethod('QR_BARCODE');
+              void handleSaveAssetTag(raw, 'QR_BARCODE');
             }
           } catch {
             // keep scanning
           }
-        }, 450);
+        }, 350);
+      } else {
+        setBanner({
+          kind: 'warn',
+          text: 'Live barcode detection is not supported in this browser — use Chrome/Android or an external barcode/RFID reader.',
+        });
       }
     } catch {
-      setBanner({ kind: 'warn', text: 'Camera permission denied — type asset tag manually.' });
+      setBanner({ kind: 'warn', text: 'Camera permission denied — type asset tag or use RFID/external scanner.' });
       stopQrScanner();
     }
+  };
+
+  const startRfidScanner = async () => {
+    stopQrScanner();
+    // 1. Native Android NFC / HF RFID bridge (Capacitor APK)
+    try {
+      const w = window as unknown as { Fleet360Android?: { startRfidScan?: () => string } };
+      if (w.Fleet360Android?.startRfidScan) {
+        const res = JSON.parse(w.Fleet360Android.startRfidScan() || '{}') as { ok?: boolean; status?: string };
+        if (res.ok) {
+          setScanningRfid(true);
+          setBanner({ kind: 'info', text: t.rfidListening });
+          return;
+        }
+        if (res.status === 'NFC_DISABLED') {
+          setBanner({ kind: 'warn', text: 'NFC / RFID is disabled in Android Settings. Enable NFC or use a Bluetooth/USB RFID reader.' });
+          assetInputRef.current?.focus();
+          return;
+        }
+      }
+    } catch {
+      // fall through to Web NFC
+    }
+
+    // 2. Web NFC API (Chrome Android PWA)
+    type WebNdefReader = {
+      scan: (opts?: { signal?: AbortSignal }) => Promise<void>;
+      onreading: ((ev: { serialNumber?: string; message?: { records?: Array<{ data?: DataView; recordType?: string }> } }) => void) | null;
+      onreadingerror: (() => void) | null;
+    };
+    const NdefCtor = (window as unknown as { NDEFReader?: new () => WebNdefReader }).NDEFReader;
+    if (NdefCtor) {
+      try {
+        const ac = new AbortController();
+        nfcAbortRef.current = ac;
+        const reader = new NdefCtor();
+        await reader.scan({ signal: ac.signal });
+        setScanningRfid(true);
+        setBanner({ kind: 'info', text: t.rfidListening });
+        reader.onreading = (ev) => {
+          let decoded = '';
+          const records = ev.message?.records ?? [];
+          for (const rec of records) {
+            if (rec.data) {
+              try {
+                const txt = new TextDecoder().decode(rec.data).trim();
+                if (txt) {
+                  decoded = txt;
+                  break;
+                }
+              } catch {
+                // ignore
+              }
+            }
+          }
+          const raw = (decoded || ev.serialNumber || '').trim();
+          if (raw) {
+            stopRfidScanner();
+            setScannedAssetTag(raw);
+            setAssetScanMethod('RFID_NFC');
+            void handleSaveAssetTag(raw, 'RFID_NFC');
+          }
+        };
+        reader.onreadingerror = () => {
+          setBanner({ kind: 'warn', text: 'Could not read RFID / NFC tag — hold steady and try again.' });
+        };
+        return;
+      } catch {
+        stopRfidScanner();
+      }
+    }
+
+    // 3. Bluetooth / USB UHF RFID HID Keyboard Wedge Mode
+    setScanningRfid(true);
+    setBanner({
+      kind: 'info',
+      text: 'RFID / Barcode Reader ready — scan tag with Bluetooth/USB UHF reader (or enable NFC on Android).',
+    });
+    window.setTimeout(() => assetInputRef.current?.focus(), 50);
   };
 
   // Toggle sub-task completion
@@ -1106,33 +1298,88 @@ export default function StandaloneTechnicianMobileApp() {
                     )}
                   </div>
 
-                  {/* QR / Barcode Asset Verification */}
+                  {/* QR / Barcode / RFID / NFC Asset Verification */}
                   <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="text-xs font-bold flex items-center gap-1.5">
                         <QrCode className="w-4 h-4 text-emerald-500" /> {t.assetScanTitle}
                       </h3>
+                      {savedAssetTag && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold">
+                          <CheckCircle2 className="w-3 h-3" />
+                          {assetScanMethod ? assetScanMethod.replace('_', '/') : 'VERIFIED'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
                         onClick={() => (scanningQr ? stopQrScanner() : void startQrScanner())}
-                        className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                        className={`py-2 px-2.5 rounded-xl text-[11px] font-bold inline-flex items-center justify-center gap-1.5 ${
+                          scanningQr
+                            ? 'bg-rose-600 text-white'
+                            : 'bg-indigo-600 text-white'
+                        }`}
                       >
                         <Camera className="w-3.5 h-3.5" /> {scanningQr ? t.stopCamera : t.scanQrCamera}
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => (scanningRfid ? stopRfidScanner() : void startRfidScanner())}
+                        className={`py-2 px-2.5 rounded-xl text-[11px] font-bold inline-flex items-center justify-center gap-1.5 ${
+                          scanningRfid
+                            ? 'bg-amber-600 text-white'
+                            : 'bg-cyan-600 text-white'
+                        }`}
+                      >
+                        <Radio className={`w-3.5 h-3.5 ${scanningRfid ? 'animate-pulse' : ''}`} />
+                        {scanningRfid ? t.stopRfid : t.scanRfid}
+                      </button>
                     </div>
                     {scanningQr && (
-                      <div className="rounded-xl overflow-hidden border border-indigo-500/40 bg-black">
-                        <video ref={videoRef} playsInline muted className="w-full h-44 object-cover" />
+                      <div className="relative rounded-xl overflow-hidden border border-indigo-500/50 bg-black">
+                        <video ref={videoRef} playsInline muted className="w-full h-48 object-cover" />
+                        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                          <div className="w-44 h-28 rounded-xl border-2 border-emerald-400/90 shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]" />
+                        </div>
+                        <div className="absolute bottom-2 inset-x-0 text-center text-[10px] font-semibold text-white/90">
+                          Align QR code or Asset Barcode inside frame
+                        </div>
+                      </div>
+                    )}
+                    {scanningRfid && (
+                      <div className="flex items-center gap-2 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3 py-2 text-[11px] text-cyan-700 dark:text-cyan-200">
+                        <Radio className="w-4 h-4 animate-ping shrink-0 text-cyan-500" />
+                        <span>{t.rfidListening}</span>
                       </div>
                     )}
                     <div className="flex gap-2">
                       <input
+                        ref={assetInputRef}
                         type="text"
                         value={scannedAssetTag}
-                        onChange={(e) => setScannedAssetTag(e.target.value)}
+                        onChange={(e) => {
+                          setScannedAssetTag(e.target.value);
+                          if (!scanningRfid) setAssetScanMethod('MANUAL');
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            const mode = scanningRfid ? 'RFID_NFC' : 'MANUAL';
+                            if (scanningRfid) stopRfidScanner();
+                            void handleSaveAssetTag(e.currentTarget.value, mode);
+                          }
+                        }}
                         placeholder={t.assetTagPlaceholder}
                         className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-mono"
                       />
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveAssetTag()}
+                        className="px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold shrink-0"
+                      >
+                        {t.saveAssetTag}
+                      </button>
                     </div>
                   </section>
 

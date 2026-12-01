@@ -61,9 +61,13 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- DVIR defect photos (pre-trip / post-trip) -->
+    <!-- DVIR defect photos, QR / Barcode asset scanning -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+
+    <!-- HF RFID / NFC asset tag scanning (ISO 14443 / ISO 15693 / NDEF) -->
+    <uses-permission android:name="android.permission.NFC" />
+    <uses-feature android:name="android.hardware.nfc" android:required="false" />
 
     <!-- One-shot geolocation (today page, stop arrival) -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
