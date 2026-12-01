@@ -320,13 +320,19 @@ export async function createServiceTicket(
     const resolvedPrefix = (cfg.rules.ticketing.ticketPrefix?.trim()) || 'GEN';
     const readableId = fsm
       ? await nextServiceRequestNumber(tx, tenantId, fsm.customer.code)
-      : await nextReadableId(tenantId, ticketType, resolvedPrefix);
+      : await nextReadableId(tenantId, ticketType, resolvedPrefix, tx);
+
+    const effectiveRequestorId =
+      actorId?.trim() ||
+      (automatedIngestion ? `system:${(body.requestChannel || 'webhook').toLowerCase()}` : 'system');
 
     const initialHistory = [
       {
         status: initialStatus,
         date: new Date().toISOString(),
-        actor: portal ? (requestorName ? `${requestorName} (customer)` : 'Customer') : (requestorName ?? actorId),
+        actor: portal
+          ? (requestorName ? `${requestorName} (customer)` : 'Customer')
+          : (requestorName ?? effectiveRequestorId),
         note: initialStatus === 'Awaiting Approval' ? 'Submitted — awaiting approval' : 'Submitted',
       },
       ...automationHistoryNotes,
@@ -341,7 +347,7 @@ export async function createServiceTicket(
          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::date, $13::jsonb, $14::jsonb
        )
        RETURNING ${TICKET_BASE_COLS}`,
-      tenantId, ticketType, readableId, actorId, requestorName,
+      tenantId, ticketType, readableId, effectiveRequestorId, requestorName,
       body.vehicleId ?? null, body.relatedDriverId ?? null,
       title, description || null, effectivePriority, effectiveStatus, body.dueDate ?? null,
       JSON.stringify(initialHistory), JSON.stringify(customFields),
