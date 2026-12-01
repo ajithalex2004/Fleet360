@@ -5,6 +5,8 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -19,15 +21,22 @@ import android.nfc.Tag;
 import android.nfc.tech.Ndef;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.provider.MediaStore;
+import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeActivity;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -565,6 +574,99 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void stopRfidScan() {
             disableRfidReaderMode();
+        }
+
+        @JavascriptInterface
+        public String saveAndOpenPdf(String rawFilename, String base64Data) {
+            try {
+                if (base64Data == null || base64Data.trim().isEmpty()) {
+                    return "{\"ok\":false,\"error\":\"Empty PDF data\"}";
+                }
+                String cleanBase64 = base64Data.contains(",")
+                    ? base64Data.substring(base64Data.indexOf(',') + 1)
+                    : base64Data;
+                byte[] pdfBytes = Base64.decode(cleanBase64, Base64.DEFAULT);
+                if (pdfBytes == null || pdfBytes.length == 0) {
+                    return "{\"ok\":false,\"error\":\"Invalid PDF bytes\"}";
+                }
+
+                String safeName = (rawFilename == null || rawFilename.trim().isEmpty())
+                    ? "Fleet360-Report.pdf"
+                    : rawFilename.trim().replaceAll("[^A-Za-z0-9._-]", "_");
+                if (!safeName.toLowerCase(Locale.US).endsWith(".pdf")) {
+                    safeName = safeName + ".pdf";
+                }
+
+                boolean savedToDownloads = false;
+                Uri shareUri = null;
+
+                // 1. Save into Android public Downloads folder (Android 10+ requires zero storage permissions)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    try {
+                        ContentValues values = new ContentValues();
+                        values.put(MediaStore.Downloads.DISPLAY_NAME, safeName);
+                        values.put(MediaStore.Downloads.MIME_TYPE, "application/pdf");
+                        values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Fleet360");
+                        ContentResolver resolver = context.getContentResolver();
+                        Uri dlUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                        if (dlUri != null) {
+                            try (OutputStream os = resolver.openOutputStream(dlUri)) {
+                                if (os != null) {
+                                    os.write(pdfBytes);
+                                    os.flush();
+                                    savedToDownloads = true;
+                                    shareUri = dlUri;
+                                }
+                            }
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+
+                // 2. Always write a FileProvider-backed cache copy so PDF viewers & Share sheet can open it reliably
+                File cacheFile = new File(context.getCacheDir(), safeName);
+                try (FileOutputStream fos = new FileOutputStream(cacheFile)) {
+                    fos.write(pdfBytes);
+                    fos.flush();
+                }
+                Uri fileProviderUri = FileProvider.getUriForFile(
+                    context,
+                    context.getPackageName() + ".fileprovider",
+                    cacheFile
+                );
+                if (shareUri == null) {
+                    shareUri = fileProviderUri;
+                }
+
+                final Uri viewUri = fileProviderUri;
+                final String finalName = safeName;
+                runOnUiThread(() -> {
+                    try {
+                        Intent viewIntent = new Intent(Intent.ACTION_VIEW);
+                        viewIntent.setDataAndType(viewUri, "application/pdf");
+                        viewIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                        if (viewIntent.resolveActivity(context.getPackageManager()) != null) {
+                            context.startActivity(Intent.createChooser(viewIntent, "Open " + finalName));
+                        } else {
+                            Intent shareIntent = new Intent(Intent.ACTION_SEND);
+                            shareIntent.setType("application/pdf");
+                            shareIntent.putExtra(Intent.EXTRA_STREAM, viewUri);
+                            shareIntent.putExtra(Intent.EXTRA_SUBJECT, finalName);
+                            shareIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                            context.startActivity(Intent.createChooser(shareIntent, "Share " + finalName));
+                        }
+                    } catch (Exception ignored) {
+                    }
+                });
+
+                JSONObject res = new JSONObject();
+                res.put("ok", true);
+                res.put("filename", safeName);
+                res.put("savedToDownloads", savedToDownloads);
+                return res.toString();
+            } catch (Exception e) {
+                return "{\"ok\":false,\"error\":\"Failed to save PDF\"}";
+            }
         }
     }
 }
