@@ -733,7 +733,7 @@ export default function StandaloneTechnicianMobileApp() {
         const res = JSON.parse(w.Fleet360Android.startRfidScan() || '{}') as { ok?: boolean; status?: string };
         if (res.ok) {
           setScanningRfid(true);
-          setBanner({ kind: 'info', text: t.rfidListening });
+          setBanner({ kind: 'ok', text: t.rfidListening });
           return;
         }
         if (res.status === 'NFC_DISABLED') {
@@ -760,7 +760,7 @@ export default function StandaloneTechnicianMobileApp() {
         const reader = new NdefCtor();
         await reader.scan({ signal: ac.signal });
         setScanningRfid(true);
-        setBanner({ kind: 'info', text: t.rfidListening });
+        setBanner({ kind: 'ok', text: t.rfidListening });
         reader.onreading = (ev) => {
           let decoded = '';
           const records = ev.message?.records ?? [];
@@ -797,7 +797,7 @@ export default function StandaloneTechnicianMobileApp() {
     // 3. Bluetooth / USB UHF RFID HID Keyboard Wedge Mode
     setScanningRfid(true);
     setBanner({
-      kind: 'info',
+      kind: 'ok',
       text: 'RFID / Barcode Reader ready — scan tag with Bluetooth/USB UHF reader (or enable NFC on Android).',
     });
     window.setTimeout(() => assetInputRef.current?.focus(), 50);
