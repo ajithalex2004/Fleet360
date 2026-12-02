@@ -265,7 +265,7 @@ export async function pushTicketCostsToFinanceAr(
        'FIELD_SERVICE', 'SERVICE_TICKETS', $5, $6::jsonb,
        $7, 0, $8, $9, $10,
        $11, $12::date, $13::date, $14,
-       $15, 'SERVICE_TICKET', $16, $17::jsonb, $18
+       $15::uuid, 'SERVICE_TICKET', $16, $17::jsonb, $18
      ) RETURNING id::text`,
     invoiceNumber,
     ticket.customerName,
