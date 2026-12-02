@@ -25,7 +25,8 @@ export const runtime = 'nodejs';
 export async function GET(req: NextRequest) {
   const authz = requireAuthorizedTenant({ headers: req.headers, nextUrl: req.nextUrl });
   if (!authz.ok) return NextResponse.json({ error: authz.error }, { status: authz.status });
-  const { tenantId } = authz;
+  const { tenantId, userId } = authz;
+  const userEmail = (req.headers.get('x-user-email') || '').trim().toLowerCase();
 
   const department = req.nextUrl.searchParams.get('department') || undefined;
   const territoryId = req.nextUrl.searchParams.get('territoryId') || undefined;
@@ -34,7 +35,15 @@ export async function GET(req: NextRequest) {
   return withTenantRls(prisma, tenantId, async (tx) => {
     try {
       const technicians = await listTechnicians(tx, tenantId, { department, territoryId, activeOnly });
-      return NextResponse.json({ ok: true, technicians });
+      const matched =
+        technicians.find((t) => userId && t.userId === userId) ??
+        technicians.find((t) => userEmail && t.email.trim().toLowerCase() === userEmail) ??
+        null;
+      return NextResponse.json({
+        ok: true,
+        technicians,
+        currentTechnicianId: matched?.id ?? null,
+      });
     } catch (err) {
       captureException(err, { context: 'fsm.technicians.list', tags: { tenantId } });
       return NextResponse.json({ ok: false, error: 'Failed to load technicians.' }, { status: 500 });

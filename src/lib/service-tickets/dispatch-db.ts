@@ -817,6 +817,9 @@ export async function upsertTechnicianGpsLocation(
   if (!Number.isFinite(input.longitude) || Math.abs(input.longitude) > 180) {
     throw new WorkforceError('Invalid longitude.', 400);
   }
+  if (input.latitude === 0 && input.longitude === 0) {
+    throw new WorkforceError('Invalid coordinates (0, 0).', 400);
+  }
   await tx.$executeRawUnsafe(
     `INSERT INTO fsm_technician_locations (tenant_id, technician_id, latitude, longitude, accuracy_m, battery_pct, recorded_at, updated_at)
      VALUES ($1, $2::uuid, $3, $4, $5, $6, NOW(), NOW())

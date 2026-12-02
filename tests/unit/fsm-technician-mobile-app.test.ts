@@ -147,4 +147,23 @@ describe('Offline-First Technician Mobile App (/technician-app — PR 6)', () =>
     expect(manifest.display).toBe('standalone');
     expect(manifest.icons.length).toBeGreaterThanOrEqual(2);
   });
+
+  it('routes Android native technician background GPS to /api/service-tickets/technicians/location without 403 loops', () => {
+    const svcSrc = fs.readFileSync(
+      path.join(process.cwd(), 'android/app/src/main/java/com/fleet360/driver/Fleet360DispatchService.java'),
+      'utf8',
+    );
+    const actSrc = fs.readFileSync(
+      path.join(process.cwd(), 'android/app/src/main/java/com/fleet360/driver/MainActivity.java'),
+      'utf8',
+    );
+
+    expect(svcSrc).toContain('/api/service-tickets/technicians/location');
+    expect(svcSrc).toContain('/api/service-tickets/visits');
+    expect(svcSrc).toContain('isTechnicianMode(');
+    expect(svcSrc).toContain('pingCode == 403 && "DRIVER_TELEMETRY".equals(jobId)');
+    expect(svcSrc).toContain('getDeviceBatteryPct(');
+    expect(actSrc).toContain('public void syncTechnicianSession(');
+    expect(actSrc).toContain('extractSessionCookie(');
+  });
 });

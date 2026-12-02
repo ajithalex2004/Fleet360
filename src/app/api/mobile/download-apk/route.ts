@@ -5,7 +5,7 @@ import fs from 'fs';
 import path from 'path';
 
 const DEFAULT_TECHNICIAN_APK_URL =
-  'https://github.com/ajithalex2004/Fleet360/releases/download/technician-v1.1.1/Fleet360-Technician.apk';
+  'https://github.com/ajithalex2004/Fleet360/releases/download/technician-v1.1.2/Fleet360-Technician.apk';
 
 function safeHttpsUrl(candidate: string | undefined, fallback?: string): string | null {
   for (const raw of [candidate, fallback]) {

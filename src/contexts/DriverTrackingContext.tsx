@@ -60,6 +60,7 @@ export function DriverTrackingProvider({ children }: { children: React.ReactNode
   const currentIntervalMsRef = useRef<number>(30000);
   const lastCoordsRef = useRef<{ lat: number; lng: number; heading: number; accuracy: number } | null>(null);
   const isPingingRef = useRef(false);
+  const drayageDeniedRef = useRef(false);
 
   // Resolves the vehicle to track ONLY when the driver is actively logged in
   const getTrackableVehicle = useCallback(() => {
@@ -175,21 +176,26 @@ export function DriverTrackingProvider({ children }: { children: React.ReactNode
       }
 
       const drayageEndpoint = getApiEndpoint('/api/driver/jobs/DRIVER_TELEMETRY/status');
-      const drayageRes = await fetch(drayageEndpoint, {
-        method: 'POST',
-        credentials: 'include',
-        headers,
-        body: JSON.stringify({
-          action: 'LOCATION_PING',
-          vehicleId,
-          vehiclePlate: vehiclePlate || undefined,
-          driverName: driverName || undefined,
-          latitude: lat,
-          longitude: lng,
-          speedKmh: Math.max(0, Number(speedKmh) || 0),
-          heading: Math.max(0, Number(heading) || 0),
-        }),
-      }).catch(() => null);
+      const drayageRes = drayageDeniedRef.current
+        ? null
+        : await fetch(drayageEndpoint, {
+            method: 'POST',
+            credentials: 'include',
+            headers,
+            body: JSON.stringify({
+              action: 'LOCATION_PING',
+              vehicleId,
+              vehiclePlate: vehiclePlate || undefined,
+              driverName: driverName || undefined,
+              latitude: lat,
+              longitude: lng,
+              speedKmh: Math.max(0, Number(speedKmh) || 0),
+              heading: Math.max(0, Number(heading) || 0),
+            }),
+          }).catch(() => null);
+      if (drayageRes?.status === 403) {
+        drayageDeniedRef.current = true;
+      }
 
       const endpoint = getApiEndpoint('/api/driver-app/telematics/live-location');
       const payload = {
