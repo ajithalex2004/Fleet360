@@ -26,6 +26,7 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.MediaStore;
 import android.util.Base64;
+import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import androidx.core.app.ActivityCompat;
@@ -121,6 +122,35 @@ public class MainActivity extends BridgeActivity {
         startDispatchServiceIfAuthenticated();
     }
 
+    private String extractSessionCookie(String apiHost) {
+        try {
+            String host = (apiHost != null && !apiHost.trim().isEmpty())
+                ? apiHost.trim()
+                : Fleet360DispatchService.DEFAULT_API_HOST;
+            String cookieHeader = CookieManager.getInstance().getCookie(host);
+            if (cookieHeader == null || cookieHeader.trim().isEmpty()) {
+                return "";
+            }
+            String fallbackDriver = "";
+            for (String part : cookieHeader.split(";")) {
+                String trimmed = part.trim();
+                int eq = trimmed.indexOf('=');
+                if (eq <= 0) continue;
+                String name = trimmed.substring(0, eq).trim();
+                String val = trimmed.substring(eq + 1).trim();
+                if ("xl-session".equals(name) && !val.isEmpty()) {
+                    return val;
+                }
+                if ("xl-driver-session".equals(name) && !val.isEmpty()) {
+                    fallbackDriver = val;
+                }
+            }
+            return fallbackDriver;
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
     private void syncWebViewTokenToNativeService() {
         try {
             Bridge b = getBridge();
@@ -129,8 +159,11 @@ public class MainActivity extends BridgeActivity {
                 + "try {"
                 + "  return JSON.stringify({"
                 + "    token: localStorage.getItem('fleet360_session_token') || '',"
-                + "    apiHost: localStorage.getItem('fleet360_api_host') || '',"
-                + "    driverName: localStorage.getItem('fleet360_driver_name') || ''"
+                + "    apiHost: localStorage.getItem('fleet360_api_host') || (window.location.origin && window.location.origin.indexOf('http') === 0 ? window.location.origin : ''),"
+                + "    driverName: localStorage.getItem('fleet360_driver_name') || '',"
+                + "    appMode: localStorage.getItem('fleet360_app_mode') || '',"
+                + "    techId: localStorage.getItem('fleet360_tech_id') || '',"
+                + "    pathname: window.location.pathname || ''"
                 + "  });"
                 + "} catch(e) { return ''; }"
                 + "})()";
@@ -147,11 +180,25 @@ public class MainActivity extends BridgeActivity {
                     }
                     if (!unquoted.startsWith("{")) return;
                     JSONObject obj = new JSONObject(unquoted);
-                    String token = obj.optString("token", "").trim();
                     String apiHost = obj.optString("apiHost", "").trim();
+                    if (apiHost.isEmpty() || apiHost.contains("localhost")) {
+                        apiHost = Fleet360DispatchService.DEFAULT_API_HOST;
+                    }
+                    String token = obj.optString("token", "").trim();
+                    if (token.isEmpty()) {
+                        token = extractSessionCookie(apiHost);
+                    }
                     String driverName = obj.optString("driverName", "").trim();
+                    String appMode = obj.optString("appMode", "").trim();
+                    String techId = obj.optString("techId", "").trim();
+                    String pathname = obj.optString("pathname", "").trim();
+
+                    boolean isTechPkg = getPackageName().toLowerCase(Locale.US).contains("technician");
+                    if (isTechPkg || pathname.startsWith("/technician-app") || "technician".equalsIgnoreCase(appMode)) {
+                        appMode = Fleet360DispatchService.APP_MODE_TECHNICIAN;
+                    }
                     if (!token.isEmpty()) {
-                        saveAuthAndStartService(token, apiHost, driverName);
+                        saveAuthAndStartService(token, apiHost, driverName, appMode, techId);
                     }
                 } catch (Exception ignored) {
                 }
@@ -161,21 +208,45 @@ public class MainActivity extends BridgeActivity {
     }
 
     private void saveAuthAndStartService(String token, String apiHost, String driverName) {
+        String defaultMode = getPackageName().toLowerCase(Locale.US).contains("technician")
+            ? Fleet360DispatchService.APP_MODE_TECHNICIAN
+            : "";
+        saveAuthAndStartService(token, apiHost, driverName, defaultMode, "");
+    }
+
+    private void saveAuthAndStartService(
+        String token,
+        String apiHost,
+        String driverName,
+        String appMode,
+        String technicianId
+    ) {
         try {
+            String effectiveHost = (apiHost != null && !apiHost.trim().isEmpty() && !apiHost.contains("localhost"))
+                ? apiHost.trim()
+                : Fleet360DispatchService.DEFAULT_API_HOST;
+            String effectiveToken = (token != null && !token.trim().isEmpty())
+                ? token.trim()
+                : extractSessionCookie(effectiveHost);
+            if (effectiveToken.isEmpty()) {
+                return;
+            }
             SharedPreferences prefs = getSharedPreferences(Fleet360DispatchService.PREFS_NAME, Context.MODE_PRIVATE);
             SharedPreferences.Editor editor = prefs.edit();
-            editor.putString(Fleet360DispatchService.KEY_SESSION_TOKEN, token != null ? token.trim() : "");
-            if (apiHost != null && !apiHost.trim().isEmpty()) {
-                editor.putString(Fleet360DispatchService.KEY_API_HOST, apiHost.trim());
-            }
+            editor.putString(Fleet360DispatchService.KEY_SESSION_TOKEN, effectiveToken);
+            editor.putString(Fleet360DispatchService.KEY_API_HOST, effectiveHost);
             if (driverName != null && !driverName.trim().isEmpty()) {
                 editor.putString(Fleet360DispatchService.KEY_DRIVER_NAME, driverName.trim());
             }
+            if (appMode != null && !appMode.trim().isEmpty()) {
+                editor.putString(Fleet360DispatchService.KEY_APP_MODE, appMode.trim().toLowerCase(Locale.US));
+            }
+            if (technicianId != null && !technicianId.trim().isEmpty()) {
+                editor.putString(Fleet360DispatchService.KEY_TECHNICIAN_ID, technicianId.trim());
+            }
             editor.apply();
 
-            if (token != null && !token.trim().isEmpty()) {
-                startDispatchServiceIfAuthenticated();
-            }
+            startDispatchServiceIfAuthenticated();
         } catch (Exception ignored) {
         }
     }
@@ -416,6 +487,17 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
+        public void syncTechnicianSession(String token, String apiHost, String technicianId, String techName) {
+            saveAuthAndStartService(
+                token,
+                apiHost,
+                techName,
+                Fleet360DispatchService.APP_MODE_TECHNICIAN,
+                technicianId
+            );
+        }
+
+        @JavascriptInterface
         public void stopBackgroundService() {
             try {
                 SharedPreferences prefs = context.getSharedPreferences(
@@ -424,8 +506,11 @@ public class MainActivity extends BridgeActivity {
                 );
                 prefs.edit()
                     .remove(Fleet360DispatchService.KEY_SESSION_TOKEN)
+                    .remove(Fleet360DispatchService.KEY_TECHNICIAN_ID)
+                    .remove(Fleet360DispatchService.KEY_NOTIFIED_VISITS)
                     .putBoolean(Fleet360DispatchService.KEY_INITIAL_JOB_SYNC, false)
                     .putBoolean(Fleet360DispatchService.KEY_INITIAL_MSG_SYNC, false)
+                    .putBoolean(Fleet360DispatchService.KEY_INITIAL_VISIT_SYNC, false)
                     .apply();
                 Intent serviceIntent = new Intent(context, Fleet360DispatchService.class);
                 context.stopService(serviceIntent);

@@ -226,10 +226,14 @@ export default function StandaloneTechnicianMobileApp() {
       if (res.ok) {
         const json = await res.json();
         const list: FsmTechnician[] = Array.isArray(json.technicians) ? json.technicians : [];
+        const currentTechId =
+          typeof json.currentTechnicianId === 'string' && json.currentTechnicianId
+            ? json.currentTechnicianId
+            : null;
         setTechnicians(list);
         await saveOfflineSnapshot('technicians', list);
         if (list.length > 0) {
-          setSelectedTechId((prev) => prev || list[0].id);
+          setSelectedTechId((prev) => prev || currentTechId || list[0].id);
         }
         return;
       }
@@ -436,8 +440,48 @@ export default function StandaloneTechnicianMobileApp() {
     }
   }, [isOnline, queue, handleSyncQueue]);
 
-  // Capture GPS coordinates (real device GPS with fallback to site coords)
-  const captureCoords = async (fallbackLat?: number | null, fallbackLng?: number | null) => {
+  // Capture real device GPS (native Android bridge first, then browser Geolocation).
+  // Returns null when allowFallback is false and no live GPS fix is available so
+  // passive background heartbeats never overwrite the Dispatch Live Map with mock coords.
+  const readRealDeviceCoords = useCallback(async (): Promise<{
+    latitude: number;
+    longitude: number;
+    accuracyM: number | null;
+    batteryPct: number | null;
+  } | null> => {
+    if (typeof window !== 'undefined') {
+      try {
+        const w = window as unknown as {
+          Fleet360Android?: { getLastKnownLocationJson?: () => string };
+        };
+        const nativeRaw = w.Fleet360Android?.getLastKnownLocationJson?.();
+        if (nativeRaw) {
+          const parsed = JSON.parse(nativeRaw) as {
+            lat?: number;
+            lng?: number;
+            accuracyM?: number;
+            batteryPct?: number;
+          };
+          if (
+            typeof parsed.lat === 'number' &&
+            typeof parsed.lng === 'number' &&
+            Number.isFinite(parsed.lat) &&
+            Number.isFinite(parsed.lng) &&
+            (parsed.lat !== 0 || parsed.lng !== 0)
+          ) {
+            return {
+              latitude: parsed.lat,
+              longitude: parsed.lng,
+              accuracyM: typeof parsed.accuracyM === 'number' && Number.isFinite(parsed.accuracyM) ? Math.round(parsed.accuracyM) : null,
+              batteryPct: typeof parsed.batteryPct === 'number' && Number.isFinite(parsed.batteryPct) ? Math.round(parsed.batteryPct) : null,
+            };
+          }
+        }
+      } catch {
+        // Fall through to browser geolocation
+      }
+    }
+
     if (typeof navigator !== 'undefined' && navigator.geolocation) {
       try {
         const pos = await new Promise<GeolocationPosition>((resolve, reject) =>
@@ -446,21 +490,35 @@ export default function StandaloneTechnicianMobileApp() {
             timeout: 5000,
           })
         );
-        return {
-          latitude: pos.coords.latitude,
-          longitude: pos.coords.longitude,
-          accuracyM: Math.round(pos.coords.accuracy),
-        };
+        if (pos.coords.latitude !== 0 || pos.coords.longitude !== 0) {
+          return {
+            latitude: pos.coords.latitude,
+            longitude: pos.coords.longitude,
+            accuracyM: Math.round(pos.coords.accuracy),
+            batteryPct: null,
+          };
+        }
       } catch {
-        // Fallback when permission denied on desktop
+        // Permission denied or unavailable
       }
     }
-    return {
-      latitude: fallbackLat ?? 25.2048,
-      longitude: fallbackLng ?? 55.2708,
-      accuracyM: 25,
-    };
-  };
+    return null;
+  }, []);
+
+  // Capture GPS coordinates (real device GPS with optional fallback to site coords)
+  const captureCoords = useCallback(
+    async (fallbackLat?: number | null, fallbackLng?: number | null) => {
+      const real = await readRealDeviceCoords();
+      if (real) return real;
+      return {
+        latitude: fallbackLat ?? 25.2048,
+        longitude: fallbackLng ?? 55.2708,
+        accuracyM: 25,
+        batteryPct: null as number | null,
+      };
+    },
+    [readRealDeviceCoords],
+  );
 
   // Generic offline-capable mutation runner
   const sendOrQueue = async (opts: {
@@ -1047,6 +1105,7 @@ export default function StandaloneTechnicianMobileApp() {
         latitude: coords.latitude,
         longitude: coords.longitude,
         accuracyM: coords.accuracyM,
+        batteryPct: coords.batteryPct,
         availabilityStatus,
       },
       onSuccess: async () => {
@@ -1060,6 +1119,73 @@ export default function StandaloneTechnicianMobileApp() {
       },
     });
   };
+
+  // Keep native Android background service synced in Technician Mode (routing GPS
+  // heartbeats to /api/service-tickets/technicians/location instead of driver telemetry)
+  // AND transmit automatic 60-second foreground live GPS heartbeats in PWA/WebView.
+  useEffect(() => {
+    if (typeof window === 'undefined' || !selectedTechId) return;
+    const matchedTech = technicians.find((tc) => tc.id === selectedTechId);
+    const techName = matchedTech?.fullName || '';
+
+    try {
+      localStorage.setItem('fleet360_app_mode', 'technician');
+      localStorage.setItem('fleet360_tech_id', selectedTechId);
+      const w = window as unknown as {
+        Fleet360Android?: {
+          syncTechnicianSession?: (token: string, apiHost: string, techId: string, name: string) => void;
+        };
+      };
+      if (w.Fleet360Android?.syncTechnicianSession) {
+        const storedToken = localStorage.getItem('fleet360_session_token') || '';
+        const host =
+          window.location.origin && window.location.origin.startsWith('http')
+            ? window.location.origin
+            : '';
+        w.Fleet360Android.syncTechnicianSession(storedToken, host, selectedTechId, techName);
+      }
+    } catch {
+      // Non-fatal in desktop/PWA environments
+    }
+
+    let cancelled = false;
+    const sendPassiveHeartbeat = async () => {
+      if (cancelled || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+      const real = await readRealDeviceCoords();
+      if (!real || cancelled) return;
+      try {
+        const token = localStorage.getItem('fleet360_session_token');
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (token) headers.Authorization = `Bearer ${token}`;
+        const res = await fetch('/api/service-tickets/technicians/location', {
+          method: 'POST',
+          credentials: 'include',
+          headers,
+          body: JSON.stringify({
+            technicianId: selectedTechId,
+            latitude: real.latitude,
+            longitude: real.longitude,
+            accuracyM: real.accuracyM,
+            batteryPct: real.batteryPct,
+          }),
+        });
+        if (res.ok && !cancelled) {
+          setLastGps({ lat: real.latitude, lng: real.longitude, at: new Date().toISOString() });
+        }
+      } catch {
+        // Silent — next 60s tick or native foreground service will retry
+      }
+    };
+
+    void sendPassiveHeartbeat();
+    const timer = window.setInterval(() => {
+      void sendPassiveHeartbeat();
+    }, 60_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [selectedTechId, technicians, readRealDeviceCoords]);
 
   // Email FSR PDF from mobile
   const handleEmailFsr = async (e: React.FormEvent) => {
