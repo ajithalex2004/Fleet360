@@ -29,6 +29,11 @@ import {
   resolveTicketCustomerEmails,
   sendVisitAssignmentAlertEmail,
 } from '@/lib/service-tickets/email-alerts';
+import {
+  listTechnicianPushTokens,
+  resolveTicketDispatchContacts,
+  sendVisitInstantAlerts,
+} from '@/lib/service-tickets/dispatch-notifications';
 
 export const runtime = 'nodejs';
 
@@ -106,7 +111,17 @@ async function handlePATCH(req: NextRequest, { params }: RouteParams) {
 
       const visit = await updateWorkVisit(tx, tenantId, id, userId ?? 'dispatcher', body);
       const customerEmails = await resolveTicketCustomerEmails(tx, tenantId, visit.ticketId);
+      const dispatchContacts = await resolveTicketDispatchContacts(tx, tenantId, visit.ticketId);
+      const crewPushTokens = await listTechnicianPushTokens(tx, tenantId, visit.crew.map((c) => c.technicianId));
       void sendVisitAssignmentAlertEmail({ visit, isReschedule: true, customerEmails });
+      void sendVisitInstantAlerts({
+        tenantId,
+        visit,
+        isReschedule: true,
+        crewPushTokens,
+        customerPhones: dispatchContacts.customerPhones,
+        trackingToken: dispatchContacts.trackingToken,
+      });
       void logAudit({
         tenantId,
         userId: userId ?? undefined,

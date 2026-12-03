@@ -71,6 +71,7 @@ const PUBLIC_ROUTE_AUTH: Record<string, string> = {
   '/api/assets/ble/ingest': 'X-Gateway-Key (SHA-256 lookup)',
   '/api/service-tickets/iot-ingest': 'X-FSM-Ingest-Key (SHA-256 lookup via withWebhookTenant)',
   '/api/service-tickets/email-ingest': 'X-FSM-Ingest-Key (SHA-256 lookup via withWebhookTenant)',
+  '/api/service-tickets/track/': 'per-ticket cryptographically random 24-64 hex trackingToken capability token + 30-day TTL',
   '/api/esign/verify': 'per-request signingToken capability token + OTP verification (lookupEsignByToken)',
   '/api/approval-link/': 'signed per-approver decision token',
   '/api/setup/': 'SETUP_SECRET',

@@ -15,6 +15,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link';
 import {
   AlertTriangle,
+  Bell,
   Camera,
   CheckCircle2,
   Circle,
@@ -185,6 +186,146 @@ export default function StandaloneTechnicianMobileApp() {
 
   const t = useMemo(() => getTechI18n(lang), [lang]);
   const dir = useMemo(() => getTechDir(lang), [lang]);
+
+  // Instant dispatch alert (WhatsApp + FCM / Web Push) status
+  const [pushStatus, setPushStatus] = useState<{
+    registeredCount: number;
+    whatsappConfigured: boolean;
+    fcmConfigured: boolean;
+    webPushConfigured: boolean;
+    vapidPublicKey: string | null;
+  } | null>(null);
+  const [enablingPush, setEnablingPush] = useState(false);
+
+  const loadPushStatus = useCallback(async () => {
+    try {
+      const q = selectedTechId ? `?technicianId=${encodeURIComponent(selectedTechId)}` : '';
+      const res = await fetch(`/api/service-tickets/technicians/push-token${q}`, { cache: 'no-store' });
+      if (!res.ok) return;
+      const json = await res.json();
+      if (json?.ok && json.channels) {
+        setPushStatus({
+          registeredCount: Number(json.registeredCount ?? 0),
+          whatsappConfigured: Boolean(json.channels.whatsappConfigured),
+          fcmConfigured: Boolean(json.channels.fcmConfigured),
+          webPushConfigured: Boolean(json.channels.webPushConfigured),
+          vapidPublicKey: typeof json.channels.vapidPublicKey === 'string' ? json.channels.vapidPublicKey : null,
+        });
+      }
+    } catch {
+      // Offline or unavailable
+    }
+  }, [selectedTechId]);
+
+  const registerFcmToken = useCallback(
+    async (fcmToken: string, platform: 'ANDROID' | 'IOS' = 'ANDROID') => {
+      if (!fcmToken || fcmToken.length < 16) return false;
+      const res = await fetch('/api/service-tickets/technicians/push-token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          technicianId: selectedTechId || undefined,
+          channel: 'FCM',
+          platform,
+          token: fcmToken,
+          deviceLabel: `Technician ${platform} App`,
+        }),
+      });
+      if (res.ok) {
+        await loadPushStatus();
+        return true;
+      }
+      return false;
+    },
+    [selectedTechId, loadPushStatus],
+  );
+
+  // Listen for native Android APK FCM token injection and refresh push status
+  useEffect(() => {
+    if (!selectedTechId) return;
+    void loadPushStatus();
+    if (typeof window === 'undefined') return;
+    const w = window as unknown as { Fleet360Android?: { getFcmToken?: () => string } };
+    const initialToken = w.Fleet360Android?.getFcmToken?.()?.trim();
+    if (initialToken) void registerFcmToken(initialToken, 'ANDROID');
+
+    const onFcmToken = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ token?: string; platform?: 'ANDROID' | 'IOS' }>).detail;
+      if (detail?.token) void registerFcmToken(detail.token, detail.platform ?? 'ANDROID');
+    };
+    window.addEventListener('fleet360:fcm-token', onFcmToken);
+    return () => window.removeEventListener('fleet360:fcm-token', onFcmToken);
+  }, [selectedTechId, loadPushStatus, registerFcmToken]);
+
+  const handleEnablePushAlerts = async () => {
+    if (typeof window === 'undefined') return;
+    setEnablingPush(true);
+    try {
+      // 1. Native Android APK FCM token bridge (when Firebase is bundled in APK)
+      const w = window as unknown as { Fleet360Android?: { getFcmToken?: () => string } };
+      const nativeToken = w.Fleet360Android?.getFcmToken?.()?.trim();
+      if (nativeToken) {
+        const saved = await registerFcmToken(nativeToken, 'ANDROID');
+        setBanner({
+          kind: saved ? 'ok' : 'err',
+          text: saved ? 'Android FCM push alerts registered for this device.' : 'Could not register Android FCM token.',
+        });
+        return;
+      }
+
+      // 2. Browser / PWA Web Push (VAPID)
+      if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+        setBanner({ kind: 'warn', text: 'Push notifications are not supported on this browser.' });
+        return;
+      }
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') {
+        setBanner({ kind: 'warn', text: 'Notification permission was denied in device settings.' });
+        return;
+      }
+      const vapidKey = pushStatus?.vapidPublicKey;
+      if (!vapidKey) {
+        setBanner({
+          kind: 'warn',
+          text: 'Browser permission granted — ask your administrator to configure VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY or FCM credentials for live push.',
+        });
+        return;
+      }
+      const pad = '='.repeat((4 - (vapidKey.length % 4)) % 4);
+      const b64 = (vapidKey + pad).replace(/-/g, '+').replace(/_/g, '/');
+      const raw = window.atob(b64);
+      const appServerKey = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) appServerKey[i] = raw.charCodeAt(i);
+
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: appServerKey,
+      });
+      const subJson = sub.toJSON();
+      const res = await fetch('/api/service-tickets/technicians/push-token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          technicianId: selectedTechId || undefined,
+          channel: 'WEB_PUSH',
+          subscription: { endpoint: subJson.endpoint, keys: subJson.keys },
+          deviceLabel: navigator.userAgent.slice(0, 120),
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => null);
+        setBanner({ kind: 'err', text: String(err?.error ?? 'Failed to register push subscription.') });
+        return;
+      }
+      await loadPushStatus();
+      setBanner({ kind: 'ok', text: 'Instant mobile push dispatch alerts enabled for this device.' });
+    } catch {
+      setBanner({ kind: 'err', text: 'Could not enable push alerts right now.' });
+    } finally {
+      setEnablingPush(false);
+    }
+  };
 
   // Restore saved preferences & IndexedDB queue on mount
   useEffect(() => {
@@ -2077,6 +2218,41 @@ export default function StandaloneTechnicianMobileApp() {
                       </button>
                     ))}
                   </div>
+                </div>
+
+                <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                  <div className="text-xs font-semibold text-slate-500 flex items-center gap-1.5">
+                    <Bell className="w-3.5 h-3.5 text-emerald-500" /> Instant Dispatch Alerts (WhatsApp & Push)
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-[11px]">
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-2.5">
+                      <p className="text-[10px] uppercase font-bold text-slate-400">WhatsApp</p>
+                      <p className={`font-bold mt-0.5 ${activeTech?.mobile && pushStatus?.whatsappConfigured ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
+                        {activeTech?.mobile
+                          ? pushStatus?.whatsappConfigured
+                            ? `Active (${activeTech.mobile})`
+                            : `Phone saved (${activeTech.mobile})`
+                          : 'No mobile on profile'}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-2.5">
+                      <p className="text-[10px] uppercase font-bold text-slate-400">Mobile Push</p>
+                      <p className={`font-bold mt-0.5 ${(pushStatus?.registeredCount ?? 0) > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500'}`}>
+                        {(pushStatus?.registeredCount ?? 0) > 0
+                          ? `${pushStatus?.registeredCount} device(s) active`
+                          : 'Not registered yet'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={enablingPush || !selectedTechId}
+                    onClick={() => void handleEnablePushAlerts()}
+                    className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                  >
+                    <Bell className="w-3.5 h-3.5" />
+                    {enablingPush ? 'Registering device…' : 'Enable Instant Push Alerts'}
+                  </button>
                 </div>
 
                 <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">

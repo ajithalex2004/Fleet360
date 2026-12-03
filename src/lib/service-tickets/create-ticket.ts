@@ -25,6 +25,10 @@ import { listEnabledTicketTypes } from '@/lib/service-tickets/catalogue';
 import { loadServiceConfig } from '@/lib/service-config/load';
 import { pickSlaHours, resolveTicketInitialStatus, resolveTicketSlaMatrixBatch } from '@/lib/service-config/resolvers';
 import { sendRequestConfirmationEmail, sendTicketAssignmentAlertEmail } from '@/lib/service-tickets/email-alerts';
+import {
+  resolveTechnicianAlertTarget,
+  sendTicketAssignmentInstantAlerts,
+} from '@/lib/service-tickets/dispatch-notifications';
 import { customerAllowedFsmTypes } from '@/lib/customer-portal/users';
 import { isFsmTypeAllowedForCustomer } from '@/lib/customer-portal/fsm-types';
 import { listDepartments } from '@/lib/service-tickets/departments';
@@ -486,6 +490,7 @@ export async function createServiceTicket(
       });
 
       if (autoAssignedTo) {
+        const techTarget = await resolveTechnicianAlertTarget(tx, tenantId, { email: autoAssignedTo });
         void sendTicketAssignmentAlertEmail({
           readableId,
           title,
@@ -494,7 +499,22 @@ export async function createServiceTicket(
           status: effectiveStatus,
           assignedDepartment: String(customFields.assignedDepartment ?? 'OPERATIONS_TRIAGE'),
           assigneeEmail: autoAssignedTo,
+          assigneeName: techTarget?.fullName ?? null,
         });
+        if (techTarget) {
+          void sendTicketAssignmentInstantAlerts({
+            tenantId,
+            ticketId: ticket.id,
+            readableId,
+            title,
+            serviceTypeName: longLabel,
+            priority: effectivePriority,
+            status: effectiveStatus,
+            assigneeName: techTarget.fullName,
+            assigneeMobile: techTarget.mobile,
+            pushTokens: techTarget.tokens,
+          });
+        }
       }
     }
 

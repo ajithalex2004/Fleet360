@@ -17,6 +17,7 @@ import { prisma } from '@/lib/prisma';
 import { withPlatformAdmin } from '@/lib/rls';
 import { type TicketDepartment } from '@/types/service-tickets';
 import { listDepartments } from '@/lib/service-tickets/departments';
+import { haversineKm } from '@/lib/service-tickets/workforce';
 
 export const runtime = 'nodejs';
 
@@ -113,9 +114,11 @@ export async function GET(req: NextRequest, { params }: RouteParams) {
     const deptDef = departments.find((d) => d.key === assignedDepartment);
 
     // Filter history to public-safe milestones (masking internal staff usernames/emails)
-    const rawHistory = Array.isArray(ticket.history) ? ticket.history : [];
-    const publicTimeline = rawHistory.map((h: any) => {
-      let publicNote = h.note || `Status updated to ${h.status}`;
+    const rawHistory = Array.isArray(ticket.history)
+      ? (ticket.history as Array<{ status?: string; date?: string; note?: string }>)
+      : [];
+    const publicTimeline = rawHistory.map((h) => {
+      let publicNote = h.note || `Status updated to ${h.status ?? ''}`;
       // Strip any email addresses or internal system IDs from note
       publicNote = publicNote.replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, 'Support Officer');
 
@@ -132,6 +135,122 @@ export async function GET(req: NextRequest, { params }: RouteParams) {
       etaMinutes?: number;
       trackingStatus?: string;
     } | undefined;
+
+    // Best-effort lookup of latest FSM field visit & live technician GPS ETA (strips all technician PII/emails/phones)
+    let fieldVisit: {
+      visitNumber: number;
+      status: string;
+      scheduledStartAt: string;
+      scheduledEndAt: string;
+      arrivalWindowStart: string | null;
+      arrivalWindowEnd: string | null;
+      enRouteAt: string | null;
+      arrivedAt: string | null;
+      completedAt: string | null;
+      siteName: string | null;
+      siteAddress: string | null;
+      leadTechnicianName: string | null;
+      distanceKm: number | null;
+      liveEtaMinutes: number | null;
+      lastLocationAt: string | null;
+    } | null = null;
+
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(ticket.id)) {
+      const visitRow = await withPlatformAdmin(prisma, async (tx) => {
+        const rows2 = await tx.$queryRawUnsafe<
+          Array<{
+            visit_number: number;
+            status: string;
+            scheduled_start_at: string;
+            scheduled_end_at: string;
+            arrival_window_start: string | null;
+            arrival_window_end: string | null;
+            en_route_at: string | null;
+            arrived_at: string | null;
+            completed_at: string | null;
+            site_name: string | null;
+            site_address: string | null;
+            site_lat: string | number | null;
+            site_lng: string | number | null;
+            lead_tech_name: string | null;
+            tech_lat: string | number | null;
+            tech_lng: string | number | null;
+            tech_loc_at: string | null;
+          }>
+        >(
+          `SELECT v.visit_number, v.status,
+                  v.scheduled_start_at::text, v.scheduled_end_at::text,
+                  v.arrival_window_start::text, v.arrival_window_end::text,
+                  v.en_route_at::text, v.arrived_at::text, v.completed_at::text,
+                  cs.name AS site_name, cs.address AS site_address,
+                  cs.latitude AS site_lat, cs.longitude AS site_lng,
+                  lead.full_name AS lead_tech_name,
+                  loc.latitude AS tech_lat, loc.longitude AS tech_lng,
+                  loc.recorded_at::text AS tech_loc_at
+             FROM fsm_work_visits v
+             JOIN service_tickets st ON st.id = v.ticket_id AND st.tenant_id = v.tenant_id
+             LEFT JOIN customer_sites cs ON cs.id = st.customer_site_id AND cs.deleted_at IS NULL
+             LEFT JOIN LATERAL (
+               SELECT ft.id, ft.full_name
+                 FROM fsm_visit_crew c
+                 JOIN fsm_technicians ft ON ft.id = c.technician_id AND ft.deleted_at IS NULL
+                WHERE c.tenant_id = v.tenant_id AND c.visit_id = v.id
+                ORDER BY CASE c.role WHEN 'LEAD' THEN 0 WHEN 'SUPERVISOR' THEN 1 ELSE 2 END, ft.full_name ASC
+                LIMIT 1
+             ) lead ON TRUE
+             LEFT JOIN fsm_technician_locations loc
+               ON loc.tenant_id = v.tenant_id AND loc.technician_id = lead.id
+            WHERE v.ticket_id = $1::uuid
+              AND v.tenant_id = $2
+              AND v.status <> 'CANCELLED'
+            ORDER BY v.visit_number DESC, v.created_at DESC
+            LIMIT 1`,
+          ticket.id,
+          ticket.tenant_id,
+        );
+        return rows2[0] ?? null;
+      }).catch(() => null);
+
+      if (visitRow) {
+        let distanceKm: number | null = null;
+        let liveEtaMinutes: number | null = null;
+        const siteLat = visitRow.site_lat != null ? Number(visitRow.site_lat) : null;
+        const siteLng = visitRow.site_lng != null ? Number(visitRow.site_lng) : null;
+        const techLat = visitRow.tech_lat != null ? Number(visitRow.tech_lat) : null;
+        const techLng = visitRow.tech_lng != null ? Number(visitRow.tech_lng) : null;
+        const locAgeMs = visitRow.tech_loc_at ? Date.now() - new Date(visitRow.tech_loc_at).getTime() : Infinity;
+
+        if (
+          (visitRow.status === 'EN_ROUTE' || visitRow.status === 'DISPATCHED') &&
+          siteLat !== null && siteLng !== null && techLat !== null && techLng !== null &&
+          Number.isFinite(siteLat) && Number.isFinite(siteLng) &&
+          Number.isFinite(techLat) && Number.isFinite(techLng) &&
+          locAgeMs <= 45 * 60_000
+        ) {
+          const rawKm = haversineKm(techLat, techLng, siteLat, siteLng);
+          distanceKm = Math.round(rawKm * 10) / 10;
+          liveEtaMinutes = Math.max(3, Math.round(((rawKm * 1.35) / 35) * 60));
+        }
+
+        fieldVisit = {
+          visitNumber: Number(visitRow.visit_number),
+          status: visitRow.status,
+          scheduledStartAt: visitRow.scheduled_start_at,
+          scheduledEndAt: visitRow.scheduled_end_at,
+          arrivalWindowStart: visitRow.arrival_window_start,
+          arrivalWindowEnd: visitRow.arrival_window_end,
+          enRouteAt: visitRow.en_route_at,
+          arrivedAt: visitRow.arrived_at,
+          completedAt: visitRow.completed_at,
+          siteName: visitRow.site_name ?? (typeof customFields.siteName === 'string' ? customFields.siteName : null),
+          siteAddress: visitRow.site_address ?? (typeof customFields.siteAddress === 'string' ? customFields.siteAddress : null),
+          leadTechnicianName: visitRow.lead_tech_name,
+          distanceKm,
+          liveEtaMinutes,
+          lastLocationAt: visitRow.tech_loc_at,
+        };
+      }
+    }
 
     return NextResponse.json({
       ok: true,
@@ -152,6 +271,7 @@ export async function GET(req: NextRequest, { params }: RouteParams) {
         updatedAt: ticket.updated_at,
         dueDate: ticket.due_date,
         timeline: publicTimeline,
+        fieldVisit,
         recovery: towingDispatch
           ? {
               vendorName: towingDispatch.vendorName,

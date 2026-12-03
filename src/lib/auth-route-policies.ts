@@ -79,6 +79,8 @@ export const PUBLIC_PREFIXES: readonly string[] = [
   '/track/',
   '/track-ticket/',
   '/track-ticket',
+  // Public capability-token ticket tracking API (validated by 24-64 hex trackingToken + 30-day TTL).
+  '/api/service-tickets/track/',
   // Document signing is a public, capability-token flow. The token is
   // validated by the signing API; recipients do not need operator sessions.
   '/sign/',

@@ -1,5 +1,33 @@
 /** Customer Portal — shapes and helpers shared by the portal pages. */
 
+export interface CustomerServiceReportSummary {
+  id: string;
+  reportNumber: string;
+  visitId: string | null;
+  workPerformed: string;
+  customerSignerName: string | null;
+  signedAt: string | null;
+  createdAt: string;
+  pdfUrl: string;
+}
+
+export interface CustomerLatestVisitSummary {
+  id: string;
+  visitNumber: number;
+  status: string;
+  scheduledStartAt: string;
+  scheduledEndAt: string;
+  arrivalWindowStart: string | null;
+  arrivalWindowEnd: string | null;
+  enRouteAt: string | null;
+  arrivedAt: string | null;
+  completedAt: string | null;
+  leadTechnicianName: string | null;
+  distanceKm: number | null;
+  liveEtaMinutes: number | null;
+  lastLocationAt: string | null;
+}
+
 export interface CustomerRequest {
   id: string;
   readableId: string | null;
@@ -21,6 +49,10 @@ export interface CustomerRequest {
   sla: { responseHours: number | null; onSiteHours: number | null; resolutionHours: number | null } | null;
   photos: number;
   lifecycle: Array<{ status: string; at: string; by: string }>;
+  trackingToken?: string | null;
+  trackingUrl?: string | null;
+  serviceReports?: CustomerServiceReportSummary[];
+  latestVisit?: CustomerLatestVisitSummary | null;
   technician?: { name: string; email: string | null; mobile: string | null } | null;
 }
 

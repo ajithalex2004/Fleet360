@@ -33,7 +33,7 @@
  */
 import type { ModuleKey } from '@/lib/modules';
 
-export const POLICY_VERSION = '2026-11-11.3';
+export const POLICY_VERSION = '2026-12-03.1';
 
 export type Rule =
   | { kind: 'module'; module: ModuleKey; action?: 'view' | 'create' | 'edit' | 'delete' | 'approve' | 'export' }
@@ -117,6 +117,7 @@ export const AREAS: Readonly<Record<string, AreaRule>> = {
   'assets/ble/ingest': EXTERNAL,
   'service-tickets/iot-ingest': EXTERNAL,
   'service-tickets/email-ingest': EXTERNAL,
+  'service-tickets/track': EXTERNAL,
   'push/run-scheduler': EXTERNAL,
   'documents/intelligence/cron': EXTERNAL,
   'esign/verify': EXTERNAL,

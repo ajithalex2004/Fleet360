@@ -125,8 +125,10 @@ interface CrewRow {
   id: string;
   visit_id: string;
   technician_id: string;
+  user_id: string | null;
   full_name: string;
   email: string;
+  mobile: string | null;
   employee_code: string;
   availability_status: string;
   role: string;
@@ -216,7 +218,7 @@ async function hydrateVisits(tx: TxClient, tenantId: string, rows: VisitRow[]): 
   const visitIds = rows.map((r) => r.id);
   const crewRows = await tx.$queryRawUnsafe<CrewRow[]>(
     `SELECT c.id::text, c.visit_id::text, c.technician_id::text,
-            ft.full_name, ft.email, ft.employee_code, ft.availability_status,
+            ft.user_id, ft.full_name, ft.email, ft.mobile, ft.employee_code, ft.availability_status,
             c.role, c.acknowledged_at::text
        FROM fsm_visit_crew c
        JOIN fsm_technicians ft ON ft.id = c.technician_id AND ft.deleted_at IS NULL
@@ -232,8 +234,10 @@ async function hydrateVisits(tx: TxClient, tenantId: string, rows: VisitRow[]): 
       id: cr.id,
       visitId: cr.visit_id,
       technicianId: cr.technician_id,
+      userId: cr.user_id,
       fullName: cr.full_name,
       email: cr.email,
+      mobile: cr.mobile,
       employeeCode: cr.employee_code,
       availabilityStatus: cr.availability_status,
       role: (CREW_ROLES as readonly string[]).includes(cr.role) ? (cr.role as CrewRole) : 'HELPER',

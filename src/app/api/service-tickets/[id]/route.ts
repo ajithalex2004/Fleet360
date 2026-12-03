@@ -30,6 +30,10 @@ import {
   resolveTicketCustomerEmails,
   sendTicketAssignmentAlertEmail,
 } from '@/lib/service-tickets/email-alerts';
+import {
+  resolveTechnicianAlertTarget,
+  sendTicketAssignmentInstantAlerts,
+} from '@/lib/service-tickets/dispatch-notifications';
 import { checkFsmPermission } from '@/lib/service-tickets/workforce';
 import { getUserFsmScopes } from '@/lib/service-tickets/workforce-db';
 import { logAudit } from '@/lib/audit';
@@ -423,6 +427,10 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
 
         if (assigneeChanged && ticket.assigned_to && cfg?.mapping?.notificationEngineEnabled !== false) {
           const customerEmails = await resolveTicketCustomerEmails(tx, tenantId, ticket.id);
+          const techTarget = await resolveTechnicianAlertTarget(tx, tenantId, {
+            technicianId: ticket.primary_technician_id ?? null,
+            email: ticket.assigned_to,
+          });
           void sendTicketAssignmentAlertEmail({
             readableId: ticket.readable_id ?? ticket.id.slice(0, 8),
             title: ticket.title,
@@ -431,9 +439,23 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
             status: ticket.status,
             assignedDepartment: typeof cf.assignedDepartment === 'string' ? cf.assignedDepartment : null,
             assigneeEmail: ticket.assigned_to,
-            assigneeName: validatedTechName,
+            assigneeName: validatedTechName ?? techTarget?.fullName ?? null,
             customerEmails: [...ticketContactEmails, ...customerEmails],
           });
+          if (techTarget) {
+            void sendTicketAssignmentInstantAlerts({
+              tenantId,
+              ticketId: ticket.id,
+              readableId: ticket.readable_id ?? ticket.id.slice(0, 8),
+              title: ticket.title,
+              serviceTypeName: cfg?.type.name ?? ticket.ticket_type,
+              priority: ticket.priority,
+              status: ticket.status,
+              assigneeName: techTarget.fullName,
+              assigneeMobile: techTarget.mobile,
+              pushTokens: techTarget.tokens,
+            });
+          }
         }
 
         if (
