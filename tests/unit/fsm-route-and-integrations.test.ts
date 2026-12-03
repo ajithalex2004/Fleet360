@@ -410,4 +410,16 @@ describe('FSM Multi-Stop Route Optimization & Enterprise Integrations (Phase 2B 
     expect(capturedSql.some((s) => s.includes('UPDATE service_case_costs'))).toBe(true);
     expect(capturedSql.some((s) => s.includes('INSERT INTO fsm_ingestion_events'))).toBe(true);
   });
+
+  it('aligns $2 planDate and $3 ticketIds/territoryId SQL parameters in generateOptimizedRoutePlan', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const src = fs.readFileSync(
+      path.join(process.cwd(), 'src/lib/service-tickets/route-optimizer-db.ts'),
+      'utf8',
+    );
+    expect(src).toContain('const ticketParams: unknown[] = [tenantId, planDate];');
+    expect(src).toContain('...ticketParams,');
+    expect(src).not.toContain('...ticketParams.slice(1)');
+  });
 });
