@@ -35,6 +35,7 @@ vi.mock('@/lib/prisma', () => ({
 
 import { POST as iotIngestPOST } from '@/app/api/service-tickets/iot-ingest/route';
 import { POST as emailIngestPOST } from '@/app/api/service-tickets/email-ingest/route';
+import { pushTicketCostsToFinanceAr } from '@/lib/service-tickets/integrations-db';
 
 function makeLineMatrix(coords: Array<[number, number]>): { distances: number[][]; durations: number[][] } {
   const n = coords.length;
@@ -329,5 +330,84 @@ describe('FSM Multi-Stop Route Optimization & Enterprise Integrations (Phase 2B 
       }),
     );
     expect(badKeyEmail.status).toBe(401);
+  });
+
+  it('pushes pending FSM chargeable costs to finance_invoices with explicit $15::uuid reference_id cast and 5% UAE VAT', async () => {
+    const ticketId = '43b89e77-9ed8-45d3-9d25-3ed1f48c1664';
+    const invId = '99999999-aaaa-4bbb-8ccc-dddddddddddd';
+    const capturedSql: string[] = [];
+
+    const mockTx = {
+      $queryRawUnsafe: vi.fn(async (sql: string) => {
+        capturedSql.push(sql);
+        if (sql.includes('FROM service_case_costs')) {
+          return [
+            {
+              cost_id: 'bf287fc0-d0d4-4050-b107-a8ce45dd4add',
+              ticket_id: ticketId,
+              readable_id: 'FSM-SR-CORP0001-260001',
+              title: 'MDB-04 Breaker Replacement',
+              status: 'Resolved',
+              customer_id: 'e0aca62b-bd70-420e-8cef-6674d0dbbe71',
+              customer_name: 'Safeway Technical Services',
+              customer_email: 'info@stsae.com',
+              customer_phone: '+971551323452',
+              cost_type: 'PARTS',
+              estimated_amount: 238,
+              approved_amount: 238,
+              actual_amount: 238,
+              currency: 'AED',
+              notes: 'ELC-MCB-32A x2 (15% AMC discount)',
+            },
+            {
+              cost_id: '4c27d312-9512-476f-b8f4-51268a1cbeeb',
+              ticket_id: ticketId,
+              readable_id: 'FSM-SR-CORP0001-260001',
+              title: 'MDB-04 Breaker Replacement',
+              status: 'Resolved',
+              customer_id: 'e0aca62b-bd70-420e-8cef-6674d0dbbe71',
+              customer_name: 'Safeway Technical Services',
+              customer_email: 'info@stsae.com',
+              customer_phone: '+971551323452',
+              cost_type: 'PARTS',
+              estimated_amount: 165.75,
+              approved_amount: 165.75,
+              actual_amount: 165.75,
+              currency: 'AED',
+              notes: 'ELC-CNT-40A x1 (15% AMC discount)',
+            },
+          ];
+        }
+        if (sql.includes('FROM finance_invoices')) {
+          return [{ seq: 0 }];
+        }
+        if (sql.includes('INSERT INTO finance_invoices')) {
+          return [{ id: invId }];
+        }
+        return [];
+      }),
+      $executeRawUnsafe: vi.fn(async (sql: string) => {
+        capturedSql.push(sql);
+        return 1;
+      }),
+    };
+
+    const result = await pushTicketCostsToFinanceAr(
+      mockTx as never,
+      '35ad69c6-0451-4210-8ec3-01472c902e15',
+      'ops-user',
+      { ticketId, vatRate: 5, dueDays: 30 },
+    );
+
+    expect(result.invoiceId).toBe(invId);
+    expect(result.subtotal).toBe(403.75);
+    expect(result.vatAmount).toBe(20.19);
+    expect(result.totalAmount).toBe(423.94);
+    expect(result.linesInvoiced).toBe(2);
+
+    const insertSql = capturedSql.find((s) => s.includes('INSERT INTO finance_invoices')) ?? '';
+    expect(insertSql).toContain('$15::uuid');
+    expect(capturedSql.some((s) => s.includes('UPDATE service_case_costs'))).toBe(true);
+    expect(capturedSql.some((s) => s.includes('INSERT INTO fsm_ingestion_events'))).toBe(true);
   });
 });
