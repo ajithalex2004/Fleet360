@@ -1,5 +1,5 @@
 {
- "policyVersion": "2026-11-11.3",
+ "policyVersion": "2026-12-03.1",
  "catalogueVersion": "6da8dd3a",
  "catalogue": [
   "leasing:view:*",
@@ -1262,6 +1262,15 @@
   },
   {
    "prefix": "service-tickets/iot-ingest",
+   "read": {
+    "kind": "external"
+   },
+   "write": {
+    "kind": "external"
+   }
+  },
+  {
+   "prefix": "service-tickets/track",
    "read": {
     "kind": "external"
    },

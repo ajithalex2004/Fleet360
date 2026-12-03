@@ -86,8 +86,10 @@ export interface FsmVisitCrewMember {
   id: string;
   visitId: string;
   technicianId: string;
+  userId?: string | null;
   fullName: string;
   email: string;
+  mobile?: string | null;
   employeeCode: string;
   availabilityStatus: string;
   role: CrewRole;

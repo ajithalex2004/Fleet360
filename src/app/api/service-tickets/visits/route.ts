@@ -19,6 +19,11 @@ import {
   resolveTicketCustomerEmails,
   sendVisitAssignmentAlertEmail,
 } from '@/lib/service-tickets/email-alerts';
+import {
+  listTechnicianPushTokens,
+  resolveTicketDispatchContacts,
+  sendVisitInstantAlerts,
+} from '@/lib/service-tickets/dispatch-notifications';
 
 export const runtime = 'nodejs';
 
@@ -74,8 +79,19 @@ async function handlePOST(req: NextRequest) {
       }
 
       const { visit, warnings } = await createWorkVisit(tx, tenantId, userId ?? 'dispatcher', body);
+      // Run savepoint-guarded contact/token lookups sequentially on the shared tx
       const customerEmails = await resolveTicketCustomerEmails(tx, tenantId, visit.ticketId);
+      const dispatchContacts = await resolveTicketDispatchContacts(tx, tenantId, visit.ticketId);
+      const crewPushTokens = await listTechnicianPushTokens(tx, tenantId, visit.crew.map((c) => c.technicianId));
       void sendVisitAssignmentAlertEmail({ visit, isReschedule: false, customerEmails });
+      void sendVisitInstantAlerts({
+        tenantId,
+        visit,
+        isReschedule: false,
+        crewPushTokens,
+        customerPhones: dispatchContacts.customerPhones,
+        trackingToken: dispatchContacts.trackingToken,
+      });
       void logAudit({
         tenantId,
         userId: userId ?? undefined,

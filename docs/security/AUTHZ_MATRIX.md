@@ -3,7 +3,7 @@
 Generated from `src/lib/authz/policy-matrix.ts` and `SYSTEM_ROLES` by `tests/unit/authz-policy-matrix.test.ts`.
 Do not edit by hand: run `UPDATE_AUTHZ_MATRIX=1 npx vitest run tests/unit/authz-policy-matrix.test.ts`.
 
-- Policy version: `2026-11-11.3`
+- Policy version: `2026-12-03.1`
 - Permission catalogue version: `6da8dd3a` (324 permissions)
 
 ## API areas
@@ -36,7 +36,7 @@ Do not edit by hand: run `UPDATE_AUTHZ_MATRIX=1 npx vitest run tests/unit/authz-
 | `cron` | 2 | external | external |
 | `customer` | 3 | self | self |
 | `customer-hierarchy` | 2 | module `customer-mgmt` | module `customer-mgmt` |
-| `customer-portal` | 16 | external | external |
+| `customer-portal` | 17 | external | external |
 | `customers` | 4 | module `customer-mgmt` | module `customer-mgmt` |
 | `customers/portal-access` | 1 | module `customer-mgmt` | tenant-admin |
 | `customers/portal-users` | 1 | module `customer-mgmt` | tenant-admin |
@@ -101,6 +101,7 @@ Do not edit by hand: run `UPDATE_AUTHZ_MATRIX=1 npx vitest run tests/unit/authz-
 | `service-tickets/catalog` | 1 | module `service-tickets` | tenant-admin |
 | `service-tickets/email-ingest` | 1 | external | external |
 | `service-tickets/iot-ingest` | 1 | external | external |
+| `service-tickets/track` | 1 | external | external |
 | `setup` | 1 | external | external |
 | `shipper-portal` | 9 | external | external |
 | `stripe` | 1 | external | external |

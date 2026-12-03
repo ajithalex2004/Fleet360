@@ -4,7 +4,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { History } from 'lucide-react';
+import { History, Download, Navigation } from 'lucide-react';
 import SmartDataGrid, { type SmartDataGridColumn } from '@/components/ui/SmartDataGrid';
 import { FormAlert, SelectInput } from '@/components/ui/form-kit';
 import {
@@ -59,6 +59,37 @@ export default function CustomerPortalHistory() {
       render: (r) => { const s = slaState(r); return <span className={`text-xs font-semibold ${SLA_TONE[s]}`}>{SLA_LABEL[s]}</span>; },
     },
     { key: 'entitlement', header: 'Entitlement', filter: 'select', accessor: (r) => (r.entitlementType ? ENTITLEMENT_LABEL[r.entitlementType] ?? r.entitlementType : '—') },
+    {
+      key: 'docs', header: 'Live ETA / FSR', filter: false,
+      accessor: (r) => r.serviceReports?.map((s) => s.reportNumber).join(', ') || (r.trackingUrl ? 'Track' : '—'),
+      render: (r) => (
+        <div className="flex items-center gap-1.5 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+          {r.serviceReports && r.serviceReports.length > 0 && (
+            <a
+              href={`${r.serviceReports[0].pdfUrl}?download=1`}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-600/15 hover:bg-emerald-600/25 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-[10px] font-semibold"
+              title={`Download ${r.serviceReports[0].reportNumber}`}
+            >
+              <Download className="w-3 h-3" /> FSR PDF
+            </a>
+          )}
+          {r.trackingUrl && (
+            <a
+              href={r.trackingUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-600/15 hover:bg-blue-600/25 text-blue-600 dark:text-blue-300 border border-blue-500/30 text-[10px] font-semibold"
+              title="Open Live ETA Tracker"
+            >
+              <Navigation className="w-3 h-3" /> Live ETA
+            </a>
+          )}
+          {!r.trackingUrl && (!r.serviceReports || r.serviceReports.length === 0) && (
+            <span className="text-[11px] text-[var(--text-muted)]">—</span>
+          )}
+        </div>
+      ),
+    },
     { key: 'created', header: 'Raised', filter: false, accessor: (r) => r.createdAt, render: (r) => <span className="text-xs whitespace-nowrap">{fmtDateTime(r.createdAt)}</span> },
   ], []);
 

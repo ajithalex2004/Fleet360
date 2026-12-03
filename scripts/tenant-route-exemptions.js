@@ -1058,6 +1058,14 @@ const RULE_EXEMPTIONS = [
     test: 'tests/unit/customer-portal-session.test.ts',
   },
   {
+    file: 'src/app/api/customer-portal/fsm/reports/[id]/pdf/route.ts', method: 'GET', type: 'missing_auth',
+    reason: 'Customer downloads a signed Field Service Report (FSR) PDF belonging to one of their own requests.',
+    authMechanism: 'Signed customer-portal-session HMAC cookie verified via requireCustomerPortal() (portal FSM) + explicit service_tickets.customer_id = ctx.customerId ownership check inside withTenantRls(ctx.tenantId)',
+    dataScope: 'fsm_service_reports row joined to service_tickets where customer_id = ctx.customerId under withTenantRls(ctx.tenantId); cross-customer IDs return 404',
+    owner: 'Customer Portal Engineering',
+    test: 'tests/unit/customer-portal-fsm-fsr-and-eta.test.ts',
+  },
+  {
     file: 'src/app/api/customer-portal/fsm/sites/route.ts', method: 'POST', type: 'missing_auth',
     reason: 'Customer adds an entity / site (portal ADMIN).',
     authMechanism: 'Signed customer-portal-session HMAC cookie verified via requireCustomerPortal() (active user, session version, customer portal access, role)',
