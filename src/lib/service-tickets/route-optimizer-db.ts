@@ -329,7 +329,8 @@ export async function generateOptimizedRoutePlan(
   );
 
   // Load target open/scheduled tickets with site coordinates
-  const ticketParams: unknown[] = [tenantId];
+  // $1 = tenantId, $2 = planDate (used by LATERAL visit subquery); extra filters start at $3.
+  const ticketParams: unknown[] = [tenantId, planDate];
   let ticketExtra = '';
   if (requestedTicketIds.length > 0) {
     ticketParams.push(requestedTicketIds);
@@ -386,9 +387,7 @@ export async function generateOptimizedRoutePlan(
       ORDER BY CASE st.priority WHEN 'Critical' THEN 0 WHEN 'High' THEN 1 WHEN 'Medium' THEN 2 ELSE 3 END,
                st.created_at ASC
       LIMIT 40`,
-    tenantId,
-    planDate,
-    ...ticketParams.slice(1),
+    ...ticketParams,
   );
 
   if (ticketRows.length === 0) {
