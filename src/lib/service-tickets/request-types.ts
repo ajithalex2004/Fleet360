@@ -6,6 +6,8 @@
  * Customer Portal.
  */
 
+import { prisma } from '@/lib/prisma';
+import { withTenantRls } from '@/lib/rls';
 import { resolveTicketFormFieldsBatch } from '@/lib/service-config/resolvers';
 import { loadServiceConfig } from '@/lib/service-config/load';
 import { listArchivedTicketTypeNames, listEnabledTicketTypes } from '@/lib/service-tickets/catalogue';
@@ -41,56 +43,58 @@ export interface ServiceTypeConfig {
 }
 
 export async function loadRequestTypes(tenantId: string) {
-  const [catalogue, departments, archivedTypeNames] = await Promise.all([
-    listEnabledTicketTypes(tenantId),
-    listDepartments(tenantId),
-    listArchivedTicketTypeNames(tenantId),
-  ]);
-  const types: TicketType[] = catalogue.map((e) => e.key);
-  const categoryOf = new Map(catalogue.map((e) => [e.key, e]));
+  return withTenantRls(prisma, tenantId, async (tx) => {
+    const [catalogue, departments, archivedTypeNames] = await Promise.all([
+      listEnabledTicketTypes(tenantId),
+      listDepartments(tenantId, { tx }),
+      listArchivedTicketTypeNames(tenantId),
+    ]);
+    const types: TicketType[] = catalogue.map((e) => e.key);
+    const categoryOf = new Map(catalogue.map((e) => [e.key, e]));
 
-  const fieldsMatrix = await resolveTicketFormFieldsBatch(tenantId, types);
+    const fieldsMatrix = await resolveTicketFormFieldsBatch(tenantId, types);
 
-  // Resolve per-type config (presentation + behavioural) in parallel.
-  // loadServiceConfig auto-seeds the tenant if needed.
-  const cfgEntries = await Promise.all(types.map(async (t) => {
-    const cfg = await loadServiceConfig(tenantId, t);
-    if (!cfg) return null;
-    const matrix = cfg.rules.ticketing.priorityMatrix;
-    const value: ServiceTypeConfig = {
-      name: cfg.type.name,
-      longLabel: cfg.type.name, // service_types has no separate longLabel column yet
-      description: cfg.type.description ?? '',
-      iconName: cfg.type.icon,
-      tone: cfg.type.tone,
-      sortOrder: cfg.type.sortOrder,
-      categoryKey: categoryOf.get(t)?.categoryKey ?? '',
-      categoryName: categoryOf.get(t)?.categoryName ?? '',
-      vehicleRequired: !!cfg.rules.vehicle.vehicleRequired,
-      autoCreatesMaintenanceRequest: !!cfg.rules.ticketing.autoCreatesMaintenanceRequest,
-      defaultPriority: cfg.type.defaultPriority,
-      defaultSlaHours: matrix.Medium,
-      slaByPriority: {
-        Low: matrix.Low, Medium: matrix.Medium, High: matrix.High,
-        Critical: matrix.Critical ?? matrix.High,
-      },
-      prefix: cfg.rules.ticketing.ticketPrefix || '',
-      approvalRequired: !!cfg.rules.approval.approvalRequired,
-      approvalEmergencyBypass: !!cfg.rules.approval.emergencyBypassEnabled,
-      catalogSla: typeof cfg.rules.sla?.onSiteArrivalHours === 'number'
-        ? {
-            responseHours: cfg.rules.sla.responseSlaMinutes != null ? cfg.rules.sla.responseSlaMinutes / 60 : null,
-            onSiteHours: cfg.rules.sla.onSiteArrivalHours,
-            resolutionHours: cfg.rules.sla.resolutionSlaHours ?? null,
-          }
-        : null,
-    };
-    return [t, value] as const;
-  }));
+    // Resolve per-type config (presentation + behavioural) in parallel.
+    // loadServiceConfig auto-seeds the tenant if needed.
+    const cfgEntries = await Promise.all(types.map(async (t) => {
+      const cfg = await loadServiceConfig(tenantId, t);
+      if (!cfg) return null;
+      const matrix = cfg.rules.ticketing.priorityMatrix;
+      const value: ServiceTypeConfig = {
+        name: cfg.type.name,
+        longLabel: cfg.type.name, // service_types has no separate longLabel column yet
+        description: cfg.type.description ?? '',
+        iconName: cfg.type.icon,
+        tone: cfg.type.tone,
+        sortOrder: cfg.type.sortOrder,
+        categoryKey: categoryOf.get(t)?.categoryKey ?? '',
+        categoryName: categoryOf.get(t)?.categoryName ?? '',
+        vehicleRequired: !!cfg.rules.vehicle.vehicleRequired,
+        autoCreatesMaintenanceRequest: !!cfg.rules.ticketing.autoCreatesMaintenanceRequest,
+        defaultPriority: cfg.type.defaultPriority,
+        defaultSlaHours: matrix.Medium,
+        slaByPriority: {
+          Low: matrix.Low, Medium: matrix.Medium, High: matrix.High,
+          Critical: matrix.Critical ?? matrix.High,
+        },
+        prefix: cfg.rules.ticketing.ticketPrefix || '',
+        approvalRequired: !!cfg.rules.approval.approvalRequired,
+        approvalEmergencyBypass: !!cfg.rules.approval.emergencyBypassEnabled,
+        catalogSla: typeof cfg.rules.sla?.onSiteArrivalHours === 'number'
+          ? {
+              responseHours: cfg.rules.sla.responseSlaMinutes != null ? cfg.rules.sla.responseSlaMinutes / 60 : null,
+              onSiteHours: cfg.rules.sla.onSiteArrivalHours,
+              resolutionHours: cfg.rules.sla.resolutionSlaHours ?? null,
+            }
+          : null,
+      };
+      return [t, value] as const;
+    }));
 
-  const formFields: Record<string, FormFieldDef[]> = {};
-  const typeConfig: Record<string, ServiceTypeConfig> = {};
-  for (const t of types) formFields[t] = fieldsMatrix.get(t) ?? [];
-  for (const entry of cfgEntries) if (entry) typeConfig[entry[0]] = entry[1];
-  return { formFields, typeConfig, archivedTypeNames, departments };
+    const formFields: Record<string, FormFieldDef[]> = {};
+    const typeConfig: Record<string, ServiceTypeConfig> = {};
+    for (const t of types) formFields[t] = fieldsMatrix.get(t) ?? [];
+    for (const entry of cfgEntries) if (entry) typeConfig[entry[0]] = entry[1];
+    return { formFields, typeConfig, archivedTypeNames, departments };
+  });
 }
