@@ -25,10 +25,15 @@ import android.os.Environment;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.MediaStore;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
 import android.util.Base64;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
+import androidx.annotation.NonNull;
+import androidx.biometric.BiometricManager;
+import androidx.biometric.BiometricPrompt;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
@@ -39,12 +44,19 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.KeyStore;
+import java.security.PrivateKey;
+import java.security.Signature;
+import java.security.spec.ECGenParameterSpec;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.UUID;
 import org.json.JSONObject;
 
 /**
@@ -516,6 +528,304 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    // ── Native Android Hardware BiometricPrompt + AndroidKeyStore ECDSA P-256 ──
+
+    private boolean isStrongBiometricAvailable() {
+        try {
+            BiometricManager bm = BiometricManager.from(this);
+            return bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                == BiometricManager.BIOMETRIC_SUCCESS;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private boolean isAnyBiometricAvailable() {
+        try {
+            BiometricManager bm = BiometricManager.from(this);
+            int res = bm.canAuthenticate(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG
+                    | BiometricManager.Authenticators.BIOMETRIC_WEAK
+            );
+            return res == BiometricManager.BIOMETRIC_SUCCESS;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private void emitBiometricResult(JSONObject detail) {
+        final String json = detail.toString();
+        runOnUiThread(() -> {
+            try {
+                Bridge b = getBridge();
+                if (b != null && b.getWebView() != null) {
+                    String js = "window.dispatchEvent(new CustomEvent('fleet360:biometric-result',{detail:"
+                        + json + "}));";
+                    b.getWebView().evaluateJavascript(js, null);
+                }
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    private void emitBiometricError(String action, boolean cancelled, String code, String message) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("ok", false);
+            obj.put("action", action);
+            obj.put("cancelled", cancelled);
+            if (code != null) obj.put("code", code);
+            obj.put("error", message != null ? message : "Biometric authentication failed");
+            emitBiometricResult(obj);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void deleteKeystoreAliasQuietly(String keyId) {
+        if (keyId == null || keyId.trim().isEmpty()) return;
+        try {
+            KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+            ks.load(null);
+            if (ks.containsAlias(keyId)) {
+                ks.deleteEntry(keyId);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private String friendlyAndroidDeviceName() {
+        String mfr = Build.MANUFACTURER != null ? Build.MANUFACTURER.trim() : "";
+        String model = Build.MODEL != null ? Build.MODEL.trim() : "Android";
+        if (!mfr.isEmpty() && !model.toLowerCase(Locale.US).startsWith(mfr.toLowerCase(Locale.US))) {
+            return (mfr.substring(0, 1).toUpperCase(Locale.US) + mfr.substring(1) + " " + model).trim();
+        }
+        return model;
+    }
+
+    private void runNativeBiometricEnroll(String challenge, String userLabel) {
+        if (challenge == null || challenge.trim().isEmpty()) {
+            emitBiometricError("enroll", false, "INVALID_CHALLENGE", "Missing server enrollment challenge.");
+            return;
+        }
+        if (!isAnyBiometricAvailable()) {
+            emitBiometricError("enroll", false, "UNAVAILABLE", "No fingerprint or face unlock is enrolled on this device.");
+            return;
+        }
+
+        final boolean useStrongCrypto = isStrongBiometricAvailable();
+        final String keyId = "f360_bio_" + UUID.randomUUID().toString().replace("-", "");
+
+        runOnUiThread(() -> {
+            try {
+                KeyPairGenerator kpg = KeyPairGenerator.getInstance(
+                    KeyProperties.KEY_ALGORITHM_EC,
+                    "AndroidKeyStore"
+                );
+                KeyGenParameterSpec.Builder specBuilder = new KeyGenParameterSpec.Builder(
+                    keyId,
+                    KeyProperties.PURPOSE_SIGN
+                )
+                    .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
+                    .setDigests(KeyProperties.DIGEST_SHA256);
+
+                if (useStrongCrypto) {
+                    specBuilder.setUserAuthenticationRequired(true);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        specBuilder.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG);
+                    } else {
+                        specBuilder.setUserAuthenticationValidityDurationSeconds(-1);
+                    }
+                }
+
+                kpg.initialize(specBuilder.build());
+                KeyPair kp = kpg.generateKeyPair();
+                final String publicKeySpkiBase64 = Base64.encodeToString(
+                    kp.getPublic().getEncoded(),
+                    Base64.NO_WRAP
+                );
+                final PrivateKey privateKey = kp.getPrivate();
+
+                BiometricPrompt prompt = new BiometricPrompt(
+                    MainActivity.this,
+                    ContextCompat.getMainExecutor(MainActivity.this),
+                    new BiometricPrompt.AuthenticationCallback() {
+                        @Override
+                        public void onAuthenticationSucceeded(@NonNull BiometricPrompt.AuthenticationResult result) {
+                            try {
+                                Signature sig;
+                                if (useStrongCrypto && result.getCryptoObject() != null && result.getCryptoObject().getSignature() != null) {
+                                    sig = result.getCryptoObject().getSignature();
+                                } else {
+                                    sig = Signature.getInstance("SHA256withECDSA");
+                                    sig.initSign(privateKey);
+                                }
+                                sig.update(challenge.getBytes(StandardCharsets.UTF_8));
+                                byte[] signedBytes = sig.sign();
+                                String sigB64 = Base64.encodeToString(signedBytes, Base64.NO_WRAP);
+
+                                JSONObject out = new JSONObject();
+                                out.put("ok", true);
+                                out.put("action", "enroll");
+                                out.put("keyId", keyId);
+                                out.put("publicKeySpkiBase64", publicKeySpkiBase64);
+                                out.put("signatureBase64", sigB64);
+                                out.put("deviceName", friendlyAndroidDeviceName());
+                                emitBiometricResult(out);
+                            } catch (Exception e) {
+                                deleteKeystoreAliasQuietly(keyId);
+                                emitBiometricError("enroll", false, "SIGN_FAILED", "Could not sign enrollment challenge.");
+                            }
+                        }
+
+                        @Override
+                        public void onAuthenticationError(int errorCode, @NonNull CharSequence errString) {
+                            deleteKeystoreAliasQuietly(keyId);
+                            boolean cancelled = errorCode == BiometricPrompt.ERROR_USER_CANCELED
+                                || errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON
+                                || errorCode == BiometricPrompt.ERROR_CANCELED;
+                            emitBiometricError("enroll", cancelled, "BIOMETRIC_" + errorCode, errString.toString());
+                        }
+                    }
+                );
+
+                String subtitle = (userLabel != null && !userLabel.trim().isEmpty())
+                    ? "Enable fast biometric login for " + userLabel.trim()
+                    : "Confirm your fingerprint or face to enable biometric sign-in";
+
+                BiometricPrompt.PromptInfo promptInfo = new BiometricPrompt.PromptInfo.Builder()
+                    .setTitle("Enable Biometric Sign-In")
+                    .setSubtitle(subtitle)
+                    .setNegativeButtonText("Cancel")
+                    .setAllowedAuthenticators(
+                        useStrongCrypto
+                            ? BiometricManager.Authenticators.BIOMETRIC_STRONG
+                            : (BiometricManager.Authenticators.BIOMETRIC_STRONG
+                                | BiometricManager.Authenticators.BIOMETRIC_WEAK)
+                    )
+                    .build();
+
+                if (useStrongCrypto) {
+                    Signature sig = Signature.getInstance("SHA256withECDSA");
+                    sig.initSign(privateKey);
+                    prompt.authenticate(promptInfo, new BiometricPrompt.CryptoObject(sig));
+                } else {
+                    prompt.authenticate(promptInfo);
+                }
+            } catch (Exception e) {
+                deleteKeystoreAliasQuietly(keyId);
+                emitBiometricError("enroll", false, "KEYSTORE_ERROR", "Unable to initialize hardware biometric key.");
+            }
+        });
+    }
+
+    private void runNativeBiometricAuth(String keyId, String challenge, String title, String subtitle) {
+        if (keyId == null || keyId.trim().isEmpty() || challenge == null || challenge.trim().isEmpty()) {
+            emitBiometricError("auth", false, "INVALID_ARGS", "Missing biometric key or server challenge.");
+            return;
+        }
+        if (!isAnyBiometricAvailable()) {
+            emitBiometricError("auth", false, "UNAVAILABLE", "Biometric hardware is unavailable on this device.");
+            return;
+        }
+
+        runOnUiThread(() -> {
+            try {
+                KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+                ks.load(null);
+                if (!ks.containsAlias(keyId)) {
+                    emitBiometricError(
+                        "auth",
+                        false,
+                        "KEY_NOT_FOUND",
+                        "Biometric key not found on this device. Please sign in with your password and re-enable biometrics."
+                    );
+                    return;
+                }
+                KeyStore.Entry entry = ks.getEntry(keyId, null);
+                if (!(entry instanceof KeyStore.PrivateKeyEntry)) {
+                    emitBiometricError("auth", false, "KEY_INVALID", "Stored biometric key is invalid.");
+                    return;
+                }
+                final PrivateKey privateKey = ((KeyStore.PrivateKeyEntry) entry).getPrivateKey();
+
+                // Detect whether this key requires a CryptoObject (BIOMETRIC_STRONG) or weak prompt
+                Signature cryptoSig = null;
+                boolean cryptoBound = false;
+                if (isStrongBiometricAvailable()) {
+                    try {
+                        Signature candidate = Signature.getInstance("SHA256withECDSA");
+                        candidate.initSign(privateKey);
+                        cryptoSig = candidate;
+                        cryptoBound = true;
+                    } catch (Exception ignored) {
+                        cryptoSig = null;
+                        cryptoBound = false;
+                    }
+                }
+                final boolean useCryptoObject = cryptoBound;
+
+                BiometricPrompt prompt = new BiometricPrompt(
+                    MainActivity.this,
+                    ContextCompat.getMainExecutor(MainActivity.this),
+                    new BiometricPrompt.AuthenticationCallback() {
+                        @Override
+                        public void onAuthenticationSucceeded(@NonNull BiometricPrompt.AuthenticationResult result) {
+                            try {
+                                Signature sig;
+                                if (useCryptoObject && result.getCryptoObject() != null && result.getCryptoObject().getSignature() != null) {
+                                    sig = result.getCryptoObject().getSignature();
+                                } else {
+                                    sig = Signature.getInstance("SHA256withECDSA");
+                                    sig.initSign(privateKey);
+                                }
+                                sig.update(challenge.getBytes(StandardCharsets.UTF_8));
+                                byte[] signedBytes = sig.sign();
+                                String sigB64 = Base64.encodeToString(signedBytes, Base64.NO_WRAP);
+
+                                JSONObject out = new JSONObject();
+                                out.put("ok", true);
+                                out.put("action", "auth");
+                                out.put("keyId", keyId);
+                                out.put("signatureBase64", sigB64);
+                                emitBiometricResult(out);
+                            } catch (Exception e) {
+                                emitBiometricError("auth", false, "SIGN_FAILED", "Biometric key could not sign login challenge. Sign in with password and re-enable biometrics.");
+                            }
+                        }
+
+                        @Override
+                        public void onAuthenticationError(int errorCode, @NonNull CharSequence errString) {
+                            boolean cancelled = errorCode == BiometricPrompt.ERROR_USER_CANCELED
+                                || errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON
+                                || errorCode == BiometricPrompt.ERROR_CANCELED;
+                            emitBiometricError("auth", cancelled, "BIOMETRIC_" + errorCode, errString.toString());
+                        }
+                    }
+                );
+
+                BiometricPrompt.PromptInfo promptInfo = new BiometricPrompt.PromptInfo.Builder()
+                    .setTitle(title != null && !title.trim().isEmpty() ? title.trim() : "Fleet360 Biometric Sign-In")
+                    .setSubtitle(subtitle != null && !subtitle.trim().isEmpty() ? subtitle.trim() : "Confirm your fingerprint or face to sign in")
+                    .setNegativeButtonText("Use Password")
+                    .setAllowedAuthenticators(
+                        useCryptoObject
+                            ? BiometricManager.Authenticators.BIOMETRIC_STRONG
+                            : (BiometricManager.Authenticators.BIOMETRIC_STRONG
+                                | BiometricManager.Authenticators.BIOMETRIC_WEAK)
+                    )
+                    .build();
+
+                if (useCryptoObject && cryptoSig != null) {
+                    prompt.authenticate(promptInfo, new BiometricPrompt.CryptoObject(cryptoSig));
+                } else {
+                    prompt.authenticate(promptInfo);
+                }
+            } catch (Exception e) {
+                emitBiometricError("auth", false, "KEYSTORE_ERROR", "Biometric sign-in unavailable. Please use your password.");
+            }
+        });
+    }
+
     public class Fleet360NotificationBridge {
         private final Context context;
 
@@ -672,6 +982,45 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public String getFcmToken() {
             return Fleet360FirebaseMessagingService.getCachedToken(context);
+        }
+
+        @JavascriptInterface
+        public String getAppVariant() {
+            return context.getPackageName().toLowerCase(Locale.US).contains("technician")
+                ? "technician"
+                : "driver";
+        }
+
+        @JavascriptInterface
+        public boolean isBiometricAvailable() {
+            return isAnyBiometricAvailable();
+        }
+
+        @JavascriptInterface
+        public boolean hasNativeBiometricKey(String keyId) {
+            if (keyId == null || keyId.trim().isEmpty()) return false;
+            try {
+                KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+                ks.load(null);
+                return ks.containsAlias(keyId.trim());
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void deleteNativeBiometricKey(String keyId) {
+            deleteKeystoreAliasQuietly(keyId);
+        }
+
+        @JavascriptInterface
+        public void enrollNativeBiometric(String challenge, String userLabel) {
+            runNativeBiometricEnroll(challenge, userLabel);
+        }
+
+        @JavascriptInterface
+        public void authenticateNativeBiometric(String keyId, String challenge, String title, String subtitle) {
+            runNativeBiometricAuth(keyId, challenge, title, subtitle);
         }
 
         @JavascriptInterface
