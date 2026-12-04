@@ -15,6 +15,7 @@
 import { prisma } from '@/lib/prisma';
 import { raiseAlert } from '@/lib/alerts/raise';
 import { sendEmail } from '@/services/email/emailService';
+import { sendPushToRole } from '@/lib/push/unified-dispatcher';
 import { captureException } from '@/lib/sentry';
 import type { VehicleComplianceRecord } from '@/lib/fleet/expiry-grounding-engine';
 
@@ -54,6 +55,23 @@ export async function notifyGroundingChanges(
       }).catch((err) => captureException(err, { context: 'fleet.expiry-sweep.raiseAlert', tags: { vehicleId: v.vehicleId } })),
     ),
   ]);
+
+  // Instant push alert to Fleet Managers & Tenant Admins when vehicles are auto-grounded
+  if (grounded.length > 0) {
+    const sample = grounded.slice(0, 3).map((v) => v.licensePlate || v.vehicleCode).join(', ');
+    await sendPushToRole(
+      tenantId,
+      ['FLEET_MANAGER', 'TENANT_ADMIN'],
+      {
+        title: `Fleet Compliance: ${grounded.length} vehicle(s) auto-grounded`,
+        body: `${sample}${grounded.length > 3 ? ` +${grounded.length - 3} more` : ''} — expired compliance document.`,
+        url: '/fleet',
+        tag: `fleet-grounding-${tenantId}`,
+        data: { type: 'VEHICLE_GROUNDED', groundedCount: grounded.length, urgent: true },
+      },
+      { module: 'fleet' },
+    ).catch((err) => captureException(err, { context: 'fleet.expiry-sweep.push', tags: { tenantId } }));
+  }
 
   const tenant = await prisma.tenant.findUnique({
     where: { id: tenantId },

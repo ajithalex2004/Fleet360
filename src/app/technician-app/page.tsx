@@ -220,18 +220,36 @@ export default function StandaloneTechnicianMobileApp() {
   const registerFcmToken = useCallback(
     async (fcmToken: string, platform: 'ANDROID' | 'IOS' = 'ANDROID') => {
       if (!fcmToken || fcmToken.length < 16) return false;
-      const res = await fetch('/api/service-tickets/technicians/push-token', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          technicianId: selectedTechId || undefined,
-          channel: 'FCM',
-          platform,
-          token: fcmToken,
-          deviceLabel: `Technician ${platform} App`,
+      const [techRes] = await Promise.all([
+        fetch('/api/service-tickets/technicians/push-token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            technicianId: selectedTechId || undefined,
+            channel: 'FCM',
+            platform,
+            token: fcmToken,
+            deviceLabel: `Technician ${platform} App`,
+          }),
         }),
-      });
-      if (res.ok) {
+        fetch('/api/push/devices', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            channel: 'FCM',
+            platform,
+            appSurface: 'TECHNICIAN_APK',
+            token: fcmToken,
+            deviceLabel: `Technician ${platform} App`,
+          }),
+        }).catch(() => null),
+      ]);
+      try {
+        localStorage.setItem('fleet360_push_device_token', fcmToken);
+      } catch {
+        // ignore storage errors
+      }
+      if (techRes.ok) {
         await loadPushStatus();
         return true;
       }
@@ -297,22 +315,46 @@ export default function StandaloneTechnicianMobileApp() {
       const appServerKey = new Uint8Array(raw.length);
       for (let i = 0; i < raw.length; i++) appServerKey[i] = raw.charCodeAt(i);
 
-      const reg = await navigator.serviceWorker.ready;
-      const sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: appServerKey,
-      });
+      const reg = await navigator.serviceWorker.register('/push-sw.js', { scope: '/' });
+      await navigator.serviceWorker.ready;
+      const existingSub = await reg.pushManager.getSubscription();
+      const sub =
+        existingSub ??
+        (await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: appServerKey,
+        }));
       const subJson = sub.toJSON();
-      const res = await fetch('/api/service-tickets/technicians/push-token', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          technicianId: selectedTechId || undefined,
-          channel: 'WEB_PUSH',
-          subscription: { endpoint: subJson.endpoint, keys: subJson.keys },
-          deviceLabel: navigator.userAgent.slice(0, 120),
+      const [res] = await Promise.all([
+        fetch('/api/service-tickets/technicians/push-token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            technicianId: selectedTechId || undefined,
+            channel: 'WEB_PUSH',
+            subscription: { endpoint: subJson.endpoint, keys: subJson.keys },
+            deviceLabel: navigator.userAgent.slice(0, 120),
+          }),
         }),
-      });
+        fetch('/api/push/devices', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            channel: 'WEB_PUSH',
+            platform: 'WEB',
+            appSurface: 'MOBILE_PWA',
+            subscription: { endpoint: subJson.endpoint, keys: subJson.keys },
+            deviceLabel: navigator.userAgent.slice(0, 120),
+          }),
+        }).catch(() => null),
+      ]);
+      if (subJson.endpoint) {
+        try {
+          localStorage.setItem('fleet360_push_device_token', subJson.endpoint);
+        } catch {
+          // ignore
+        }
+      }
       if (!res.ok) {
         const err = await res.json().catch(() => null);
         setBanner({ kind: 'err', text: String(err?.error ?? 'Failed to register push subscription.') });

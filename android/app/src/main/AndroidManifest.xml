@@ -32,6 +32,18 @@
             android:stopWithTask="false"
             android:foregroundServiceType="dataSync|location" />
 
+        <service
+            android:name=".Fleet360FirebaseMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="fleet360_dispatch_alerts_v2" />
+
         <receiver
             android:name=".Fleet360BootReceiver"
             android:enabled="true"

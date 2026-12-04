@@ -2,6 +2,7 @@ import { EmailLog, EnhancedMaintenanceRequest } from '@/types/maintenance';
 import nodemailer from 'nodemailer';
 import { prisma } from '@/lib/prisma';
 import { smtpTlsOptions } from '@/lib/smtp-tls';
+import { sendEmail as sendPlatformEmail } from '@/lib/email';
 
 /**
  * Classifies a nodemailer send failure by which SMTP command was in
@@ -57,6 +58,25 @@ export interface SendEmailParams {
 export async function sendEmail(params: SendEmailParams): Promise<EmailLog> {
     const recipients = params.to.map(r => r.email).join(', ');
     const ccList = params.cc?.map(r => r.email).join(', ');
+
+    // Enforce staging quarantine uniformly before touching any SMTP/API transport
+    if (
+        process.env.DISABLE_OUTBOUND_NOTIFICATIONS === 'true' ||
+        process.env.MOCK_NOTIFICATIONS === 'true'
+    ) {
+        return {
+            id: `email-${Date.now()}`,
+            requestId: '',
+            emailType: 'NOTIFICATION',
+            recipients: params.to.map(r => r.email),
+            cc: params.cc?.map(r => r.email),
+            subject: params.subject,
+            sentAt: new Date().toISOString(),
+            status: 'MOCK_SENT',
+            retryCount: 0,
+        };
+    }
+
     let transport: ReturnType<typeof nodemailer.createTransport> | null = null;
     let fromAddress = process.env.EMAIL_FROM || '"Fleet360" <noreply@fleet360.app>';
 
@@ -120,12 +140,30 @@ export async function sendEmail(params: SendEmailParams): Promise<EmailLog> {
             console.error(`[EMAIL SERVICE] FAILED to send real email (${errorClass}):`, error);
         }
     } else {
-        // Mock fallback — for other callers' local development only. A
-        // mock/absent transport must never look like a real SENT to a
-        // caller (e.g. dunning) that treats this as confirmation a real
-        // customer was notified.
-        await new Promise(resolve => setTimeout(resolve, 500));
-        console.log(`[EMAIL SERVICE] MOCK EMAIL SENT to: ${recipients}`);
+        // Fallback to canonical platform email sender (Resend API / SendGrid / platform_settings SMTP)
+        const platformRes = await sendPlatformEmail({
+            to: params.to.map((r) => r.email),
+            subject: params.subject,
+            html: params.htmlBody,
+            text: params.textBody,
+        });
+        if (platformRes.sent) {
+            status = 'SENT';
+            console.log(`[EMAIL SERVICE] PLATFORM EMAIL SENT (${platformRes.transport ?? 'platform'}) to: ${recipients}`);
+        } else if (
+            platformRes.reason === 'resend_error' ||
+            platformRes.reason === 'sendgrid_error' ||
+            platformRes.reason === 'smtp_error' ||
+            platformRes.reason === 'network_error'
+        ) {
+            errorClass = platformRes.errorClass ?? 'UNCERTAIN';
+            status = errorClass === 'DEFINITE_FAILURE' ? 'FAILED' : 'UNCERTAIN';
+            errorMessage = platformRes.error ?? platformRes.reason;
+            console.error(`[EMAIL SERVICE] FAILED via platform transport (${errorClass}):`, errorMessage);
+        } else {
+            // Mock fallback — for local development when no transport is configured at all.
+            console.log(`[EMAIL SERVICE] MOCK EMAIL SENT to: ${recipients}`);
+        }
     }
 
     return {

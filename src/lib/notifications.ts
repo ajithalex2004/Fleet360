@@ -4,6 +4,7 @@ import nodemailer from 'nodemailer';
 import { NotificationEvent, RecipientType } from '@prisma/client';
 import { captureMessage } from '@/lib/sentry';
 import { smtpTlsOptions } from '@/lib/smtp-tls';
+import { sendEmail as sendPlatformEmail } from '@/lib/email';
 
 // Global transporter cache to prevent re-instantiation
 let cachedTransporter: nodemailer.Transporter | null = null;
@@ -18,23 +19,89 @@ export const sendServerEmail = async (
     try {
         console.log(`[ServerNotification] Sending Email to ${recipient}`, { subject });
 
-        // 1. Fetch Integration Config
+        // Enforce staging quarantine uniformly before touching any transport
+        if (
+            process.env.DISABLE_OUTBOUND_NOTIFICATIONS === 'true' ||
+            process.env.MOCK_NOTIFICATIONS === 'true'
+        ) {
+            await prisma.notificationLog.create({
+                data: {
+                    id: crypto.randomUUID(),
+                    recipient,
+                    type: 'Email',
+                    subject,
+                    body,
+                    triggerReason,
+                    status: 'Quarantined',
+                },
+            }).catch(() => undefined);
+            return false;
+        }
+
+        // 1. Fetch tenant/legacy Integration Config override if explicitly configured
         const config = await prisma.integrationConfig.findUnique({
             where: { type: 'EMAIL' },
-        });
+        }).catch(() => null);
 
         if (!config || !config.isEnabled) {
-            // G19: this used to be a console.warn with no other trace — an
-            // unmonitored console line is not a "visible failure signal" in
-            // production, and returning `true` afterwards told every caller
-            // (dunning sweep included) the email was delivered when nothing
-            // was ever sent. Surface it to Sentry and record a distinct,
-            // queryable NotificationLog status so "did overdue-payment email
-            // X actually go out" has a real answer instead of just an app
-            // assuming yes.
-            console.warn('[ServerNotification] SMTP config missing/disabled. Logging as Mock Sent.');
+            // Fall back to canonical platform email sender (Resend API / SendGrid / platform_settings SMTP)
+            const platformResult = await sendPlatformEmail({
+                to: recipient,
+                subject,
+                html: body,
+            });
+            if (platformResult.sent) {
+                await prisma.notificationLog.create({
+                    data: {
+                        id: crypto.randomUUID(),
+                        recipient,
+                        type: 'Email',
+                        subject,
+                        body,
+                        triggerReason,
+                        status: 'Sent',
+                    },
+                }).catch(() => undefined);
+                return true;
+            }
+            if (platformResult.reason === 'quarantined_in_staging') {
+                await prisma.notificationLog.create({
+                    data: {
+                        id: crypto.randomUUID(),
+                        recipient,
+                        type: 'Email',
+                        subject,
+                        body,
+                        triggerReason,
+                        status: 'Quarantined',
+                    },
+                }).catch(() => undefined);
+                return false;
+            }
+            if (
+                platformResult.reason === 'resend_error' ||
+                platformResult.reason === 'sendgrid_error' ||
+                platformResult.reason === 'smtp_error' ||
+                platformResult.reason === 'network_error'
+            ) {
+                await prisma.notificationLog.create({
+                    data: {
+                        id: crypto.randomUUID(),
+                        recipient,
+                        type: 'Email',
+                        subject,
+                        body,
+                        triggerReason,
+                        status: 'Failed',
+                    },
+                }).catch(() => undefined);
+                return false;
+            }
+
+            // G19: neither IntegrationConfig nor canonical platform email transport is configured.
+            console.warn('[ServerNotification] Email transport missing/disabled. Logging as Mock Sent.');
             captureMessage(
-                `Email to ${recipient} not sent: SMTP/EMAIL integration config is missing or disabled`,
+                `Email to ${recipient} not sent: email transport is missing or disabled`,
                 { level: 'warning', context: 'notifications.sendServerEmail.mock', extra: { recipient, subject, triggerReason } },
             );
             try {

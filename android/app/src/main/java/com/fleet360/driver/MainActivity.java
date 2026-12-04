@@ -72,6 +72,7 @@ public class MainActivity extends BridgeActivity {
         createDispatchNotificationChannel();
         requestNotificationPermissionIfNeeded();
         startDispatchServiceIfAuthenticated();
+        Fleet360FirebaseMessagingService.fetchAndCacheToken(this, this::emitFcmTokenToWebView);
 
         Bridge b = getBridge();
         if (b == null) {
@@ -87,6 +88,47 @@ public class MainActivity extends BridgeActivity {
         webView.getSettings().setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
         webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
         webView.addJavascriptInterface(new Fleet360NotificationBridge(this), "Fleet360Android");
+        handleNotificationDeepLinkIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleNotificationDeepLinkIntent(intent);
+    }
+
+    private void handleNotificationDeepLinkIntent(Intent intent) {
+        if (intent == null) return;
+        String deepLink = intent.getStringExtra(Fleet360FirebaseMessagingService.EXTRA_DEEP_LINK_URL);
+        if (deepLink == null || !deepLink.startsWith("/")) return;
+        intent.removeExtra(Fleet360FirebaseMessagingService.EXTRA_DEEP_LINK_URL);
+        final String safePath = deepLink.replace("'", "").replace("\"", "").replace("\n", "").replace("\r", "");
+        runOnUiThread(() -> {
+            try {
+                Bridge b = getBridge();
+                if (b != null && b.getWebView() != null) {
+                    String js = "if (window.location && window.location.pathname !== '" + safePath + "') { window.location.href = '" + safePath + "'; }";
+                    b.getWebView().evaluateJavascript(js, null);
+                }
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    private void emitFcmTokenToWebView(String token) {
+        if (token == null || token.trim().isEmpty()) return;
+        final String escaped = token.trim().replace("\\", "\\\\").replace("'", "\\'");
+        runOnUiThread(() -> {
+            try {
+                Bridge b = getBridge();
+                if (b != null && b.getWebView() != null) {
+                    String js = "window.dispatchEvent(new CustomEvent('fleet360:fcm-token',{detail:{token:'" + escaped + "',platform:'ANDROID'}}));";
+                    b.getWebView().evaluateJavascript(js, null);
+                }
+            } catch (Exception ignored) {
+            }
+        });
     }
 
     @Override
@@ -620,6 +662,16 @@ public class MainActivity extends BridgeActivity {
         @JavascriptInterface
         public void requestPermission() {
             runOnUiThread(MainActivity.this::requestNotificationPermissionIfNeeded);
+        }
+
+        @JavascriptInterface
+        public void requestNotificationPermission() {
+            runOnUiThread(MainActivity.this::requestNotificationPermissionIfNeeded);
+        }
+
+        @JavascriptInterface
+        public String getFcmToken() {
+            return Fleet360FirebaseMessagingService.getCachedToken(context);
         }
 
         @JavascriptInterface
