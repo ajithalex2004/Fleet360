@@ -23,6 +23,7 @@ interface MobileApp {
   href: string;
   apkHref?: string;
   apkFilename?: string;
+  apkVersion?: string;
   icon: LucideIcon;
   gradient: string;
   ring: string;
@@ -41,6 +42,7 @@ const APPS: MobileApp[] = [
     href: '/driver-app/today',
     apkHref: '/api/mobile/download-apk?app=driver',
     apkFilename: 'Fleet360-Driver.apk',
+    apkVersion: 'v1.2.1',
     icon: BusFront,
     gradient: 'from-blue-600 via-indigo-600 to-cyan-600',
     ring: 'ring-blue-500/50',
@@ -52,7 +54,8 @@ const APPS: MobileApp[] = [
       '1-Tap Ramp Offload ETC',
       'Google Maps Navigation',
       'Live GPS Telematics',
-      'Native Android APK',
+      'Live Native FCM Push',
+      'Native Android APK v1.2.1',
     ],
   },
   {
@@ -87,6 +90,7 @@ const APPS: MobileApp[] = [
     href: '/technician-app',
     apkHref: '/api/mobile/download-apk?app=technician',
     apkFilename: 'Fleet360-Technician.apk',
+    apkVersion: 'v1.2.1',
     icon: Wrench,
     gradient: 'from-emerald-600 via-teal-600 to-cyan-600',
     ring: 'ring-emerald-500/50',
@@ -96,10 +100,12 @@ const APPS: MobileApp[] = [
       'IndexedDB Offline Sync',
       'EN / AR / UR (RTL)',
       '250m GPS Geofence',
+      'QR & NFC/RFID Asset Scan',
       'Van Stock & Parts',
       'Digital SOP Checklists',
       'e-Sign FSR PDF',
-      'Native Android APK',
+      'Live Native FCM Push',
+      'Native Android APK v1.2.1',
     ],
   },
   {
@@ -271,7 +277,7 @@ export default function MobileAppsPage() {
                         className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-400 text-xs sm:text-sm font-semibold border border-emerald-500/30 transition-all shadow-md"
                       >
                         <Download className="w-4 h-4 text-emerald-400" />
-                        Download APK
+                        {app.apkVersion ? `Download APK ${app.apkVersion}` : 'Download APK'}
                       </a>
                     )}
                   </div>
