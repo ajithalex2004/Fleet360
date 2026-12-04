@@ -290,7 +290,7 @@ export async function listTechnicianPushTokens(
 ): Promise<TechnicianPushToken[]> {
   const validIds = Array.from(new Set(technicianIds.filter((id) => UUID_RE.test(id))));
   if (validIds.length === 0) return [];
-  const rows = await bestEffortInTx(tx, 'fsm.push-tokens.list', () =>
+  const fsmRows = await bestEffortInTx(tx, 'fsm.push-tokens.list', () =>
     tx.$queryRawUnsafe<PushTokenRow[]>(
       `SELECT id::text, tenant_id, technician_id::text, user_id, channel, platform,
               token, p256dh, auth_secret, device_label, is_active,
@@ -305,7 +305,37 @@ export async function listTechnicianPushTokens(
       validIds,
     ),
   );
-  return (rows ?? []).map(mapPushTokenRow);
+  // Also merge any active platform-wide `user_push_devices` for these technicians' linked accounts
+  // (deduplicated by token) so enabling push anywhere in Fleet360 delivers FSM alerts too.
+  const unifiedRows = await bestEffortInTx(tx, 'fsm.push-tokens.list-unified', () =>
+    tx.$queryRawUnsafe<PushTokenRow[]>(
+      `SELECT d.id::text, d.tenant_id, t.id::text AS technician_id, d.user_id, d.channel, d.platform,
+              d.token, d.p256dh, d.auth_secret, d.device_label, d.is_active,
+              d.last_seen_at::text, d.last_sent_at::text
+         FROM user_push_devices d
+         JOIN fsm_technicians t
+           ON t.tenant_id = d.tenant_id
+          AND t.user_id = d.user_id
+          AND t.deleted_at IS NULL
+        WHERE d.tenant_id = $1
+          AND t.id = ANY($2::uuid[])
+          AND d.is_active = TRUE
+          AND COALESCE((d.preferences ->> 'fsm')::boolean, TRUE) = TRUE
+        ORDER BY d.last_seen_at DESC
+        LIMIT 50`,
+      tenantId,
+      validIds,
+    ),
+  );
+
+  const seen = new Set<string>();
+  const merged: TechnicianPushToken[] = [];
+  for (const row of [...(fsmRows ?? []), ...(unifiedRows ?? [])]) {
+    if (!row.token || seen.has(row.token)) continue;
+    seen.add(row.token);
+    merged.push(mapPushTokenRow(row));
+  }
+  return merged;
 }
 
 /**
@@ -495,7 +525,7 @@ async function sendFcmNotification(
             android: {
               priority: 'HIGH',
               notification: {
-                channel_id: 'fleet360_dispatch',
+                channel_id: 'fleet360_dispatch_alerts_v2',
                 sound: 'default',
                 tag: payload.tag,
               },
@@ -562,16 +592,28 @@ async function sendFcmNotification(
 async function defaultPruneTokens(tenantId: string, tokenIds: string[], reason: string): Promise<void> {
   if (tokenIds.length === 0) return;
   try {
-    await withTenantRls(prisma, tenantId, (tx) =>
-      tx.$executeRawUnsafe(
-        `UPDATE fsm_technician_push_tokens
-            SET is_active = FALSE, last_error = $3, updated_at = NOW()
-          WHERE tenant_id = $1 AND id = ANY($2::uuid[])`,
-        tenantId,
-        tokenIds,
-        reason.slice(0, 200),
-      ),
-    );
+    await withTenantRls(prisma, tenantId, async (tx) => {
+      await bestEffortInTx(tx, 'fsm.push-tokens.prune', () =>
+        tx.$executeRawUnsafe(
+          `UPDATE fsm_technician_push_tokens
+              SET is_active = FALSE, last_error = $3, updated_at = NOW()
+            WHERE tenant_id = $1 AND id = ANY($2::uuid[])`,
+          tenantId,
+          tokenIds,
+          reason.slice(0, 200),
+        ),
+      );
+      await bestEffortInTx(tx, 'push.user-devices.prune', () =>
+        tx.$executeRawUnsafe(
+          `UPDATE user_push_devices
+              SET is_active = FALSE, last_error = $3, updated_at = NOW()
+            WHERE tenant_id = $1 AND id = ANY($2::uuid[])`,
+          tenantId,
+          tokenIds,
+          reason.slice(0, 200),
+        ),
+      );
+    });
   } catch {
     // Best-effort cleanup
   }
@@ -580,15 +622,26 @@ async function defaultPruneTokens(tenantId: string, tokenIds: string[], reason: 
 async function defaultMarkTokensSent(tenantId: string, tokenIds: string[]): Promise<void> {
   if (tokenIds.length === 0) return;
   try {
-    await withTenantRls(prisma, tenantId, (tx) =>
-      tx.$executeRawUnsafe(
-        `UPDATE fsm_technician_push_tokens
-            SET last_sent_at = NOW(), last_error = NULL, updated_at = NOW()
-          WHERE tenant_id = $1 AND id = ANY($2::uuid[])`,
-        tenantId,
-        tokenIds,
-      ),
-    );
+    await withTenantRls(prisma, tenantId, async (tx) => {
+      await bestEffortInTx(tx, 'fsm.push-tokens.mark-sent', () =>
+        tx.$executeRawUnsafe(
+          `UPDATE fsm_technician_push_tokens
+              SET last_sent_at = NOW(), last_error = NULL, updated_at = NOW()
+            WHERE tenant_id = $1 AND id = ANY($2::uuid[])`,
+          tenantId,
+          tokenIds,
+        ),
+      );
+      await bestEffortInTx(tx, 'push.user-devices.mark-sent', () =>
+        tx.$executeRawUnsafe(
+          `UPDATE user_push_devices
+              SET last_sent_at = NOW(), last_error = NULL, updated_at = NOW()
+            WHERE tenant_id = $1 AND id = ANY($2::uuid[])`,
+          tenantId,
+          tokenIds,
+        ),
+      );
+    });
   } catch {
     // Best-effort telemetry
   }

@@ -1102,13 +1102,35 @@ export default function DriverAppLauncher() {
         if (activeSessionToken) {
           localStorage.setItem('fleet360_session_token', activeSessionToken);
           const w = window as unknown as {
-            Fleet360Android?: { syncAuthSession?: (t: string, h: string, n: string) => void };
+            Fleet360Android?: {
+              syncAuthSession?: (t: string, h: string, n: string) => void;
+              getFcmToken?: () => string;
+            };
           };
           w.Fleet360Android?.syncAuthSession?.(
             activeSessionToken,
             localStorage.getItem('fleet360_api_host') || 'https://fleet360-app-production.up.railway.app',
             displayName,
           );
+          const fcmToken = w.Fleet360Android?.getFcmToken?.()?.trim();
+          if (fcmToken && fcmToken.length >= 16) {
+            localStorage.setItem('fleet360_push_device_token', fcmToken);
+            void fetch(getApiEndpoint('/api/push/devices'), {
+              method: 'POST',
+              credentials: 'include',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${activeSessionToken}`,
+              },
+              body: JSON.stringify({
+                channel: 'FCM',
+                platform: 'ANDROID',
+                appSurface: 'DRIVER_APK',
+                token: fcmToken,
+                deviceLabel: `Driver Android App (${displayName})`,
+              }),
+            }).catch(() => undefined);
+          }
         }
         localStorage.setItem('fleet360_driver_authenticated', 'true');
         localStorage.setItem('fleet360_driver_email', resolvedDriverEmail);
@@ -1313,6 +1335,16 @@ export default function DriverAppLauncher() {
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (logoutToken) headers.Authorization = `Bearer ${logoutToken}`;
+      const pushToken = typeof window !== 'undefined' ? localStorage.getItem('fleet360_push_device_token') : null;
+      if (pushToken) {
+        localStorage.removeItem('fleet360_push_device_token');
+        void fetch(getApiEndpoint('/api/push/devices'), {
+          method: 'DELETE',
+          credentials: 'include',
+          headers,
+          body: JSON.stringify({ token: pushToken }),
+        }).catch(() => undefined);
+      }
       await fetch(getApiEndpoint('/api/driver/jobs/DRIVER_TELEMETRY/status'), {
         method: 'POST',
         credentials: 'include',

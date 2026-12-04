@@ -8,6 +8,7 @@ import UserSwitcher from '@/components/UserSwitcher';
 import BranchSelector from '@/components/BranchSelector';
 import LanguageSwitcher from '@/components/LanguageSwitcher';
 import ThemeToggle from '@/components/ThemeToggle';
+import PushNotificationToggle from '@/components/PushNotificationToggle';
 import { ArrowLeft, LayoutGrid, Search } from 'lucide-react';
 import { BACK_BUTTON } from '@/lib/ui/toggle';
 
@@ -127,8 +128,9 @@ export default function PlatformHomeBar({
         )}
       </div>
 
-      {/* Right: theme + language switcher + branch selector + user switcher */}
+      {/* Right: push alerts + theme + language switcher + branch selector + user switcher */}
       <div className="flex items-center gap-2 flex-shrink-0">
+        <PushNotificationToggle />
         <ThemeToggle />
         <LanguageSwitcher />
         <BranchSelector compact />

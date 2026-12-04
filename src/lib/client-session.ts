@@ -44,6 +44,25 @@ export function clearClientSession() {
 }
 
 export function requestServerLogout(url = '/api/auth/logout') {
+  // Best-effort deactivate the current browser/APK push token before destroying the session
+  // so a signed-out device never receives push alerts meant for the previous user.
+  try {
+    const pushToken = localStorage.getItem('fleet360_push_device_token');
+    if (pushToken) {
+      localStorage.removeItem('fleet360_push_device_token');
+      void fetch('/api/push/devices', {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        keepalive: true,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: pushToken }),
+      }).catch(() => undefined);
+    }
+  } catch {
+    /* ignore push unregister failures on logout */
+  }
+
   let backendToken: string | null = null;
   try {
     backendToken = localStorage.getItem('xl_backend_token');
