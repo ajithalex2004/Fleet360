@@ -325,11 +325,15 @@ async function middlewareInner(request: NextRequest, origin: string | null): Pro
       );
     }
 
-    // Protected UI routes → redirect to /login
+    // Protected UI routes → redirect to /login (preserving safe same-origin return path)
     if (isProtectedUiRoute(pathname) || isDocumentNavigation(request)) {
       const url = request.nextUrl.clone();
+      const returnPath =
+        pathname && pathname.startsWith('/') && !pathname.startsWith('//') && pathname !== '/login' && pathname !== '/platform'
+          ? pathname
+          : '';
       url.pathname = '/login';
-      url.search = '';
+      url.search = returnPath ? `?next=${encodeURIComponent(returnPath)}` : '';
       return NextResponse.redirect(url);
     }
 

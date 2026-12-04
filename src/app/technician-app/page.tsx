@@ -26,6 +26,7 @@ import {
   FileSignature,
   Globe,
   Loader2,
+  LogOut,
   Mail,
   MapPin,
   Moon,
@@ -82,6 +83,7 @@ import {
 } from '@/lib/service-tickets/technician-offline-store';
 import { SignaturePad } from '@/app/(app)/service-tickets/components/signature-pad';
 import type { FsmStockBalance, FsmWorkOrderPart } from '@/lib/service-tickets/inventory';
+import { clearClientSession, requestServerLogout } from '@/lib/client-session';
 
 type BottomTab = 'jobs' | 'work' | 'sync' | 'profile';
 type JobFilter = 'active' | 'completed' | 'all';
@@ -2323,7 +2325,7 @@ export default function StandaloneTechnicianMobileApp() {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between pt-2 border-t border-slate-200 dark:border-slate-800">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
                   <button
                     type="button"
                     onClick={toggleTheme}
@@ -2332,12 +2334,32 @@ export default function StandaloneTechnicianMobileApp() {
                     {darkMode ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5" />}
                     {darkMode ? 'Light Mode' : 'Dark Mode'}
                   </button>
-                  <Link
-                    href="/service-tickets"
-                    className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1"
-                  >
-                    {t.desktopPortalLink} <ExternalLink className="w-3 h-3" />
-                  </Link>
+                  <div className="flex items-center gap-2">
+                    {!(typeof window !== 'undefined' && (window as unknown as { Fleet360Android?: unknown }).Fleet360Android) && (
+                      <Link
+                        href="/service-tickets"
+                        className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold inline-flex items-center gap-1"
+                      >
+                        {t.desktopPortalLink} <ExternalLink className="w-3 h-3" />
+                      </Link>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        try {
+                          const w = window as unknown as { Fleet360Android?: { stopBackgroundService?: () => void } };
+                          w.Fleet360Android?.stopBackgroundService?.();
+                        } catch {}
+                        requestServerLogout();
+                        clearClientSession();
+                        window.location.assign('/login?next=%2Ftechnician-app&logout=true');
+                      }}
+                      className="px-3 py-2 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400 text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      Sign Out
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
