@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { clearClientSession, setClientSession, setClientSessionSnapshot } from '@/lib/client-session';
 import { useLanguage } from '@/contexts/LanguageContext';
 import AuthShell, { authStyles } from '@/components/marketing/AuthShell';
+import { resolveSafePostLoginPath } from '@/lib/auth/post-login-redirect';
 
 const SSO_MESSAGES: Record<string, string> = {
   'unknown':                  'No SSO configured for that email domain.',
@@ -43,6 +44,7 @@ export default function LoginPage() {
   // SSO step
   const [ssoMode, setSsoMode] = useState(false);
   const [ssoEmail, setSsoEmail] = useState('');
+  const [nextPath, setNextPath] = useState<string | null>(null);
 
   // Optional white-label branding when arriving via /login?tenant=<code>
   interface PublicBranding {
@@ -72,6 +74,8 @@ export default function LoginPage() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params  = new URLSearchParams(window.location.search);
+    const requestedNext = params.get('next');
+    if (requestedNext) setNextPath(requestedNext);
     if (params.get('logout') === 'true') {
       clearClientSession();
     } else {
@@ -81,10 +85,14 @@ export default function LoginPage() {
           localStorage.getItem('xl_mobility_session_snapshot_v2') ||
           localStorage.getItem('xl_mobility_session_snapshot');
         if (stored && snap) {
+          let cachedRole: string | null = null;
+          try {
+            cachedRole = (JSON.parse(snap) as { user?: { roleCode?: string } })?.user?.roleCode ?? null;
+          } catch {}
           fetch('/api/admin/session', { cache: 'no-store' })
             .then((r) => {
               if (r.ok) {
-                window.location.assign('/platform');
+                window.location.assign(resolveSafePostLoginPath(requestedNext, cachedRole));
               } else if (r.status === 401 || r.status === 403 || r.status === 404) {
                 clearClientSession();
               }
@@ -182,13 +190,18 @@ export default function LoginPage() {
       } else {
         localStorage.removeItem('xl_backend_token');
       }
-      window.location.assign('/platform');
+      const urlNext =
+        typeof window !== 'undefined'
+          ? new URLSearchParams(window.location.search).get('next')
+          : nextPath;
+      const destination = resolveSafePostLoginPath(urlNext, data.user?.roleCode);
+      window.location.assign(destination);
     } catch {
       setError('Network error. Please check your connection and try again.');
     } finally {
       setLoading(false);
     }
-  }, [email, password, router]);
+  }, [email, password, nextPath, router]);
 
   const handleLogin = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
