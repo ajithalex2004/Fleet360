@@ -7,16 +7,23 @@ export const runtime = 'nodejs';
  * PATCH  /api/push/devices — update per-module push notification preferences for caller's devices
  * DELETE /api/push/devices — deactivate a push device token (opt-out or logout)
  *
- * Auth: `push: SELF` in policy-matrix.ts — accessible to EVERY signed-in role
- * (SUPER_ADMIN, TENANT_ADMIN, FLEET_MANAGER, DISPATCHER, FINANCE, DRIVER,
- *  FIELD_TECHNICIAN, VIEWER, etc.) strictly scoped to the caller's own `userId`
- * inside their verified `tenantId` under FORCE ROW LEVEL SECURITY.
+ * Auth: `push: SELF` — accessible to EVERY signed-in active member across all
+ * Fleet360 roles (SUPER_ADMIN, TENANT_ADMIN, FLEET_MANAGER, DISPATCHER, FINANCE,
+ * DRIVER, FIELD_TECHNICIAN, VIEWER, etc.) strictly scoped to the caller's own
+ * `userId` inside their verified `tenantId` under FORCE ROW LEVEL SECURITY.
+ *
+ * Note: Because `/api/push/` is in `PUBLIC_PREFIXES`, Edge middleware does not
+ * inject `x-tenant-id`/`x-user-id` headers on this path. Each handler verifies
+ * the signed durable session directly via `resolvePushDeviceSession()` (supporting
+ * `Authorization: Bearer`, `xl-session`, and `xl-driver-session`) and confirms
+ * active tenant membership inside `withTenantRls`.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { withTenantRls } from '@/lib/rls';
+import { withTenantRls, type TxClient } from '@/lib/rls';
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { resolvePushDeviceSession, type PushDeviceSession } from '@/lib/push/auth';
 import { bestEffortInTx } from '@/lib/db/best-effort';
 import { captureException } from '@/lib/sentry';
 import {
@@ -35,18 +42,45 @@ const VALID_CHANNELS = new Set<PushDeviceChannel>(['FCM', 'WEB_PUSH']);
 const VALID_PLATFORMS = new Set<PushDevicePlatform>(['ANDROID', 'IOS', 'WEB']);
 const VALID_SURFACES = new Set<PushAppSurface>(['WEB', 'DRIVER_APK', 'TECHNICIAN_APK', 'MOBILE_PWA']);
 
+async function authenticatePushCaller(req: NextRequest): Promise<PushDeviceSession | null> {
+  const middlewareAuth = requireAuthorizedTenant({ headers: req.headers, nextUrl: req.nextUrl });
+  if (middlewareAuth.ok && middlewareAuth.userId) {
+    return {
+      tenantId: middlewareAuth.tenantId,
+      userId: middlewareAuth.userId,
+      email: (req.headers.get('x-user-email') || '').trim().toLowerCase(),
+    };
+  }
+  return resolvePushDeviceSession(req);
+}
+
+async function hasActiveTenantMembership(tx: TxClient, session: PushDeviceSession): Promise<boolean> {
+  const row = await tx.userTenant.findFirst({
+    where: {
+      tenantId: session.tenantId,
+      userId: session.userId,
+      isActive: { not: false },
+      user: { isActive: true },
+      tenant: { isActive: true },
+    },
+    select: { id: true },
+  });
+  return Boolean(row);
+}
+
 export async function GET(req: NextRequest) {
-  const authz = requireAuthorizedTenant({ headers: req.headers, nextUrl: req.nextUrl });
-  if (!authz.ok) return NextResponse.json({ error: authz.error }, { status: authz.status });
-  const { tenantId, userId } = authz;
-  if (!userId) return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+  const session = await authenticatePushCaller(req);
+  if (!session) return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+  const { tenantId, userId } = session;
 
   const channels = getNotificationChannelStatus();
 
   return withTenantRls(prisma, tenantId, async (tx) => {
     try {
+      if (!(await hasActiveTenantMembership(tx, session))) {
+        return NextResponse.json({ error: 'Account membership is inactive' }, { status: 403 });
+      }
       const devices = await listUserPushDevices(tx, tenantId, [userId]);
-      // Merge preferences from the most recently seen device as the caller's effective preferences
       const preferences = devices[0]?.preferences ?? {};
       return NextResponse.json({
         ok: true,
@@ -71,10 +105,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const authz = requireAuthorizedTenant({ headers: req.headers, nextUrl: req.nextUrl });
-  if (!authz.ok) return NextResponse.json({ error: authz.error }, { status: authz.status });
-  const { tenantId, userId } = authz;
-  if (!userId) return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+  const session = await authenticatePushCaller(req);
+  if (!session) return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+  const { tenantId, userId, email: userEmail } = session;
 
   let rawBody: Record<string, unknown>;
   try {
@@ -122,10 +155,11 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const userEmail = (req.headers.get('x-user-email') || '').trim().toLowerCase();
-
   return withTenantRls(prisma, tenantId, async (tx) => {
     try {
+      if (!(await hasActiveTenantMembership(tx, session))) {
+        return NextResponse.json({ error: 'Account membership is inactive' }, { status: 403 });
+      }
       const saved = await upsertUserPushDevice(tx, tenantId, {
         userId,
         channel,
@@ -211,10 +245,9 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const authz = requireAuthorizedTenant({ headers: req.headers, nextUrl: req.nextUrl });
-  if (!authz.ok) return NextResponse.json({ error: authz.error }, { status: authz.status });
-  const { tenantId, userId } = authz;
-  if (!userId) return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+  const session = await authenticatePushCaller(req);
+  if (!session) return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+  const { tenantId, userId } = session;
 
   let rawBody: Record<string, unknown>;
   try {
@@ -227,6 +260,9 @@ export async function PATCH(req: NextRequest) {
 
   return withTenantRls(prisma, tenantId, async (tx) => {
     try {
+      if (!(await hasActiveTenantMembership(tx, session))) {
+        return NextResponse.json({ error: 'Account membership is inactive' }, { status: 403 });
+      }
       const updated = await updateUserPushPreferences(tx, tenantId, userId, preferences);
       return NextResponse.json({ ok: true, updated, preferences });
     } catch (err) {
@@ -237,10 +273,9 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const authz = requireAuthorizedTenant({ headers: req.headers, nextUrl: req.nextUrl });
-  if (!authz.ok) return NextResponse.json({ error: authz.error }, { status: authz.status });
-  const { tenantId, userId } = authz;
-  if (!userId) return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+  const session = await authenticatePushCaller(req);
+  if (!session) return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+  const { tenantId, userId } = session;
 
   let token = (req.nextUrl.searchParams.get('token') || '').trim();
   if (!token) {
@@ -258,6 +293,9 @@ export async function DELETE(req: NextRequest) {
 
   return withTenantRls(prisma, tenantId, async (tx) => {
     try {
+      if (!(await hasActiveTenantMembership(tx, session))) {
+        return NextResponse.json({ error: 'Account membership is inactive' }, { status: 403 });
+      }
       const removed = await deactivateUserPushDevice(tx, tenantId, userId, token);
 
       // Best-effort deactivate mirrored technician token owned by this same user
