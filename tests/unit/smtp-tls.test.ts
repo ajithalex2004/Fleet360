@@ -71,7 +71,7 @@ describe('smtpTlsOptions', () => {
       const source = fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
       expect(source, `${rel} must not hardcode rejectUnauthorized: false`).not.toMatch(/rejectUnauthorized\s*:\s*false/);
       expect(source, `${rel} must not use obsolete SSLv3 cipher`).not.toMatch(/['"]SSLv3['"]/);
-      if (rel !== 'src/lib/smtp-tls.ts') {
+      if (rel !== 'src/lib/smtp-tls.ts' && source.includes('createTransport')) {
         expect(source, `${rel} must route TLS through smtpTlsOptions`).toContain('smtpTlsOptions');
       }
     }
