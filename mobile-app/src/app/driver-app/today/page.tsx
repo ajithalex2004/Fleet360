@@ -20,6 +20,7 @@ import {
   CheckCircle2,
   Clock,
   FileText,
+  Fingerprint,
   LogOut,
   MapPin,
   MessageSquare,
@@ -3359,6 +3360,14 @@ export default function DriverTodayPage() {
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => router.push('/driver-app/enroll-biometric')}
+              title="Biometric Sign-In (Fingerprint / Face ID)"
+              className="p-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white transition active:scale-95"
+            >
+              <Fingerprint className="w-4 h-4" />
+            </button>
             <button
               type="button"
               onClick={() => setShowNotificationsPanel((prev) => !prev)}

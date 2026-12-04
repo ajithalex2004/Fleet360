@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { resolveSafePostLoginPath } from '@/lib/auth/post-login-redirect';
+import {
+  resolveMobileLoginSurface,
+  resolveSafePostLoginPath,
+} from '@/lib/auth/post-login-redirect';
 
 describe('resolveSafePostLoginPath', () => {
   it('preserves valid same-origin return paths like /technician-app', () => {
@@ -31,5 +34,27 @@ describe('resolveSafePostLoginPath', () => {
       expect(resolveSafePostLoginPath(bad, 'TENANT_ADMIN')).toBe('/platform');
       expect(resolveSafePostLoginPath(bad, 'FIELD_TECHNICIAN')).toBe('/technician-app');
     }
+  });
+});
+
+describe('resolveMobileLoginSurface', () => {
+  it('renders dedicated technician sign-in UI for /technician-app next paths, ?app=technician, or technician APK', () => {
+    expect(resolveMobileLoginSurface({ nextParam: '/technician-app' })).toBe('technician');
+    expect(resolveMobileLoginSurface({ nextParam: '/technician-app?tab=jobs' })).toBe('technician');
+    expect(resolveMobileLoginSurface({ appParam: 'technician' })).toBe('technician');
+    expect(resolveMobileLoginSurface({ nativeVariant: 'technician' })).toBe('technician');
+  });
+
+  it('renders dedicated driver sign-in UI for /driver-app next paths, ?app=driver, or driver APK', () => {
+    expect(resolveMobileLoginSurface({ nextParam: '/driver-app' })).toBe('driver');
+    expect(resolveMobileLoginSurface({ nextParam: '/driver-app/today' })).toBe('driver');
+    expect(resolveMobileLoginSurface({ appParam: 'driver' })).toBe('driver');
+    expect(resolveMobileLoginSurface({ nativeVariant: 'driver' })).toBe('driver');
+  });
+
+  it('keeps standard desktop web login for regular portal paths', () => {
+    expect(resolveMobileLoginSurface({})).toBe('web');
+    expect(resolveMobileLoginSurface({ nextParam: '/platform' })).toBe('web');
+    expect(resolveMobileLoginSurface({ nextParam: '/service-tickets' })).toBe('web');
   });
 });

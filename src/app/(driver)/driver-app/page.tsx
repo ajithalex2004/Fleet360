@@ -24,6 +24,17 @@ import { useMobileI18n, MobileLanguage } from '@/contexts/MobileLanguageContext'
 import { useMobileTheme } from '@/contexts/MobileThemeContext';
 import { getApiEndpoint, parseJsonSafely } from '@/lib/api-endpoint';
 import {
+  authenticateWithBiometric,
+  detectBiometricCapability,
+  enrollDeviceBiometric,
+  fetchBiometricStatus,
+  getLocalBiometricHint,
+  getRememberedEmail,
+  saveRememberedEmail,
+  type BiometricCapability,
+  type LocalBiometricHint,
+} from '@/lib/auth/biometric-client';
+import {
   startResilientDriverTelemetryWatcher,
   checkAndApplyDriverOtaLiveUpdate,
   enqueueOfflineGpsSample,
@@ -644,26 +655,34 @@ export default function DriverAppLauncher() {
     };
   }, []);
 
-  // WebAuthn probe
-  const [webAuthnSupported, setWebAuthnSupported] = useState(false);
+  // Biometric capability probe (Native Android BiometricPrompt + WebAuthn Passkey)
+  const [bioCap, setBioCap] = useState<BiometricCapability>({
+    available: false,
+    mode: 'none',
+    label: '',
+  });
+  const [bioHint, setBioHint] = useState<LocalBiometricHint | null>(null);
+  const [bioEnrolled, setBioEnrolled] = useState(false);
+  const [bioEnrolling, setBioEnrolling] = useState(false);
+  const [bioSuccessMsg, setBioSuccessMsg] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    async function probe() {
-      try {
-        if (
-          typeof window === 'undefined' ||
-          !window.PublicKeyCredential ||
-          typeof window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable !== 'function'
-        ) {
-          if (!cancelled) setWebAuthnSupported(false);
-          return;
-        }
-        const ok = await window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
-        if (!cancelled) setWebAuthnSupported(ok);
-      } catch {
-        if (!cancelled) setWebAuthnSupported(false);
+    try {
+      const remembered = getRememberedEmail('driver');
+      if (remembered) setUsername((prev) => prev || remembered);
+      const hint = getLocalBiometricHint('driver');
+      if (hint) {
+        setBioHint(hint);
+        setBioEnrolled(true);
       }
+    } catch {
+      // ignore storage errors
+    }
+
+    async function probe() {
+      const cap = await detectBiometricCapability();
+      if (!cancelled) setBioCap(cap);
     }
     void probe();
     return () => {
@@ -869,11 +888,18 @@ export default function DriverAppLauncher() {
     setErrorMsg(null);
     try {
       await checkActiveVehicleSession();
-      const r = await fetch(getApiEndpoint('/api/driver-app/auth/biometric/status'), { credentials: 'include' });
-      const data = await parseJsonSafely(r);
+      const savedToken =
+        typeof window !== 'undefined' ? localStorage.getItem('fleet360_session_token') : null;
+      const data = await fetchBiometricStatus({
+        apiBase: getApiEndpoint(''),
+        bearerToken: savedToken,
+      });
       if (data) {
         setBootInfo(data);
-        if (data.hasBiometricRegistered && webAuthnSupported) {
+        if (data.hasBiometricRegistered) {
+          setBioEnrolled(true);
+        }
+        if (data.hasBiometricRegistered && bioCap.available) {
           setPhase('ready');
           return;
         }
@@ -882,7 +908,7 @@ export default function DriverAppLauncher() {
     } catch {
       setPhase('needs-password');
     }
-  }, [webAuthnSupported, checkActiveVehicleSession]);
+  }, [bioCap.available, checkActiveVehicleSession]);
 
   useEffect(() => {
     void loadBoot();
@@ -1011,47 +1037,136 @@ export default function DriverAppLauncher() {
 
   // ── Driver Biometric & Password Auth ───────────────────────────────────────
   const doBiometricLogin = async (usernameHint?: string) => {
+    const targetUsername = (usernameHint || username || bioHint?.email || '').trim();
+    if (!targetUsername) {
+      setErrorMsg('Enter your Driver Email or Employee ID first, then tap Biometric Sign-In.');
+      setPhase('needs-password');
+      return;
+    }
+
     setPhase('authing');
     setErrorMsg(null);
+    setActiveVehicle(null);
+    setSelectedVehicle(null);
+    setHasAssignedVehicleOnProfile(false);
+    setCustomVehicleQuery('');
+    setOdometerInput('');
+
     try {
-      if (
-        typeof window !== 'undefined' &&
-        window.PublicKeyCredential &&
-        typeof window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable === 'function'
-      ) {
-        const hasHardware = await window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
-        if (hasHardware) {
-          try {
-            const startModule = await import('@simplewebauthn/browser');
-            const startRes = await fetch(getApiEndpoint('/api/driver-app/auth/biometric/login/start'), {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              credentials: 'include',
-              body: JSON.stringify({ username: usernameHint || username || '' }),
-            });
-            const options = await parseJsonSafely(startRes);
-            if (options) {
-              const assertion = await startModule.startAuthentication(options);
-              await fetch(getApiEndpoint('/api/driver-app/auth/biometric/login/finish'), {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                credentials: 'include',
-                body: JSON.stringify({ response: assertion, driverId: options.driverId }),
-              });
-            }
-          } catch {}
-        }
-      }
+      const data = await authenticateWithBiometric({
+        surface: 'driver',
+        username: targetUsername,
+        apiBase: getApiEndpoint(''),
+      });
+
+      const displayName =
+        [data.user?.firstName, data.user?.lastName].filter(Boolean).join(' ').trim() ||
+        data.user?.email ||
+        targetUsername;
+      const resolvedDriverEmail = data.user?.email || targetUsername;
 
       if (typeof window !== 'undefined') {
+        const activeSessionToken = data.driverSessionToken || data.sessionToken;
+        if (activeSessionToken) {
+          localStorage.setItem('fleet360_session_token', activeSessionToken);
+          const w = window as unknown as {
+            Fleet360Android?: {
+              syncAuthSession?: (t: string, h: string, n: string) => void;
+              getFcmToken?: () => string;
+            };
+          };
+          w.Fleet360Android?.syncAuthSession?.(
+            activeSessionToken,
+            localStorage.getItem('fleet360_api_host') || 'https://fleet360-app-production.up.railway.app',
+            displayName,
+          );
+          const fcmToken = w.Fleet360Android?.getFcmToken?.()?.trim();
+          if (fcmToken && fcmToken.length >= 16) {
+            localStorage.setItem('fleet360_push_device_token', fcmToken);
+            void fetch(getApiEndpoint('/api/push/devices'), {
+              method: 'POST',
+              credentials: 'include',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${activeSessionToken}`,
+              },
+              body: JSON.stringify({
+                channel: 'FCM',
+                platform: 'ANDROID',
+                appSurface: 'DRIVER_APK',
+                token: fcmToken,
+                deviceLabel: `Driver Android App (${displayName})`,
+              }),
+            }).catch(() => undefined);
+          }
+        }
         localStorage.setItem('fleet360_driver_authenticated', 'true');
-        localStorage.setItem('fleet360_driver_name', usernameHint || username || 'Driver');
+        localStorage.setItem('fleet360_driver_email', resolvedDriverEmail);
+        localStorage.setItem('fleet360_driver_name', displayName);
+        saveRememberedEmail('driver', resolvedDriverEmail);
+        setBioEnrolled(true);
         window.dispatchEvent(new Event('fleet360_vehicle_changed'));
       }
 
-      await proceedToVehicleOdometer(usernameHint || username || 'Driver', usernameHint || username);
-    } catch {
-      await proceedToVehicleOdometer(usernameHint || username || 'Driver', usernameHint || username);
+      void captureImmediateLoginCoords().then((coords) => {
+        if (!coords) return;
+        const activeToken =
+          data.driverSessionToken ||
+          data.sessionToken ||
+          (typeof window !== 'undefined' ? localStorage.getItem('fleet360_session_token') : null);
+        const pingHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (activeToken) pingHeaders['Authorization'] = `Bearer ${activeToken}`;
+        void fetch(getApiEndpoint('/api/driver/jobs/DRIVER_TELEMETRY/status'), {
+          method: 'POST',
+          credentials: 'include',
+          headers: pingHeaders,
+          body: JSON.stringify({
+            action: 'LOCATION_PING',
+            latitude: coords.lat,
+            longitude: coords.lng,
+            speedKmh: coords.speedKmh,
+            heading: coords.heading,
+            driverName: displayName,
+          }),
+        }).catch(() => {});
+      });
+
+      await proceedToVehicleOdometer(displayName, resolvedDriverEmail);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Biometric verification failed. Please sign in with your password.',
+      );
+      setPhase('needs-password');
+    }
+  };
+
+  const handleEnrollDriverBiometric = async () => {
+    setBioEnrolling(true);
+    setErrorMsg(null);
+    setBioSuccessMsg(null);
+    try {
+      const token =
+        typeof window !== 'undefined' ? localStorage.getItem('fleet360_session_token') : null;
+      const res = await enrollDeviceBiometric({
+        surface: 'driver',
+        apiBase: getApiEndpoint(''),
+        bearerToken: token,
+        appName: 'Fleet360 Driver',
+        userLabel: driverInfo?.email || driverInfo?.name || username || 'Driver',
+      });
+      setBioEnrolled(true);
+      setBioHint(getLocalBiometricHint('driver'));
+      setBioSuccessMsg(
+        `Biometric sign-in enabled (${res.deviceName}). Next time use 1-tap Fingerprint / Face ID!`,
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Unable to enable biometric sign-in right now.',
+      );
+    } finally {
+      setBioEnrolling(false);
     }
   };
 
@@ -1135,7 +1250,17 @@ export default function DriverAppLauncher() {
         localStorage.setItem('fleet360_driver_authenticated', 'true');
         localStorage.setItem('fleet360_driver_email', resolvedDriverEmail);
         localStorage.setItem('fleet360_driver_name', displayName);
+        saveRememberedEmail('driver', resolvedDriverEmail);
         window.dispatchEvent(new Event('fleet360_vehicle_changed'));
+
+        void fetchBiometricStatus({
+          apiBase: getApiEndpoint(''),
+          bearerToken: activeSessionToken,
+        }).then((st) => {
+          if (st) {
+            setBioEnrolled(Boolean(st.hasBiometricRegistered));
+          }
+        });
       }
 
       // Immediately send login GPS coordinates to the server upon password login
@@ -1758,6 +1883,39 @@ export default function DriverAppLauncher() {
                   Need to switch account? Sign out
                 </button>
               </div>
+
+              {/* 1-Tap Biometric Setup Card (Step 2, right after password login) */}
+              {bioCap.available && !bioEnrolled && (
+                <div className="rounded-2xl border border-violet-500/35 bg-violet-500/10 p-3.5 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-violet-600 text-white shadow">
+                      <Fingerprint className="h-5 w-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                        Enable Fingerprint / Face ID
+                      </p>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                        Faster 1-tap driver sign-in on your next shift
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={bioEnrolling}
+                    onClick={() => void handleEnrollDriverBiometric()}
+                    className="shrink-0 rounded-xl bg-violet-600 hover:bg-violet-500 px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
+                  >
+                    {bioEnrolling ? 'Waiting…' : 'Enable'}
+                  </button>
+                </div>
+              )}
+
+              {bioSuccessMsg && (
+                <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                  ✓ {bioSuccessMsg}
+                </div>
+              )}
             </form>
           </div>
         </div>
@@ -1829,16 +1987,31 @@ export default function DriverAppLauncher() {
               </p>
             </div>
 
-            {bootInfo?.hasBiometricRegistered && webAuthnSupported && (
-              <button
-                type="button"
-                onClick={() => doBiometricLogin(bootInfo.usernameHint)}
-                disabled={phase === 'authing'}
-                className="w-full flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-4 py-3.5 text-sm font-bold text-white transition hover:from-violet-500 hover:to-indigo-500 disabled:opacity-50 shadow-md"
-              >
-                <Fingerprint className="h-5 w-5" />
-                {phase === 'authing' ? 'Verifying…' : 'Sign In with Biometric'}
-              </button>
+            {bioCap.available && (bioHint?.email || bootInfo?.hasBiometricRegistered) && (
+              <div className="space-y-3">
+                <button
+                  type="button"
+                  onClick={() => void doBiometricLogin(bioHint?.email || bootInfo?.usernameHint)}
+                  disabled={phase === 'authing'}
+                  className="w-full rounded-2xl bg-gradient-to-r from-violet-600 to-indigo-600 px-4 py-3.5 text-white transition hover:from-violet-500 hover:to-indigo-500 disabled:opacity-50 shadow-lg shadow-violet-600/30 active:scale-[0.98]"
+                >
+                  <div className="flex items-center justify-center gap-2 text-sm font-black">
+                    <Fingerprint className="h-5 w-5" />
+                    <span>{phase === 'authing' ? 'Verifying…' : txt.biometricSignIn}</span>
+                  </div>
+                  {(bioHint?.email || bootInfo?.usernameHint) && (
+                    <div className="mt-0.5 text-[11px] font-semibold text-white/85 truncate" dir="ltr">
+                      {bioHint?.email || bootInfo?.usernameHint}
+                    </div>
+                  )}
+                </button>
+
+                <div className="flex items-center gap-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  <span className="h-px flex-1 bg-slate-300 dark:bg-white/10" />
+                  <span>or sign in with password</span>
+                  <span className="h-px flex-1 bg-slate-300 dark:bg-white/10" />
+                </div>
+              </div>
             )}
 
             <form
@@ -1904,6 +2077,18 @@ export default function DriverAppLauncher() {
                   txt.signInButton
                 )}
               </button>
+
+              {bioCap.available && !(bioHint?.email || bootInfo?.hasBiometricRegistered) && (
+                <button
+                  type="button"
+                  onClick={() => void doBiometricLogin(username)}
+                  disabled={phase === 'authing'}
+                  className="w-full flex items-center justify-center gap-2 rounded-xl border-2 border-violet-500/35 bg-violet-500/10 px-4 py-3 text-xs font-bold text-violet-700 dark:text-violet-300 transition hover:bg-violet-500/20 disabled:opacity-50"
+                >
+                  <Fingerprint className="h-4 w-4" />
+                  <span>{txt.biometricSignIn}</span>
+                </button>
+              )}
             </form>
           </div>
         </div>

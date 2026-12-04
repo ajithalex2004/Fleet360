@@ -3,136 +3,167 @@ export const dynamic = 'force-dynamic';
 /**
  * src/app/api/driver-app/auth/biometric/register/route.ts
  *
- * Begin registering a biometric credential for the currently signed-in
- * driver. Returns a WebAuthn PublicKeyCredentialCreationOptions challenge
- * that the client passes to navigator.credentials.create().
+ * POST: Begin registering a biometric credential for the currently signed-in
+ *       user (Technician App, Driver App, or Web PWA). Supports both:
+ *        - Standard W3C WebAuthn Passkeys (`mode: 'webauthn'`, default)
+ *        - Native Android Keystore ECDSA P-256 (`mode: 'native-android'`)
  *
- * Auth: the driver must already be signed in via the standard session
- * cookie (xl-driver-session). We don't allow a fresh registration
- * without a session — the credential is bound to the user id in the
- * session. The platform authenticator (TouchID / FaceID / Android
- * BiometricPrompt) provides the biometric factor; the session cookie
- * is the "something you have" part.
- *
- * Why WebAuthn instead of a custom biometric plugin:
- *   - WebAuthn is the W3C standard. iOS 14+ and Android 9+ expose
- *     platform authenticators that map to TouchID / FaceID / Android
- *     BiometricPrompt automatically — no per-OS native code.
- *   - The private key never leaves the device's secure enclave.
- *   - Phishing-resistant: the challenge is bound to the origin (RP ID)
- *     so a stolen credential can't be replayed against a fake server.
- *   - We get a real cryptographic identity for free; no need to store
- *     biometric templates ourselves (which would be a GDPR / PDPL
- *     liability in the UAE).
- *
- * Storage: the public key + credential ID are stored in
- * `webauthn_credentials` (one row per device, scoped to user). On
- * verify we look up by credential id and increment a counter — the
- * counter is the canonical WebAuthn anti-replay signal.
+ * DELETE: Revoke one or all biometric credentials belonging to the caller.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
-import { getTenantContextOrNull } from '@/lib/tenant-session';
 import { generateRegistrationOptions } from '@simplewebauthn/server';
-
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
-// Lazy import: we don't want to add @simplewebauthn/server as a hard dep
-// for the admin app. The first registration in a tenant pulls it in.
-let _rpID: string | null = null;
-const _rpName = 'Fleet360 Driver';
-let _origin: string | null = null;
-
-async function rp() {
-  if (_rpID && _origin) {
-    return { rpID: _rpID, rpName: _rpName, origin: _origin };
-  }
-  // RP ID is the registrable domain. For local dev that's 'localhost'.
-  // For production, the tenant's primary domain.
-  const env = process.env.NEXT_PUBLIC_DRIVER_RP_ID
-    || (process.env.NODE_ENV === 'development' ? 'localhost' : null);
-  if (!env) {
-    throw new Error('NEXT_PUBLIC_DRIVER_RP_ID is not configured');
-  }
-  _rpID = env;
-  _origin = process.env.NEXT_PUBLIC_DRIVER_ORIGIN
-    || (process.env.NODE_ENV === 'development' ? 'http://localhost:3000' : null);
-  if (!_origin) {
-    throw new Error('NEXT_PUBLIC_DRIVER_ORIGIN is not configured');
-  }
-  return { rpID: _rpID, rpName: _rpName, origin: _origin };
-}
+import { stripTenantOwnershipFields } from '@/lib/tenant-context';
+import {
+  BIOMETRIC_NO_STORE_HEADERS,
+  generateBiometricChallenge,
+  isNativeAndroidCredential,
+  resolveBiometricSession,
+  resolveCanonicalUserForSession,
+  resolveWebAuthnRpConfig,
+} from '@/lib/auth/biometric';
 
 export async function POST(req: NextRequest) {
-
-  const authz = requireAuthorizedTenant({ headers: req.headers, nextUrl: req.nextUrl });
-  if (!authz.ok) {
-    return NextResponse.json({ error: authz.error }, { status: authz.status });
+  const session = await resolveBiometricSession(req);
+  if (!session) {
+    return NextResponse.json(
+      { error: 'session required' },
+      { status: 401, headers: BIOMETRIC_NO_STORE_HEADERS },
+    );
   }
-  const { tenantId } = authz;
 
-  return withTenantRls(prisma, tenantId, async (tx) => {
-    const ctx = getTenantContextOrNull(req);
-      if (!ctx) {
-        return NextResponse.json({ error: 'session required' }, { status: 401 });
-      }
+  const bodyRaw = (await req.json().catch(() => ({}))) as {
+    mode?: 'webauthn' | 'native-android';
+    appName?: string;
+  };
+  const body = stripTenantOwnershipFields(bodyRaw ?? {});
+  const mode = body?.mode === 'native-android' ? 'native-android' : 'webauthn';
 
-      // Use the Prisma-generated client where possible. The webauthn
-      // credentials table is custom (no model), so we go through raw SQL.
-      const userId = ctx.userId;
-      const existing = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT id FROM webauthn_credentials
-        WHERE user_id = ${userId}::uuid
-        ORDER BY created_at DESC
-      `;
-      const excludeCredentials = existing.map((c) => ({ id: c.id }));
+  return withTenantRls(prisma, session.tenantId, async (tx) => {
+    const user = await resolveCanonicalUserForSession(tx, session);
+    if (!user || !user.isActive) {
+      return NextResponse.json(
+        { error: 'active user session required' },
+        { status: 401, headers: BIOMETRIC_NO_STORE_HEADERS },
+      );
+    }
 
-      const { rpID, rpName, origin } = await rp();
+    const displayName =
+      [user.firstName, user.lastName].filter(Boolean).join(' ').trim() ||
+      user.username ||
+      user.email;
 
-      const options = await generateRegistrationOptions({
-        rpName,
-        rpID,
-        // v10 of @simplewebauthn/server requires userID to be a stable
-        // Uint8Array, not a string. We derive a stable 32-byte buffer
-        // from the UUID by base64-encoding the hex representation and
-        // slicing — this gives a deterministic 22-byte (176-bit) ID per
-        // user that the platform authenticator stores in its keychain.
-        // It's not a secret (it's the user id, just in a different
-        // encoding) and the authenticator uses it for the userHandle
-        // returned during login.
-        userID: new TextEncoder().encode(userId),
-        userName: ctx.userId,
-        userDisplayName: 'Driver',
-        timeout: 60_000,
-        attestationType: 'none',
-        authenticatorSelection: {
-          // `platform` = use the device's built-in authenticator
-          // (TouchID / FaceID / Android BiometricPrompt). `crossPlatform`
-          // would allow security keys; we don't want that for a driver app
-          // because the user would need to carry the key.
-          authenticatorAttachment: 'platform',
-          // `required` = the device MUST verify the user is present (face /
-          // fingerprint / device PIN). `preferred` would let the device skip
-          // biometric if unavailable. We want the strict mode for drivers
-          // because the consequence of a stolen PIN is a stolen shift.
-          userVerification: 'required',
-          // `true` = the credential is bound to this device only. We want
-          // this because drivers typically use one work phone; cross-device
-          // roaming is a security risk.
-          residentKey: 'preferred',
-        },
-        excludeCredentials,
-      });
-
-      // Persist the challenge so the finish endpoint can verify the signed
-      // credential against it. We use a short-lived row in the same table.
+    if (mode === 'native-android') {
+      const challenge = generateBiometricChallenge();
       await tx.$executeRaw`
         INSERT INTO webauthn_challenges (challenge, user_id, kind, expires_at)
-        VALUES (${options.challenge}, ${userId}::uuid, 'register', NOW() + INTERVAL '2 minutes')
+        VALUES (${challenge}, ${user.id}::uuid, 'register', NOW() + INTERVAL '2 minutes')
       `;
+      return NextResponse.json(
+        {
+          mode: 'native-android',
+          challenge,
+          userId: user.id,
+          userName: user.email,
+          userDisplayName: displayName,
+        },
+        { headers: BIOMETRIC_NO_STORE_HEADERS },
+      );
+    }
 
-      return NextResponse.json(options);
+    const existing = await tx.$queryRaw<
+      Array<{ id: string; transports: string[] | null; public_key: string }>
+    >`
+      SELECT id, transports, public_key FROM webauthn_credentials
+      WHERE user_id = ${user.id}::uuid
+        AND tenant_id = ${session.tenantId}::uuid
+      ORDER BY created_at DESC
+    `;
+
+    const excludeCredentials = existing
+      .filter((c) => !isNativeAndroidCredential(c.transports, c.public_key))
+      .map((c) => ({ id: c.id }));
+
+    const { rpID, rpName } = resolveWebAuthnRpConfig(req, body?.appName);
+
+    const options = await generateRegistrationOptions({
+      rpName,
+      rpID,
+      userID: new TextEncoder().encode(user.id),
+      userName: user.email,
+      userDisplayName: displayName,
+      timeout: 60_000,
+      attestationType: 'none',
+      authenticatorSelection: {
+        authenticatorAttachment: 'platform',
+        userVerification: 'required',
+        residentKey: 'preferred',
+      },
+      excludeCredentials,
+    });
+
+    await tx.$executeRaw`
+      INSERT INTO webauthn_challenges (challenge, user_id, kind, expires_at)
+      VALUES (${options.challenge}, ${user.id}::uuid, 'register', NOW() + INTERVAL '2 minutes')
+    `;
+
+    return NextResponse.json(options, { headers: BIOMETRIC_NO_STORE_HEADERS });
   });
 }
 
+export async function DELETE(req: NextRequest) {
+  const session = await resolveBiometricSession(req);
+  if (!session) {
+    return NextResponse.json(
+      { error: 'session required' },
+      { status: 401, headers: BIOMETRIC_NO_STORE_HEADERS },
+    );
+  }
+
+  const bodyRaw = (await req.json().catch(() => ({}))) as {
+    credentialId?: string;
+    all?: boolean;
+  };
+  const body = stripTenantOwnershipFields(bodyRaw ?? {});
+  const credentialId =
+    (typeof body?.credentialId === 'string' && body.credentialId.trim()) ||
+    req.nextUrl.searchParams.get('credentialId')?.trim() ||
+    null;
+
+  return withTenantRls(prisma, session.tenantId, async (tx) => {
+    const user = await resolveCanonicalUserForSession(tx, session);
+    if (!user) {
+      return NextResponse.json(
+        { error: 'active user session required' },
+        { status: 401, headers: BIOMETRIC_NO_STORE_HEADERS },
+      );
+    }
+
+    let deletedCount = 0;
+    if (credentialId && !body?.all) {
+      deletedCount = Number(
+        await tx.$executeRaw`
+          DELETE FROM webauthn_credentials
+          WHERE id = ${credentialId}
+            AND user_id = ${user.id}::uuid
+            AND tenant_id = ${session.tenantId}::uuid
+        `,
+      );
+    } else {
+      deletedCount = Number(
+        await tx.$executeRaw`
+          DELETE FROM webauthn_credentials
+          WHERE user_id = ${user.id}::uuid
+            AND tenant_id = ${session.tenantId}::uuid
+        `,
+      );
+    }
+
+    return NextResponse.json(
+      { ok: true, deletedCount },
+      { headers: BIOMETRIC_NO_STORE_HEADERS },
+    );
+  });
+}
