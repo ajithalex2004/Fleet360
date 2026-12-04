@@ -92,7 +92,8 @@ function isStaticPwaAsset(pathname: string): boolean {
   return (
     pathname === '/manifest.json' ||
     /^\/manifest-[a-z0-9_-]+\.json$/i.test(pathname) ||
-    pathname === '/counter-sw.js'
+    pathname === '/counter-sw.js' ||
+    pathname === '/push-sw.js'
   );
 }
 
