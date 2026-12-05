@@ -3,45 +3,28 @@
 /**
  * Invisible global bridge mounted once in `GlobalDeferredWidgets`.
  *
- * When the app is opened inside `Fleet360-Driver.apk` or `Fleet360-Technician.apk`,
- * automatically reads `window.Fleet360Android.getFcmToken()` and listens for
- * `fleet360:fcm-token` refresh events to register the native device token under
- * `/api/push/devices` as soon as the user is signed in.
+ * Automatically enables push notifications from the user's very first Login
+ * or Signup across Android APKs (FCM via `Fleet360Android`) and Web / Mobile
+ * PWAs (Web Push VAPID via `/push-sw.js`) with zero manual setup required.
  */
 
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { usePermissions } from '@/contexts/PermissionContext';
-import { detectAppSurface, registerNativeFcmToken } from '@/lib/push/client';
+import { detectAppSurface } from '@/lib/push/client';
+import { startAutoEnableMobilePush } from '@/lib/push/auto-enable';
 
 export default function NativePushBridgeSync() {
   const { isAuthenticated, user } = usePermissions();
-  const lastRegisteredRef = useRef<string>('');
 
   useEffect(() => {
     if (!isAuthenticated || !user?.id || typeof window === 'undefined') return;
-
-    const syncToken = (rawToken: string | undefined, platform: 'ANDROID' | 'IOS' = 'ANDROID') => {
-      const token = rawToken?.trim() || '';
-      if (!token || token.length < 16) return;
-      const cacheKey = `${user.id}:${token}`;
-      if (lastRegisteredRef.current === cacheKey) return;
-      lastRegisteredRef.current = cacheKey;
-      void registerNativeFcmToken(token, {
-        platform,
-        appSurface: detectAppSurface(),
-      });
-    };
-
-    const bridge = (window as unknown as { Fleet360Android?: { getFcmToken?: () => string } }).Fleet360Android;
-    const initial = bridge?.getFcmToken?.();
-    if (initial) syncToken(initial, 'ANDROID');
-
-    const onFcmToken = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ token?: string; platform?: 'ANDROID' | 'IOS' }>).detail;
-      if (detail?.token) syncToken(detail.token, detail.platform ?? 'ANDROID');
-    };
-    window.addEventListener('fleet360:fcm-token', onFcmToken);
-    return () => window.removeEventListener('fleet360:fcm-token', onFcmToken);
+    return startAutoEnableMobilePush({
+      appSurface: detectAppSurface(),
+      technicianId:
+        typeof window !== 'undefined' && window.location.pathname.startsWith('/technician-app')
+          ? localStorage.getItem('fleet360_tech_id') || undefined
+          : undefined,
+    });
   }, [isAuthenticated, user?.id]);
 
   return null;

@@ -15,7 +15,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link';
 import {
   AlertTriangle,
-  Bell,
   Camera,
   CheckCircle2,
   Circle,
@@ -94,6 +93,10 @@ import {
   saveRememberedEmail,
   type BiometricCapability,
 } from '@/lib/auth/biometric-client';
+import {
+  resetAutoPushSessionCache,
+  startAutoEnableMobilePush,
+} from '@/lib/push/auto-enable';
 
 type BottomTab = 'jobs' | 'work' | 'sync' | 'profile';
 type JobFilter = 'active' | 'completed' | 'all';
@@ -199,16 +202,6 @@ export default function StandaloneTechnicianMobileApp() {
   const t = useMemo(() => getTechI18n(lang), [lang]);
   const dir = useMemo(() => getTechDir(lang), [lang]);
 
-  // Instant dispatch alert (WhatsApp + FCM / Web Push) status
-  const [pushStatus, setPushStatus] = useState<{
-    registeredCount: number;
-    whatsappConfigured: boolean;
-    fcmConfigured: boolean;
-    webPushConfigured: boolean;
-    vapidPublicKey: string | null;
-  } | null>(null);
-  const [enablingPush, setEnablingPush] = useState(false);
-
   // Biometric Sign-In (Android BiometricPrompt / WebAuthn Face ID & Touch ID)
   const [bioCap, setBioCap] = useState<BiometricCapability>({
     available: false,
@@ -295,177 +288,15 @@ export default function StandaloneTechnicianMobileApp() {
     }
   };
 
-  const loadPushStatus = useCallback(async () => {
-    try {
-      const q = selectedTechId ? `?technicianId=${encodeURIComponent(selectedTechId)}` : '';
-      const res = await fetch(`/api/service-tickets/technicians/push-token${q}`, { cache: 'no-store' });
-      if (!res.ok) return;
-      const json = await res.json();
-      if (json?.ok && json.channels) {
-        setPushStatus({
-          registeredCount: Number(json.registeredCount ?? 0),
-          whatsappConfigured: Boolean(json.channels.whatsappConfigured),
-          fcmConfigured: Boolean(json.channels.fcmConfigured),
-          webPushConfigured: Boolean(json.channels.webPushConfigured),
-          vapidPublicKey: typeof json.channels.vapidPublicKey === 'string' ? json.channels.vapidPublicKey : null,
-        });
-      }
-    } catch {
-      // Offline or unavailable
-    }
-  }, [selectedTechId]);
-
-  const registerFcmToken = useCallback(
-    async (fcmToken: string, platform: 'ANDROID' | 'IOS' = 'ANDROID') => {
-      if (!fcmToken || fcmToken.length < 16) return false;
-      const [techRes] = await Promise.all([
-        fetch('/api/service-tickets/technicians/push-token', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            technicianId: selectedTechId || undefined,
-            channel: 'FCM',
-            platform,
-            token: fcmToken,
-            deviceLabel: `Technician ${platform} App`,
-          }),
-        }),
-        fetch('/api/push/devices', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            channel: 'FCM',
-            platform,
-            appSurface: 'TECHNICIAN_APK',
-            token: fcmToken,
-            deviceLabel: `Technician ${platform} App`,
-          }),
-        }).catch(() => null),
-      ]);
-      try {
-        localStorage.setItem('fleet360_push_device_token', fcmToken);
-      } catch {
-        // ignore storage errors
-      }
-      if (techRes.ok) {
-        await loadPushStatus();
-        return true;
-      }
-      return false;
-    },
-    [selectedTechId, loadPushStatus],
-  );
-
-  // Listen for native Android APK FCM token injection and refresh push status
+  // Automatically enable Instant Dispatch Push Alerts (Native Android FCM + Browser Web Push)
+  // from first login/mount with zero manual toggle required.
   useEffect(() => {
-    if (!selectedTechId) return;
-    void loadPushStatus();
     if (typeof window === 'undefined') return;
-    const w = window as unknown as { Fleet360Android?: { getFcmToken?: () => string } };
-    const initialToken = w.Fleet360Android?.getFcmToken?.()?.trim();
-    if (initialToken) void registerFcmToken(initialToken, 'ANDROID');
-
-    const onFcmToken = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ token?: string; platform?: 'ANDROID' | 'IOS' }>).detail;
-      if (detail?.token) void registerFcmToken(detail.token, detail.platform ?? 'ANDROID');
-    };
-    window.addEventListener('fleet360:fcm-token', onFcmToken);
-    return () => window.removeEventListener('fleet360:fcm-token', onFcmToken);
-  }, [selectedTechId, loadPushStatus, registerFcmToken]);
-
-  const handleEnablePushAlerts = async () => {
-    if (typeof window === 'undefined') return;
-    setEnablingPush(true);
-    try {
-      // 1. Native Android APK FCM token bridge (when Firebase is bundled in APK)
-      const w = window as unknown as { Fleet360Android?: { getFcmToken?: () => string } };
-      const nativeToken = w.Fleet360Android?.getFcmToken?.()?.trim();
-      if (nativeToken) {
-        const saved = await registerFcmToken(nativeToken, 'ANDROID');
-        setBanner({
-          kind: saved ? 'ok' : 'err',
-          text: saved ? 'Android FCM push alerts registered for this device.' : 'Could not register Android FCM token.',
-        });
-        return;
-      }
-
-      // 2. Browser / PWA Web Push (VAPID)
-      if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
-        setBanner({ kind: 'warn', text: 'Push notifications are not supported on this browser.' });
-        return;
-      }
-      const perm = await Notification.requestPermission();
-      if (perm !== 'granted') {
-        setBanner({ kind: 'warn', text: 'Notification permission was denied in device settings.' });
-        return;
-      }
-      const vapidKey = pushStatus?.vapidPublicKey;
-      if (!vapidKey) {
-        setBanner({
-          kind: 'warn',
-          text: 'Browser permission granted — ask your administrator to configure VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY or FCM credentials for live push.',
-        });
-        return;
-      }
-      const pad = '='.repeat((4 - (vapidKey.length % 4)) % 4);
-      const b64 = (vapidKey + pad).replace(/-/g, '+').replace(/_/g, '/');
-      const raw = window.atob(b64);
-      const appServerKey = new Uint8Array(raw.length);
-      for (let i = 0; i < raw.length; i++) appServerKey[i] = raw.charCodeAt(i);
-
-      const reg = await navigator.serviceWorker.register('/push-sw.js', { scope: '/' });
-      await navigator.serviceWorker.ready;
-      const existingSub = await reg.pushManager.getSubscription();
-      const sub =
-        existingSub ??
-        (await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: appServerKey,
-        }));
-      const subJson = sub.toJSON();
-      const [res] = await Promise.all([
-        fetch('/api/service-tickets/technicians/push-token', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            technicianId: selectedTechId || undefined,
-            channel: 'WEB_PUSH',
-            subscription: { endpoint: subJson.endpoint, keys: subJson.keys },
-            deviceLabel: navigator.userAgent.slice(0, 120),
-          }),
-        }),
-        fetch('/api/push/devices', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            channel: 'WEB_PUSH',
-            platform: 'WEB',
-            appSurface: 'MOBILE_PWA',
-            subscription: { endpoint: subJson.endpoint, keys: subJson.keys },
-            deviceLabel: navigator.userAgent.slice(0, 120),
-          }),
-        }).catch(() => null),
-      ]);
-      if (subJson.endpoint) {
-        try {
-          localStorage.setItem('fleet360_push_device_token', subJson.endpoint);
-        } catch {
-          // ignore
-        }
-      }
-      if (!res.ok) {
-        const err = await res.json().catch(() => null);
-        setBanner({ kind: 'err', text: String(err?.error ?? 'Failed to register push subscription.') });
-        return;
-      }
-      await loadPushStatus();
-      setBanner({ kind: 'ok', text: 'Instant mobile push dispatch alerts enabled for this device.' });
-    } catch {
-      setBanner({ kind: 'err', text: 'Could not enable push alerts right now.' });
-    } finally {
-      setEnablingPush(false);
-    }
-  };
+    return startAutoEnableMobilePush({
+      appSurface: 'TECHNICIAN_APK',
+      technicianId: selectedTechId || undefined,
+    });
+  }, [selectedTechId]);
 
   // Restore saved preferences & IndexedDB queue on mount
   useEffect(() => {
@@ -1430,10 +1261,17 @@ export default function StandaloneTechnicianMobileApp() {
     }
 
     let cancelled = false;
-    const sendPassiveHeartbeat = async () => {
+    let lastSentMs = 0;
+    const postLiveCoords = async (coords: {
+      latitude: number;
+      longitude: number;
+      accuracyM?: number | null;
+      batteryPct?: number | null;
+    }) => {
       if (cancelled || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
-      const real = await readRealDeviceCoords();
-      if (!real || cancelled) return;
+      const now = Date.now();
+      if (now - lastSentMs < 15_000) return;
+      lastSentMs = now;
       try {
         const token = localStorage.getItem('fleet360_session_token');
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -1444,27 +1282,73 @@ export default function StandaloneTechnicianMobileApp() {
           headers,
           body: JSON.stringify({
             technicianId: selectedTechId,
-            latitude: real.latitude,
-            longitude: real.longitude,
-            accuracyM: real.accuracyM,
-            batteryPct: real.batteryPct,
+            latitude: coords.latitude,
+            longitude: coords.longitude,
+            accuracyM: coords.accuracyM,
+            batteryPct: coords.batteryPct,
           }),
         });
         if (res.ok && !cancelled) {
-          setLastGps({ lat: real.latitude, lng: real.longitude, at: new Date().toISOString() });
+          setLastGps({ lat: coords.latitude, lng: coords.longitude, at: new Date().toISOString() });
         }
       } catch {
-        // Silent — next 60s tick or native foreground service will retry
+        // Silent — next heartbeat tick or native foreground service will retry
       }
+    };
+
+    const sendPassiveHeartbeat = async () => {
+      if (cancelled || (typeof navigator !== 'undefined' && !navigator.onLine)) return;
+      const real = await readRealDeviceCoords();
+      if (!real || cancelled) return;
+      await postLiveCoords(real);
     };
 
     void sendPassiveHeartbeat();
     const timer = window.setInterval(() => {
       void sendPassiveHeartbeat();
-    }, 60_000);
+    }, 30_000);
+
+    let geoWatchId: number | null = null;
+    if (typeof navigator !== 'undefined' && 'geolocation' in navigator) {
+      try {
+        geoWatchId = navigator.geolocation.watchPosition(
+          (pos) => {
+            const { latitude, longitude, accuracy } = pos.coords;
+            if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
+            if (latitude === 0 && longitude === 0) return;
+            void postLiveCoords({
+              latitude,
+              longitude,
+              accuracyM: Number.isFinite(accuracy) ? Math.round(accuracy) : undefined,
+            });
+          },
+          () => {
+            // Silent — interval + native service continue
+          },
+          { enableHighAccuracy: true, maximumAge: 15_000, timeout: 20_000 },
+        );
+      } catch {
+        // ignore geolocation watcher errors
+      }
+    }
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        lastSentMs = 0;
+        void sendPassiveHeartbeat();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
     return () => {
       cancelled = true;
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (geoWatchId !== null && typeof navigator !== 'undefined' && 'geolocation' in navigator) {
+        try {
+          navigator.geolocation.clearWatch(geoWatchId);
+        } catch {}
+      }
     };
   }, [selectedTechId, technicians, readRealDeviceCoords]);
 
@@ -2360,27 +2244,13 @@ export default function StandaloneTechnicianMobileApp() {
             </div>
           )}
 
-          {/* ── TAB 4: PROFILE, GPS & LANGUAGE SETTINGS ─────────────────── */}
+          {/* ── TAB 4: PROFILE, DUTY STATUS, BIOMETRICS & LANGUAGE SETTINGS ── */}
           {tab === 'profile' && (
             <div className="space-y-4">
               <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-4">
                 <h2 className="text-sm font-bold flex items-center gap-1.5">
                   <User className="w-4 h-4 text-emerald-500" /> {t.profileTitle}
                 </h2>
-
-                <button
-                  type="button"
-                  disabled={!selectedTechId}
-                  onClick={() => void handleGpsHeartbeat()}
-                  className="w-full py-3 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
-                >
-                  <Radio className="w-4 h-4" /> {t.sendGpsPing}
-                </button>
-                {lastGps && (
-                  <p className="text-[11px] text-slate-500 text-center tabular-nums">
-                    GPS: {lastGps.lat.toFixed(5)}, {lastGps.lng.toFixed(5)} · {lastGps.at.slice(11, 19)} UTC
-                  </p>
-                )}
 
                 <div className="space-y-2">
                   <div className="text-xs font-semibold text-slate-500">{t.availabilityLabel}</div>
@@ -2400,41 +2270,11 @@ export default function StandaloneTechnicianMobileApp() {
                       </button>
                     ))}
                   </div>
-                </div>
-
-                <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
-                  <div className="text-xs font-semibold text-slate-500 flex items-center gap-1.5">
-                    <Bell className="w-3.5 h-3.5 text-emerald-500" /> Instant Dispatch Alerts (WhatsApp & Push)
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 text-[11px]">
-                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-2.5">
-                      <p className="text-[10px] uppercase font-bold text-slate-400">WhatsApp</p>
-                      <p className={`font-bold mt-0.5 ${activeTech?.mobile && pushStatus?.whatsappConfigured ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
-                        {activeTech?.mobile
-                          ? pushStatus?.whatsappConfigured
-                            ? `Active (${activeTech.mobile})`
-                            : `Phone saved (${activeTech.mobile})`
-                          : 'No mobile on profile'}
-                      </p>
-                    </div>
-                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 p-2.5">
-                      <p className="text-[10px] uppercase font-bold text-slate-400">Mobile Push</p>
-                      <p className={`font-bold mt-0.5 ${(pushStatus?.registeredCount ?? 0) > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500'}`}>
-                        {(pushStatus?.registeredCount ?? 0) > 0
-                          ? `${pushStatus?.registeredCount} device(s) active`
-                          : 'Not registered yet'}
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={enablingPush || !selectedTechId}
-                    onClick={() => void handleEnablePushAlerts()}
-                    className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5"
-                  >
-                    <Bell className="w-3.5 h-3.5" />
-                    {enablingPush ? 'Registering device…' : 'Enable Instant Push Alerts'}
-                  </button>
+                  {lastGps && (
+                    <p className="text-[11px] text-slate-500 tabular-nums pt-0.5">
+                      Live GPS active: {lastGps.lat.toFixed(5)}, {lastGps.lng.toFixed(5)} · {lastGps.at.slice(11, 19)} UTC
+                    </p>
+                  )}
                 </div>
 
                 {/* Biometric Sign-In (Fingerprint / Face ID) */}
@@ -2541,6 +2381,7 @@ export default function StandaloneTechnicianMobileApp() {
                           const w = window as unknown as { Fleet360Android?: { stopBackgroundService?: () => void } };
                           w.Fleet360Android?.stopBackgroundService?.();
                         } catch {}
+                        resetAutoPushSessionCache();
                         requestServerLogout();
                         clearClientSession();
                         window.location.assign('/login?next=%2Ftechnician-app&logout=true');

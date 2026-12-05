@@ -29,7 +29,6 @@ import {
   Circle,
   Plus,
   QrCode,
-  Radio,
   GanttChartSquare,
   Clock,
   X,
@@ -316,27 +315,39 @@ export default function TechnicianFieldAppPage() {
     };
   };
 
-  const handleSendGpsHeartbeat = async () => {
-    if (!selectedTechId) return;
-    const coords = await captureCoords(selectedVisit?.siteLat, selectedVisit?.siteLng);
-    const res = await fetch('/api/service-tickets/technicians/location', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        technicianId: selectedTechId,
-        latitude: coords.latitude,
-        longitude: coords.longitude,
-        accuracyM: coords.accuracyM,
-        batteryPct: 88,
-      }),
-    });
-    if (res.ok) {
-      setBanner({
-        kind: 'success',
-        text: `Live GPS ping sent (${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)}). Visible on Dispatch Map.`,
-      });
-    }
-  };
+  // Automatic live GPS heartbeat by default once signed in and technician profile is active
+  useEffect(() => {
+    if (!selectedTechId || typeof window === 'undefined' || !('geolocation' in navigator)) return;
+    let cancelled = false;
+    const sendPassiveGps = () => {
+      if (cancelled || !navigator.onLine) return;
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          if (cancelled) return;
+          const { latitude, longitude, accuracy } = pos.coords;
+          if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || (latitude === 0 && longitude === 0)) return;
+          void fetch('/api/service-tickets/technicians/location', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              technicianId: selectedTechId,
+              latitude,
+              longitude,
+              accuracyM: Math.round(accuracy || 15),
+            }),
+          }).catch(() => undefined);
+        },
+        () => undefined,
+        { enableHighAccuracy: true, timeout: 6000, maximumAge: 15000 },
+      );
+    };
+    sendPassiveGps();
+    const timer = window.setInterval(sendPassiveGps, 30_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [selectedTechId]);
 
   const runTransition = async (
     visit: FsmWorkVisit,
@@ -628,14 +639,6 @@ export default function TechnicianFieldAppPage() {
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void handleSendGpsHeartbeat()}
-            disabled={!selectedTechId}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-semibold"
-          >
-            <Radio className="w-3.5 h-3.5" /> Send Live GPS Ping
-          </button>
           <button
             type="button"
             onClick={() => void loadVisits()}
