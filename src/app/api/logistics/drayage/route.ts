@@ -4,6 +4,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { withTenantRls } from '@/lib/rls';
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { logAudit } from '@/lib/audit';
+import {
+  COMPLETED_JOB_LOCK_MESSAGE,
+  formatCompletedJobAuditNote,
+  isDriverJobCompleted,
+  isTenantAdminOverrideRole,
+  validateCompletedJobEditReason,
+} from '@/lib/auth/completed-job-lock';
 import crypto from 'crypto';
 import {
   getDrayageWorkspaceData,
@@ -56,6 +64,14 @@ import {
 } from '@/lib/logistics/drayage-observability';
 
 let drayageSchemaEnsured = false;
+
+class DrayageActionError extends Error {
+  status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
 
 function filterWorkspaceByScope(data: Record<string, unknown>, scope: string): Record<string, unknown> {
   switch (scope) {
@@ -268,6 +284,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: authz.error }, { status: authz.status });
   }
   const { tenantId, userId } = authz;
+  const callerRole = authz.role || req.headers.get('x-user-role') || '';
 
   if (!drayageSchemaEnsured) {
     await ensureDrayageSchema(prisma).catch(() => {});
@@ -342,11 +359,54 @@ export async function POST(req: NextRequest) {
         }
 
         case 'edit_job':
-        case 'update_job': {
+        case 'update_job':
+        case 'admin_edit_completed_job': {
           const jobId = String(body.jobId ?? '').trim();
           if (!jobId) {
-            throw new Error('jobId is required to edit a job');
+            throw new DrayageActionError('jobId is required to edit a job', 400);
           }
+
+          const existingRows = await tx
+            .$queryRawUnsafe<
+              Array<{
+                job_code: string | null;
+                status: string | null;
+                container_number: string | null;
+                token_number: string | null;
+                rate_amount_aed: number | null;
+                driver_allowance_aed: number | null;
+                warehouse_name: string | null;
+                terminal_name: string | null;
+                notes: string | null;
+              }>
+            >(
+              `SELECT job_code, status, container_number, token_number, rate_amount_aed,
+                      driver_allowance_aed, warehouse_name, terminal_name, notes
+                 FROM logistics_drayage_jobs
+                WHERE id = $1 AND tenant_id = $2
+                LIMIT 1`,
+              jobId,
+              tenantId,
+            )
+            .catch(() => []);
+          const existingJob = existingRows[0];
+          const isCompletedRecord = Boolean(
+            existingJob && isDriverJobCompleted(existingJob.status),
+          );
+          let completedOverrideReason: string | null = null;
+          if (isCompletedRecord || action === 'admin_edit_completed_job') {
+            if (!isTenantAdminOverrideRole(callerRole)) {
+              throw new DrayageActionError(COMPLETED_JOB_LOCK_MESSAGE, 403);
+            }
+            const reasonCheck = validateCompletedJobEditReason(
+              body.editReason ?? body.completedJobEditReason,
+            );
+            if (!reasonCheck.ok) {
+              throw new DrayageActionError(reasonCheck.error, 400);
+            }
+            completedOverrideReason = reasonCheck.reason;
+          }
+
           const detailsRes = await updateDrayageJobDetails(tx, {
             tenantId,
             jobId,
@@ -397,20 +457,93 @@ export async function POST(req: NextRequest) {
             notes: body.notes !== undefined ? (body.notes ? String(body.notes) : null) : undefined,
             actor: dispatcherActor,
           });
-          if (body.status && typeof body.status === 'string' && body.status.trim() !== '') {
+          const requestedStatus =
+            body.status && typeof body.status === 'string' ? body.status.trim() : '';
+          if (requestedStatus) {
             await updateDrayageJobExecutionStatus(tx, {
               tenantId,
               jobId,
-              status: body.status.trim(),
+              status: requestedStatus,
               placementLocation: body.placementLocation ?? undefined,
               detachTrailer: body.detachTrailer !== undefined ? Boolean(body.detachTrailer) : undefined,
               etcTime: body.etcTime || body.etc || undefined,
-              notes: body.statusNotes ? String(body.statusNotes) : 'Updated by Operations Team via Edit Job',
+              notes: completedOverrideReason
+                ? `Tenant Admin override: ${completedOverrideReason}`
+                : body.statusNotes
+                ? String(body.statusNotes)
+                : 'Updated by Operations Team via Edit Job',
               actor: dispatcherActor,
               operatorOverride: true,
             });
           }
-          return detailsRes;
+
+          if (completedOverrideReason) {
+            const changedFields: string[] = [];
+            if (requestedStatus && requestedStatus !== existingJob?.status) {
+              changedFields.push(`status (${existingJob?.status ?? 'COMPLETED'} → ${requestedStatus})`);
+            }
+            if (
+              body.containerNumber !== undefined &&
+              String(body.containerNumber).trim().toUpperCase() !== (existingJob?.container_number ?? '')
+            ) {
+              changedFields.push('containerNumber');
+            }
+            if (
+              body.tokenNumber !== undefined &&
+              String(body.tokenNumber ?? '').trim().toUpperCase() !== (existingJob?.token_number ?? '')
+            ) {
+              changedFields.push('tokenNumber');
+            }
+            if (
+              body.rateAmountAed !== undefined &&
+              Number(body.rateAmountAed) !== Number(existingJob?.rate_amount_aed ?? 0)
+            ) {
+              changedFields.push(
+                `rateAmountAed (${Number(existingJob?.rate_amount_aed ?? 0)} → ${Number(body.rateAmountAed)})`,
+              );
+            }
+            if (
+              body.driverAllowanceAed !== undefined &&
+              Number(body.driverAllowanceAed) !== Number(existingJob?.driver_allowance_aed ?? 0)
+            ) {
+              changedFields.push(
+                `driverAllowanceAed (${Number(existingJob?.driver_allowance_aed ?? 0)} → ${Number(body.driverAllowanceAed)})`,
+              );
+            }
+            if (body.notes !== undefined && String(body.notes ?? '') !== String(existingJob?.notes ?? '')) {
+              changedFields.push('notes');
+            }
+            const isReopen = Boolean(requestedStatus && !isDriverJobCompleted(requestedStatus));
+            const auditNote = formatCompletedJobAuditNote({
+              actionLabel: isReopen ? 'REOPENED COMPLETED DRAYAGE JOB' : 'EDITED COMPLETED DRAYAGE JOB',
+              editReason: completedOverrideReason,
+              changedFields,
+            });
+            const jobCodeForLog = existingJob?.job_code || jobId;
+            await recordDrayageStatusLog(tx, {
+              tenantId,
+              jobId,
+              jobCode: jobCodeForLog,
+              status: isReopen ? 'ADMIN_REOPENED' : 'ADMIN_COMPLETED_EDIT',
+              notes: auditNote,
+              actor: `${dispatcherActor} (${callerRole || 'TENANT_ADMIN'})`,
+            });
+            void logAudit({
+              tenantId,
+              userId: userId ?? undefined,
+              userRole: callerRole || undefined,
+              entityType: 'LogisticsDrayageJob',
+              entityId: jobId,
+              entityName: jobCodeForLog,
+              action: isReopen ? 'REOPEN' : 'UPDATE',
+              details: auditNote,
+            });
+          }
+
+          return {
+            ...detailsRes,
+            adminOverrideAuditLogged: Boolean(completedOverrideReason),
+          };
         }
 
         case 'change_return_terminal': {
@@ -1680,6 +1813,7 @@ export async function POST(req: NextRequest) {
       },
     });
   } catch (error) {
+    const httpStatus = error instanceof DrayageActionError ? error.status : 400;
     const totalMs = performance.now() - t0;
     recordDrayageApiMetric({
       tenantId,
@@ -1687,14 +1821,14 @@ export async function POST(req: NextRequest) {
       method: 'POST',
       actionOrScope: action,
       durationMs: totalMs,
-      status: 400,
+      status: httpStatus,
       cacheStatus: 'MUTATION',
       errorMessage: error instanceof Error ? error.message : 'Operation failed',
     });
     console.error('[api/logistics/drayage POST]', error);
     return NextResponse.json(
       { error: error instanceof Error ? error.message : 'Operation failed' },
-      { status: 400 },
+      { status: httpStatus },
     );
   }
 }

@@ -2633,6 +2633,8 @@ export async function getDrayageWorkspaceData(db: DrayageDbClient, tenantId: str
     'DO_REVALIDATED',
     'JOB_EDITED',
     'RETURN_TERMINAL_CHANGED',
+    'ADMIN_COMPLETED_EDIT',
+    'ADMIN_REOPENED',
   ]);
   const SYSTEM_DISPATCHER_ACTORS = new Set([
     'customer alert engine (whatsapp + email)',
