@@ -1759,6 +1759,7 @@ export async function getDrayageWorkspaceData(db: DrayageDbClient, tenantId: str
     automationConfig,
     dispatcherUserRows,
     latestPingRows,
+    activeShiftRows,
   ] = await Promise.all([
     cachedMaster
       ? Promise.resolve(cachedMaster.terminalRows)
@@ -1921,6 +1922,13 @@ export async function getDrayageWorkspaceData(db: DrayageDbClient, tenantId: str
             AND EXTRACT(SECOND FROM occurred_at) = 0
           )
         ORDER BY vehicle_id, occurred_at DESC`,
+      tenantId,
+    ).catch(() => []),
+    db.$queryRawUnsafe<Array<{ driver_id: string | null; vehicle_id: string | null }>>(
+      `SELECT driver_id::text AS driver_id, vehicle_id::text AS vehicle_id
+         FROM driver_shifts
+        WHERE tenant_id = $1
+          AND status = 'ACTIVE'`,
       tenantId,
     ).catch(() => []),
   ]);
@@ -2372,6 +2380,13 @@ export async function getDrayageWorkspaceData(db: DrayageDbClient, tenantId: str
     }
   }
 
+  const activeShiftVehicleIds = new Set(
+    activeShiftRows.filter((s) => s.vehicle_id).map((s) => String(s.vehicle_id)),
+  );
+  const activeShiftDriverIds = new Set(
+    activeShiftRows.filter((s) => s.driver_id).map((s) => String(s.driver_id)),
+  );
+
   const vehicles: MappedFleetVehicle[] = rawVehicles.map((v: Record<string, unknown>, idx: number) => {
     const id = String(v.id);
     const activeJob = activeJobByVehicle.get(id);
@@ -2387,7 +2402,11 @@ export async function getDrayageWorkspaceData(db: DrayageDbClient, tenantId: str
         ? { lat: activeJob.currentLat!, lng: activeJob.currentLng! }
         : null);
     const latestVehiclePing = latestPingByVehicleId.get(id);
-    const isDriverLoggedIn = Boolean(latestVehiclePing?.isRecent);
+    const isDriverLoggedIn = Boolean(
+      latestVehiclePing?.isRecent ||
+        activeShiftVehicleIds.has(id) ||
+        (resolvedDriverId && activeShiftDriverIds.has(resolvedDriverId)),
+    );
     const gpsStatus: 'MOVING' | 'IDLE' | 'SWITCHED_OFF' = isDriverLoggedIn
       ? (latestVehiclePing?.speedKmh ?? 0) >= 3.5
         ? 'MOVING'
@@ -5771,6 +5790,199 @@ export async function recordDrayageDriverLocationPing(
   };
 }
 
+/**
+ * Mark a Driver as immediately Online from the exact moment of login
+ * (password login, biometric login, or vehicle check-in).
+ *
+ * Opens or refreshes an ACTIVE `driver_shifts` row so Telematics & Dispatch
+ * immediately show the driver as Online (never Switched Off) even before the
+ * handset finishes acquiring a satellite GPS fix, and also records an initial
+ * GPS heartbeat ping when real coordinates are available.
+ */
+export async function recordDrayageDriverLogin(
+  db: DrayageDbClient,
+  args: {
+    tenantId: string;
+    driverId?: string | null;
+    driverName?: string | null;
+    vehicleId?: string | null;
+    vehiclePlate?: string | null;
+    latitude?: number | null;
+    longitude?: number | null;
+    speedKmh?: number | null;
+    heading?: number | null;
+  },
+) {
+  await ensureDrayageSchema(db);
+  const cleanDriverId = args.driverId ? String(args.driverId).trim() : '';
+  const cleanVehicleId = args.vehicleId ? String(args.vehicleId).trim() : '';
+  const cleanVehiclePlate = args.vehiclePlate ? String(args.vehiclePlate).trim() : '';
+
+  const vehicleIdSet = new Set<string>();
+  if (cleanVehicleId) vehicleIdSet.add(cleanVehicleId);
+
+  if (cleanDriverId) {
+    // Look up driver's assigned_vehicle_id from `drivers`
+    const driverRows = await db
+      .$queryRawUnsafe<Array<{ assigned_vehicle_id: string | null }>>(
+        `SELECT assigned_vehicle_id::text AS assigned_vehicle_id
+           FROM drivers
+          WHERE tenant_id::text = $1
+            AND deleted_at IS NULL
+            AND (id::text = $2 OR user_id::text = $2)
+          LIMIT 1`,
+        args.tenantId,
+        cleanDriverId,
+      )
+      .catch(() => []);
+    if (driverRows[0]?.assigned_vehicle_id) {
+      vehicleIdSet.add(String(driverRows[0].assigned_vehicle_id));
+    }
+
+    // Also resolve vehicle from any active drayage job assigned to this driver
+    const jobVehicles = await db
+      .$queryRawUnsafe<Array<{ assigned_vehicle_id: string | null }>>(
+        `SELECT assigned_vehicle_id::text AS assigned_vehicle_id
+           FROM logistics_drayage_jobs
+          WHERE tenant_id = $1
+            AND assigned_driver_id = $2
+            AND assigned_vehicle_id IS NOT NULL
+            AND UPPER(COALESCE(status, '')) NOT IN ('COMPLETED', 'CANCELLED', 'CLOSED', 'EMPTY_DEPOSITED')
+          ORDER BY updated_at DESC
+          LIMIT 3`,
+        args.tenantId,
+        cleanDriverId,
+      )
+      .catch(() => []);
+    for (const jv of jobVehicles) {
+      if (jv.assigned_vehicle_id) vehicleIdSet.add(String(jv.assigned_vehicle_id));
+    }
+  }
+
+  if (cleanVehicleId || cleanVehiclePlate || cleanDriverId) {
+    const matchedVehicles = await db
+      .$queryRawUnsafe<Array<{ id: string }>>(
+        `SELECT id::text AS id
+           FROM vehicles
+          WHERE tenant_id::text = $1
+            AND deleted_at IS NULL
+            AND (
+              ($2 <> '' AND id::text = $2)
+              OR ($3 <> '' AND (
+                UPPER(COALESCE(license_plate, '')) = UPPER($3)
+                OR UPPER(COALESCE(plate_number, '')) = UPPER($3)
+                OR UPPER(COALESCE(vehicle_code, '')) = UPPER($3)
+                OR UPPER(COALESCE(registration_no, '')) = UPPER($3)
+              ))
+              OR ($4 <> '' AND assigned_driver_id::text = $4)
+            )
+          LIMIT 5`,
+        args.tenantId,
+        cleanVehicleId,
+        cleanVehiclePlate,
+        cleanDriverId,
+      )
+      .catch(() => []);
+    for (const v of matchedVehicles) {
+      if (v.id) vehicleIdSet.add(String(v.id));
+    }
+  }
+
+  const primaryVehicleId = cleanVehicleId || [...vehicleIdSet][0] || null;
+
+  // Ensure an ACTIVE shift row exists so Telematics & Dispatch immediately show Online
+  if (cleanDriverId) {
+    const existingShifts = await db
+      .$queryRawUnsafe<Array<{ id: string; vehicle_id: string | null }>>(
+        `SELECT id, vehicle_id
+           FROM driver_shifts
+          WHERE tenant_id = $1
+            AND driver_id = $2
+            AND status = 'ACTIVE'
+          ORDER BY start_time DESC
+          LIMIT 1`,
+        args.tenantId,
+        cleanDriverId,
+      )
+      .catch(() => []);
+
+    if (existingShifts[0]) {
+      if (primaryVehicleId && existingShifts[0].vehicle_id !== primaryVehicleId) {
+        await db
+          .$executeRawUnsafe(
+            `UPDATE driver_shifts
+                SET vehicle_id = $3
+              WHERE id = $1 AND tenant_id = $2`,
+            existingShifts[0].id,
+            args.tenantId,
+            primaryVehicleId,
+          )
+          .catch(() => {});
+      }
+    } else {
+      await db
+        .$executeRawUnsafe(
+          `INSERT INTO driver_shifts (
+             id, tenant_id, driver_id, shift_date, start_time, status, vehicle_id, notes
+           ) VALUES ($1, $2, $3, NOW(), NOW(), 'ACTIVE', $4, 'Auto-started on driver login')`,
+          crypto.randomUUID(),
+          args.tenantId,
+          cleanDriverId,
+          primaryVehicleId,
+        )
+        .catch(() => {});
+    }
+
+    // Ensure driver status is ACTIVE (online) rather than OFF_DUTY / OFFLINE
+    await db
+      .$executeRawUnsafe(
+        `UPDATE drivers
+            SET status = 'ACTIVE'
+          WHERE tenant_id::text = $1
+            AND deleted_at IS NULL
+            AND (id::text = $2 OR user_id::text = $2)
+            AND UPPER(COALESCE(status, '')) IN ('', 'OFF_DUTY', 'OFFLINE', 'INACTIVE')`,
+        args.tenantId,
+        cleanDriverId,
+      )
+      .catch(() => {});
+  }
+
+  // If valid live coordinates were supplied at login, immediately write the first GPS heartbeat
+  const rawLat = args.latitude != null ? Number(args.latitude) : NaN;
+  const rawLng = args.longitude != null ? Number(args.longitude) : NaN;
+  const isDummyDubai =
+    !Number.isNaN(rawLat) &&
+    !Number.isNaN(rawLng) &&
+    Math.abs(rawLat - 25.2048) < 0.0005 &&
+    Math.abs(rawLng - 55.2708) < 0.0005;
+
+  if (!Number.isNaN(rawLat) && !Number.isNaN(rawLng) && (rawLat !== 0 || rawLng !== 0) && !isDummyDubai) {
+    await recordDrayageDriverLocationPing(db, {
+      tenantId: args.tenantId,
+      jobId: 'LOGIN_PING',
+      latitude: rawLat,
+      longitude: rawLng,
+      speedKmh: args.speedKmh ?? 0,
+      heading: args.heading ?? 0,
+      actor: args.driverName || 'Driver Login',
+      driverId: cleanDriverId || null,
+      driverName: args.driverName || null,
+      vehicleId: primaryVehicleId,
+      vehiclePlate: cleanVehiclePlate || null,
+    }).catch(() => {});
+  }
+
+  return {
+    ok: true,
+    online: true,
+    driverId: cleanDriverId || null,
+    vehicleId: primaryVehicleId,
+    onlineVehiclesCount: vehicleIdSet.size,
+    onlineAt: new Date().toISOString(),
+  };
+}
+
 export async function recordDrayageDriverLogout(
   db: DrayageDbClient,
   args: {
@@ -5835,8 +6047,7 @@ export async function recordDrayageDriverLogout(
       .$executeRawUnsafe(
         `UPDATE driver_shifts
             SET status = 'COMPLETED',
-                ended_at = NOW(),
-                updated_at = NOW()
+                end_time = NOW()
           WHERE tenant_id = $1
             AND vehicle_id = $2
             AND status = 'ACTIVE'`,
@@ -5851,8 +6062,7 @@ export async function recordDrayageDriverLogout(
       .$executeRawUnsafe(
         `UPDATE driver_shifts
             SET status = 'COMPLETED',
-                ended_at = NOW(),
-                updated_at = NOW()
+                end_time = NOW()
           WHERE tenant_id = $1
             AND driver_id = $2
             AND status = 'ACTIVE'`,

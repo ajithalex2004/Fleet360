@@ -11,10 +11,14 @@ export const dynamic = 'force-dynamic';
  */
 
 import { NextRequest, NextResponse } from 'next/server';
+import { prisma } from '@/lib/prisma';
+import { withTenantRls } from '@/lib/rls';
 import { requireAuthorizedTenant } from '@/lib/tenant-context';
 import { logAudit } from '@/lib/audit';
 import { captureException } from '@/lib/sentry';
 import { photoFilesFrom, saveTicketPhotos } from '@/lib/service-tickets/photos';
+import { assertFsmJobEditable } from '@/lib/service-tickets/completed-job-guard';
+import { WorkforceError } from '@/lib/service-tickets/workforce-db';
 
 export const runtime = 'nodejs';
 
@@ -24,7 +28,20 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
   const authz = requireAuthorizedTenant({ headers: req.headers, nextUrl: req.nextUrl });
   if (!authz.ok) return NextResponse.json({ error: authz.error }, { status: authz.status });
   const { tenantId, userId } = authz;
+  const platformRole = authz.role || req.headers.get('x-user-role') || '';
   const { id } = await params;
+
+  try {
+    await withTenantRls(prisma, tenantId, (tx) =>
+      assertFsmJobEditable(tx, tenantId, { ticketId: id, platformRole }),
+    );
+  } catch (err) {
+    if (err instanceof WorkforceError) {
+      return NextResponse.json({ ok: false, error: err.message }, { status: err.status });
+    }
+    captureException(err, { context: 'service-tickets.attachments.guard' });
+    return NextResponse.json({ ok: false, error: 'Failed to verify job edit permissions.' }, { status: 500 });
+  }
 
   let form: FormData;
   try { form = await req.formData(); } catch { return NextResponse.json({ ok: false, error: 'Expected multipart form data' }, { status: 400 }); }

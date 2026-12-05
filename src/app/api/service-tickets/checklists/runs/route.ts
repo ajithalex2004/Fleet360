@@ -13,6 +13,7 @@ import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenan
 import { withAuditedAction } from '@/lib/audited-action';
 import { captureException } from '@/lib/sentry';
 import { WorkforceError } from '@/lib/service-tickets/workforce-db';
+import { assertFsmJobEditable } from '@/lib/service-tickets/completed-job-guard';
 import { listChecklistRuns, saveChecklistRun } from '@/lib/service-tickets/dispatch-db';
 
 export const runtime = 'nodejs';
@@ -43,6 +44,7 @@ async function handleSave(req: NextRequest) {
   const authz = requireAuthorizedTenant({ headers: req.headers, nextUrl: req.nextUrl });
   if (!authz.ok) return NextResponse.json({ error: authz.error }, { status: authz.status });
   const { tenantId } = authz;
+  const platformRole = authz.role || req.headers.get('x-user-role') || '';
 
   let body: Record<string, unknown>;
   try {
@@ -53,6 +55,12 @@ async function handleSave(req: NextRequest) {
 
   return withTenantRls(prisma, tenantId, async (tx) => {
     try {
+      await assertFsmJobEditable(tx, tenantId, {
+        checklistRunId: body.id,
+        visitId: body.visitId,
+        ticketId: body.ticketId,
+        platformRole,
+      });
       const run = await saveChecklistRun(tx, tenantId, body);
       return NextResponse.json({ ok: true, run }, { status: body.id ? 200 : 201 });
     } catch (err) {

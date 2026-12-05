@@ -18,7 +18,7 @@ import { residencyClaimForTenant } from '@/lib/db-router';
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 import { getDriverTenantContext } from '@/lib/driver-session';
 import { matchDriverProfileForUser } from '@/lib/drivers/driver-login-user';
-import { recordDrayageDriverLocationPing } from '@/lib/logistics/drayage-domain';
+import { recordDrayageDriverLocationPing, recordDrayageDriverLogin } from '@/lib/logistics/drayage-domain';
 import { emitDrayageEvent } from '@/lib/logistics/drayage-events';
 
 const VEHICLE_SELECT = {
@@ -295,6 +295,15 @@ export async function POST(req: NextRequest) {
           effectiveLng = Number(recentRealRows[0].lng);
         }
       }
+
+      // Immediately ensure an ACTIVE driver shift bound to this vehicle so Telematics & Dispatch show Online
+      await recordDrayageDriverLogin(prisma, {
+        tenantId,
+        driverId: driver.id,
+        driverName: displayName(driver),
+        vehicleId: vehicle.id,
+        vehiclePlate: effectivePlate(vehicle),
+      }).catch(() => {});
 
       if (!Number.isNaN(effectiveLat) && !Number.isNaN(effectiveLng) && (effectiveLat !== 0 || effectiveLng !== 0)) {
         await recordDrayageDriverLocationPing(prisma, {

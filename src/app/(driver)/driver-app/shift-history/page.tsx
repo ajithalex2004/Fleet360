@@ -16,8 +16,8 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
 import { BackButton } from '@/components/driver-app/BackButton';
+import { formatAbuDhabiDate, formatAbuDhabiDateTime, formatAbuDhabiTime } from '@/lib/time/abu-dhabi';
 
 interface ShiftSummary {
   id: string;
@@ -68,7 +68,6 @@ function formatMinor(minor: number, currency: string): string {
 }
 
 export default function ShiftHistoryPage() {
-  const router = useRouter();
   const [shifts, setShifts] = useState<ShiftSummary[] | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [details, setDetails] = useState<Record<string, ShiftDetail | null>>({});
@@ -157,16 +156,16 @@ export default function ShiftHistoryPage() {
               >
                 <div>
                   <div className="text-[11px] uppercase tracking-wider text-slate-400">
-                    {new Date(s.startedAt).toLocaleDateString(undefined, {
+                    {formatAbuDhabiDate(s.startedAt, 'en-GB', {
                       weekday: 'short', day: 'numeric', month: 'short',
                     })}
                   </div>
                   <div className="mt-0.5 text-sm font-semibold text-white">
-                    {new Date(s.startedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    {formatAbuDhabiTime(s.startedAt, { includeLabel: false })}
                     {' – '}
                     {s.endedAt
-                      ? new Date(s.endedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                      : '—'}
+                      ? formatAbuDhabiTime(s.endedAt)
+                      : 'Active (UTC+4:00)'}
                     <span className="ml-2 text-xs text-slate-500">
                       ({formatDuration(s.startedAt, s.endedAt)})
                     </span>
@@ -241,7 +240,7 @@ export default function ShiftHistoryPage() {
                                   {f.locationName && <span className="text-slate-500"> · {f.locationName}</span>}
                                 </span>
                                 <span className="text-[10px] text-slate-500">
-                                  {new Date(f.filledAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
+                                  {formatAbuDhabiDateTime(f.filledAt)}
                                 </span>
                               </li>
                             ))}
@@ -263,7 +262,7 @@ export default function ShiftHistoryPage() {
                                   {e.description && <span className="text-slate-500"> · {e.description}</span>}
                                 </span>
                                 <span className="text-[10px] text-slate-500">
-                                  {new Date(e.incurredAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
+                                  {formatAbuDhabiDateTime(e.incurredAt)}
                                 </span>
                               </li>
                             ))}

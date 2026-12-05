@@ -27,6 +27,7 @@ import {
   resetAutoPushSessionCache,
   triggerAutoEnableMobilePushOnce,
 } from '@/lib/push/auto-enable';
+import { formatAbuDhabiTime } from '@/lib/time/abu-dhabi';
 import {
   authenticateWithBiometric,
   detectBiometricCapability,
@@ -790,7 +791,7 @@ export default function DriverAppLauncher() {
 
             if (pingRes.ok) {
               setPingsSent((prev) => prev + 1);
-              setLastPingTime(new Date().toLocaleTimeString());
+              setLastPingTime(formatAbuDhabiTime(new Date(), { includeSeconds: true }));
             } else {
               const pingErr = await parseJsonSafely(pingRes);
               if (pingErr?.error) setGpsError(pingErr.error);
@@ -1104,18 +1105,29 @@ export default function DriverAppLauncher() {
         window.dispatchEvent(new Event('fleet360_vehicle_changed'));
       }
 
+      // Immediately signal DRIVER_LOGIN (so server shows Online from login time) + live GPS ping
+      const bioToken =
+        data.driverSessionToken ||
+        data.sessionToken ||
+        (typeof window !== 'undefined' ? localStorage.getItem('fleet360_session_token') : null);
+      const bioPingHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (bioToken) bioPingHeaders['Authorization'] = `Bearer ${bioToken}`;
+      void fetch(getApiEndpoint('/api/driver/jobs/DRIVER_TELEMETRY/status'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: bioPingHeaders,
+        body: JSON.stringify({
+          action: 'DRIVER_LOGIN',
+          driverName: displayName,
+        }),
+      }).catch(() => {});
+
       void captureImmediateLoginCoords().then((coords) => {
         if (!coords) return;
-        const activeToken =
-          data.driverSessionToken ||
-          data.sessionToken ||
-          (typeof window !== 'undefined' ? localStorage.getItem('fleet360_session_token') : null);
-        const pingHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (activeToken) pingHeaders['Authorization'] = `Bearer ${activeToken}`;
         void fetch(getApiEndpoint('/api/driver/jobs/DRIVER_TELEMETRY/status'), {
           method: 'POST',
           credentials: 'include',
-          headers: pingHeaders,
+          headers: bioPingHeaders,
           body: JSON.stringify({
             action: 'LOCATION_PING',
             latitude: coords.lat,
@@ -1246,19 +1258,29 @@ export default function DriverAppLauncher() {
         });
       }
 
-      // Immediately send login GPS coordinates to the server upon password login
+      // Immediately signal DRIVER_LOGIN (so server shows Online from login time) + live GPS ping
+      const pwdToken =
+        data?.driverSessionToken ||
+        data?.sessionToken ||
+        (typeof window !== 'undefined' ? localStorage.getItem('fleet360_session_token') : null);
+      const pwdPingHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (pwdToken) pwdPingHeaders['Authorization'] = `Bearer ${pwdToken}`;
+      void fetch(getApiEndpoint('/api/driver/jobs/DRIVER_TELEMETRY/status'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: pwdPingHeaders,
+        body: JSON.stringify({
+          action: 'DRIVER_LOGIN',
+          driverName: displayName,
+        }),
+      }).catch(() => {});
+
       void captureImmediateLoginCoords().then((coords) => {
         if (!coords) return;
-        const activeToken =
-          data?.driverSessionToken ||
-          data?.sessionToken ||
-          (typeof window !== 'undefined' ? localStorage.getItem('fleet360_session_token') : null);
-        const pingHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (activeToken) pingHeaders['Authorization'] = `Bearer ${activeToken}`;
         void fetch(getApiEndpoint('/api/driver/jobs/DRIVER_TELEMETRY/status'), {
           method: 'POST',
           credentials: 'include',
-          headers: pingHeaders,
+          headers: pwdPingHeaders,
           body: JSON.stringify({
             action: 'LOCATION_PING',
             latitude: coords.lat,

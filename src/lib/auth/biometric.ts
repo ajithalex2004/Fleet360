@@ -16,7 +16,7 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { withPlatformAdmin, type TxClient } from '@/lib/rls';
+import { withPlatformAdmin, withTenantRls, type TxClient } from '@/lib/rls';
 import { signSession } from '@/lib/tenant-session';
 import { signJwtForBackend } from '@/lib/auth/jwt';
 import { residencySessionClaim } from '@/lib/data-residency';
@@ -24,6 +24,7 @@ import { getEffectiveRole } from '@/lib/permissions/effective-role';
 import { effectivePermissions } from '@/lib/authz/session-permissions';
 import { tenantModulesFor } from '@/lib/module-policies';
 import { matchDriverProfileForUser } from '@/lib/drivers/driver-login-user';
+import { recordDrayageDriverLogin } from '@/lib/logistics/drayage-domain';
 import { logAudit } from '@/lib/audit';
 import {
   getVerifiedRequestSessionDurable,
@@ -517,6 +518,17 @@ export async function issueFullBiometricSessionResponse(
         ttlMs: 24 * 60 * 60 * 1000,
         ...residencyClaims,
       });
+
+      // Immediately mark Driver as Online from the time of biometric login
+      const driverDisplayName =
+        [user.firstName, user.lastName].filter(Boolean).join(' ') || user.username || user.email;
+      await withTenantRls(prisma, userTenant.tenantId, (tx) =>
+        recordDrayageDriverLogin(tx, {
+          tenantId: userTenant.tenantId,
+          driverId: linkedDriverId,
+          driverName: driverDisplayName,
+        }),
+      ).catch(() => {});
     }
   } catch {
     // Non-fatal if driver lookup fails

@@ -4,6 +4,7 @@
  */
 
 import { CHECKLIST_ITEM_TYPES, type ChecklistItemDef, type ChecklistItemType } from './dispatch';
+import { formatAbuDhabiDateTime } from '@/lib/time/abu-dhabi';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
@@ -153,7 +154,7 @@ export function buildFsrEmailContent(input: {
 }): { subject: string; text: string; html: string } {
   const subject = `Field Service Report ${input.reportNumber} — ${input.ticketCode}: ${input.ticketTitle}`;
   const signedLine = input.signedAt
-    ? `Signed by ${input.customerSignerName || 'Customer'} on ${input.signedAt.slice(0, 16).replace('T', ' ')} UTC`
+    ? `Signed by ${input.customerSignerName || 'Customer'} on ${formatAbuDhabiDateTime(input.signedAt)}`
     : 'Awaiting customer signature';
 
   const text = [

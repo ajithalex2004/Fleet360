@@ -42,7 +42,7 @@ const APPS: MobileApp[] = [
     href: '/driver-app/today',
     apkHref: '/api/mobile/download-apk?app=driver',
     apkFilename: 'Fleet360-Driver.apk',
-    apkVersion: 'v1.2.3',
+    apkVersion: 'v1.2.4',
     icon: BusFront,
     gradient: 'from-blue-600 via-indigo-600 to-cyan-600',
     ring: 'ring-blue-500/50',
@@ -56,7 +56,7 @@ const APPS: MobileApp[] = [
       'Live GPS Telematics',
       'Fingerprint / Face ID Login',
       'Live Native FCM Push',
-      'Native Android APK v1.2.3',
+      'Native Android APK v1.2.4',
     ],
   },
   {

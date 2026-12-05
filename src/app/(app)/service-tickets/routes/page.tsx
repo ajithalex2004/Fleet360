@@ -582,7 +582,7 @@ export default function FsmRoutesAndIntegrationsPage() {
                 </select>
               </div>
               <div>
-                <label className="mb-1 block font-medium">Shift Window (UTC h)</label>
+                <label className="mb-1 block font-medium">Shift Window (UTC+4:00)</label>
                 <div className="flex items-center gap-1">
                   <input
                     type="number"

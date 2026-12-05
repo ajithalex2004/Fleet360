@@ -41,14 +41,14 @@
 'use client';
 
 import React, { Suspense, useEffect, useState, useCallback } from 'react';
-import { useSearchParams, useRouter } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { BackButton } from '@/components/driver-app/BackButton';
 import { getTrip, markStopArrived, type OfflineTrip } from '@/lib/driver-offline/db';
 import { enqueueStopArrival, forceDrain } from '@/lib/driver-offline/sync';
 import { getCurrentPosition } from '@/lib/driver-offline/capacitor';
+import { formatAbuDhabiTime } from '@/lib/time/abu-dhabi';
 
 function NavigateInner() {
-  const router = useRouter();
   const params = useSearchParams();
   const tripId = params?.get('tripId') ?? '';
 
@@ -151,7 +151,7 @@ function NavigateInner() {
                 </div>
                 {s.arrivedAt ? (
                   <div className="text-xs text-emerald-300">
-                    ✓ {new Date(s.arrivedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    ✓ {formatAbuDhabiTime(s.arrivedAt)}
                   </div>
                 ) : (
                   <button

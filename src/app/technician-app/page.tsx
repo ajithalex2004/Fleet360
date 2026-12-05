@@ -26,6 +26,7 @@ import {
   Fingerprint,
   Globe,
   Loader2,
+  Lock,
   LogOut,
   Mail,
   MapPin,
@@ -97,6 +98,15 @@ import {
   resetAutoPushSessionCache,
   startAutoEnableMobilePush,
 } from '@/lib/push/auto-enable';
+import {
+  COMPLETED_JOB_LOCK_MESSAGE,
+  isFsmVisitLockedForRole,
+} from '@/lib/auth/completed-job-lock';
+import {
+  formatAbuDhabiDateTime,
+  formatAbuDhabiTime,
+  formatAbuDhabiTimeRange,
+} from '@/lib/time/abu-dhabi';
 
 type BottomTab = 'jobs' | 'work' | 'sync' | 'profile';
 type JobFilter = 'active' | 'completed' | 'all';
@@ -133,6 +143,7 @@ export default function StandaloneTechnicianMobileApp() {
   const [tab, setTab] = useState<BottomTab>('jobs');
   const [jobFilter, setJobFilter] = useState<JobFilter>('active');
   const [isOnline, setIsOnline] = useState(true);
+  const [userRole, setUserRole] = useState<string>('');
 
   const [technicians, setTechnicians] = useState<FsmTechnician[]>([]);
   const [selectedTechId, setSelectedTechId] = useState('');
@@ -305,8 +316,28 @@ export default function StandaloneTechnicianMobileApp() {
     if (savedLang && ['en', 'ar', 'ur'].includes(savedLang)) setLang(savedLang);
     const savedTheme = localStorage.getItem('fleet360_tech_theme');
     if (savedTheme === 'light') setDarkMode(false);
+    const cachedRole = localStorage.getItem('fleet360_user_role') || '';
+    if (cachedRole) setUserRole(cachedRole);
     setIsOnline(navigator.onLine);
     void listOfflineMutations().then(setQueue);
+
+    // Fetch authoritative caller role so only TENANT_ADMIN / SUPER_ADMIN can edit completed jobs
+    void fetch('/api/auth/me', { cache: 'no-store', credentials: 'include' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        const resolvedRole = String(
+          data?.user?.roleCode || data?.user?.role || data?.roleCode || data?.role || '',
+        )
+          .trim()
+          .toUpperCase();
+        if (resolvedRole) {
+          setUserRole(resolvedRole);
+          try {
+            localStorage.setItem('fleet360_user_role', resolvedRole);
+          } catch {}
+        }
+      })
+      .catch(() => {});
 
     const onUp = () => setIsOnline(true);
     const onDown = () => setIsOnline(false);
@@ -405,6 +436,16 @@ export default function StandaloneTechnicianMobileApp() {
   const selectedVisit = useMemo(
     () => visits.find((v) => v.id === selectedVisitId) ?? visits[0] ?? null,
     [visits, selectedVisitId]
+  );
+
+  // Completed jobs are completely locked for editing except for TENANT_ADMIN / SUPER_ADMIN
+  const isVisitLocked = useMemo(
+    () =>
+      Boolean(
+        selectedVisit &&
+          isFsmVisitLockedForRole(selectedVisit.status, selectedVisit.ticketStatus, userRole),
+      ),
+    [selectedVisit, userRole],
   );
 
   // Load active visit workspace details (tasks, checklists, templates, FSRs) with IndexedDB cache
@@ -690,6 +731,10 @@ export default function StandaloneTechnicianMobileApp() {
     nextStatus: VisitStatus,
     extra?: { geofenceOverrideReason?: string; latitude?: number; longitude?: number }
   ) => {
+    if (isFsmVisitLockedForRole(visit.status, visit.ticketStatus, userRole)) {
+      setBanner({ kind: 'warn', text: COMPLETED_JOB_LOCK_MESSAGE });
+      return;
+    }
     setSubmitting(true);
     setBanner(null);
     try {
@@ -735,6 +780,10 @@ export default function StandaloneTechnicianMobileApp() {
   const handleSaveAssetTag = useCallback(
     async (tagOverride?: string, methodOverride?: 'QR_BARCODE' | 'RFID_NFC' | 'MANUAL') => {
       if (!selectedVisit) return;
+      if (isVisitLocked) {
+        setBanner({ kind: 'warn', text: COMPLETED_JOB_LOCK_MESSAGE });
+        return;
+      }
       const clean = (tagOverride ?? scannedAssetTag).trim();
       const method = methodOverride ?? assetScanMethod ?? 'MANUAL';
       setScannedAssetTag(clean);
@@ -753,7 +802,7 @@ export default function StandaloneTechnicianMobileApp() {
         },
       });
     },
-    [selectedVisit, scannedAssetTag, assetScanMethod, sendOrQueue],
+    [selectedVisit, isVisitLocked, scannedAssetTag, assetScanMethod, sendOrQueue],
   );
 
   // Live camera QR / Barcode scanner using BarcodeDetector (graceful fallback)
@@ -795,9 +844,17 @@ export default function StandaloneTechnicianMobileApp() {
     [stopQrScanner, stopRfidScanner],
   );
 
+  useEffect(() => {
+    if (isVisitLocked) {
+      stopQrScanner();
+      stopRfidScanner();
+    }
+  }, [isVisitLocked, stopQrScanner, stopRfidScanner]);
+
   // Listen for native Android RFID / NFC scans dispatched from MainActivity
   useEffect(() => {
     const onNativeRfid = (ev: Event) => {
+      if (isVisitLocked) return;
       const detail = (ev as CustomEvent<{ tagId?: string; uid?: string }>).detail;
       const raw = (detail?.tagId || detail?.uid || '').trim();
       if (!raw) return;
@@ -808,9 +865,13 @@ export default function StandaloneTechnicianMobileApp() {
     };
     window.addEventListener('fleet360:rfid-scan', onNativeRfid as EventListener);
     return () => window.removeEventListener('fleet360:rfid-scan', onNativeRfid as EventListener);
-  }, [handleSaveAssetTag]);
+  }, [handleSaveAssetTag, isVisitLocked]);
 
   const startQrScanner = async () => {
+    if (isVisitLocked) {
+      setBanner({ kind: 'warn', text: COMPLETED_JOB_LOCK_MESSAGE });
+      return;
+    }
     stopRfidScanner();
     try {
       const w = window as unknown as { Fleet360Android?: { requestCameraPermission?: () => void } };
@@ -896,6 +957,10 @@ export default function StandaloneTechnicianMobileApp() {
   };
 
   const startRfidScanner = async () => {
+    if (isVisitLocked) {
+      setBanner({ kind: 'warn', text: COMPLETED_JOB_LOCK_MESSAGE });
+      return;
+    }
     stopQrScanner();
     // 1. Native Android NFC / HF RFID bridge (Capacitor APK)
     try {
@@ -976,6 +1041,10 @@ export default function StandaloneTechnicianMobileApp() {
 
   // Toggle sub-task completion
   const handleToggleTask = async (task: FsmWorkTask) => {
+    if (isVisitLocked) {
+      setBanner({ kind: 'warn', text: COMPLETED_JOB_LOCK_MESSAGE });
+      return;
+    }
     const nextStatus = task.status === 'COMPLETED' ? 'OPEN' : 'COMPLETED';
     setTasks((prev) => prev.map((tk) => (tk.id === task.id ? { ...tk, status: nextStatus } : tk)));
     await sendOrQueue({
@@ -990,6 +1059,10 @@ export default function StandaloneTechnicianMobileApp() {
   // Start / update checklist run
   const handleStartChecklist = async (templateId: string) => {
     if (!selectedVisit) return;
+    if (isVisitLocked) {
+      setBanner({ kind: 'warn', text: COMPLETED_JOB_LOCK_MESSAGE });
+      return;
+    }
     await sendOrQueue({
       label: 'Start SOP Checklist',
       endpoint: '/api/service-tickets/checklists/runs',
@@ -1008,6 +1081,10 @@ export default function StandaloneTechnicianMobileApp() {
     itemId: string,
     value: boolean | string | number
   ) => {
+    if (isVisitLocked) {
+      setBanner({ kind: 'warn', text: COMPLETED_JOB_LOCK_MESSAGE });
+      return;
+    }
     const updatedResponses: ChecklistResponseItem[] = run.responses.map((r) =>
       r.itemId === itemId ? { ...r, value } : r
     );
@@ -1032,6 +1109,10 @@ export default function StandaloneTechnicianMobileApp() {
   // Log part consumed from technician van or depot stock (offline-capable with idempotencyKey!)
   const handleConsumePart = async () => {
     if (!selectedVisit || !selectedStockKey) return;
+    if (isVisitLocked) {
+      setBanner({ kind: 'warn', text: COMPLETED_JOB_LOCK_MESSAGE });
+      return;
+    }
     const [warehouseId, partId] = selectedStockKey.split('::');
     const bal = stockBalances.find((b) => b.warehouseId === warehouseId && b.partId === partId);
     const qty = Number(partQty);
@@ -1073,6 +1154,10 @@ export default function StandaloneTechnicianMobileApp() {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    if (isVisitLocked) {
+      setBanner({ kind: 'warn', text: COMPLETED_JOB_LOCK_MESSAGE });
+      return;
+    }
     try {
       const dataUrl = await compressImageFileToJpegDataUrl(file, 1024, 0.72);
       if (kind === 'before') setBeforePhotos((prev) => [...prev.slice(0, 5), dataUrl]);
@@ -1162,6 +1247,10 @@ export default function StandaloneTechnicianMobileApp() {
   const handleSubmitFsr = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedVisit || !workPerformed.trim()) return;
+    if (isVisitLocked) {
+      setBanner({ kind: 'warn', text: COMPLETED_JOB_LOCK_MESSAGE });
+      return;
+    }
     setSubmitting(true);
     setBanner(null);
     try {
@@ -1539,7 +1628,7 @@ export default function StandaloneTechnicianMobileApp() {
                   </label>
                   {cachedAt && (
                     <span className="text-[10px] text-slate-400 tabular-nums">
-                      {t.cachedSnapshot}: {cachedAt.slice(11, 16)} UTC
+                      {t.cachedSnapshot}: {formatAbuDhabiTime(cachedAt)}
                     </span>
                   )}
                 </div>
@@ -1591,7 +1680,8 @@ export default function StandaloneTechnicianMobileApp() {
                     lng: v.siteLng,
                     address: v.siteAddress || v.siteName,
                   });
-                  const nextAction = nextActionFor(v);
+                  const cardLocked = isFsmVisitLockedForRole(v.status, v.ticketStatus, userRole);
+                  const nextAction = cardLocked ? null : nextActionFor(v);
                   return (
                     <div
                       key={v.id}
@@ -1610,13 +1700,20 @@ export default function StandaloneTechnicianMobileApp() {
                           </div>
                           <h2 className="text-sm font-bold mt-0.5 leading-snug">{v.ticketTitle}</h2>
                         </div>
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${
-                            STATUS_PILL[v.status] ?? STATUS_PILL.SCHEDULED
-                          }`}
-                        >
-                          {statusLabelFor(v.status, t)}
-                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {cardLocked && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                              <Lock className="w-2.5 h-2.5" /> Locked
+                            </span>
+                          )}
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${
+                              STATUS_PILL[v.status] ?? STATUS_PILL.SCHEDULED
+                            }`}
+                          >
+                            {statusLabelFor(v.status, t)}
+                          </span>
+                        </div>
                       </div>
 
                       <div className="text-xs text-slate-600 dark:text-slate-400 space-y-1">
@@ -1627,7 +1724,7 @@ export default function StandaloneTechnicianMobileApp() {
                           </div>
                         )}
                         <div className="text-[11px] tabular-nums text-slate-500">
-                          {v.scheduledStartAt.slice(0, 16).replace('T', ' ')} → {v.scheduledEndAt.slice(11, 16)}
+                          {formatAbuDhabiTimeRange(v.scheduledStartAt, v.scheduledEndAt)}
                         </div>
                       </div>
 
@@ -1642,7 +1739,7 @@ export default function StandaloneTechnicianMobileApp() {
                             <Play className="w-3.5 h-3.5" /> {nextAction.label}
                           </button>
                         )}
-                        {v.status === 'IN_PROGRESS' && (
+                        {!cardLocked && v.status === 'IN_PROGRESS' && (
                           <button
                             type="button"
                             disabled={submitting}
@@ -1706,7 +1803,26 @@ export default function StandaloneTechnicianMobileApp() {
                         <MapPin className="w-3.5 h-3.5" /> {selectedVisit.siteName}
                       </p>
                     )}
+                    <p className="text-[11px] opacity-85 tabular-nums">
+                      {formatAbuDhabiTimeRange(selectedVisit.scheduledStartAt, selectedVisit.scheduledEndAt)}
+                    </p>
                   </div>
+
+                  {isVisitLocked && (
+                    <div
+                      role="status"
+                      data-testid="completed-job-lock-banner"
+                      className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-3.5 flex items-start gap-2.5 text-xs text-amber-800 dark:text-amber-200"
+                    >
+                      <Lock className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                      <div className="space-y-0.5">
+                        <div className="font-bold">Completed Job — Locked for Editing</div>
+                        <p className="text-[11px] opacity-90">
+                          All fields, checklists, parts, photos, and signatures are locked after completion. Only a Tenant Admin can edit completed jobs.
+                        </p>
+                      </div>
+                    </div>
+                  )}
 
                   {/* QR / Barcode / RFID / NFC Asset Verification */}
                   <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3">
@@ -1721,76 +1837,85 @@ export default function StandaloneTechnicianMobileApp() {
                         </span>
                       )}
                     </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => (scanningQr ? stopQrScanner() : void startQrScanner())}
-                        className={`py-2 px-2.5 rounded-xl text-[11px] font-bold inline-flex items-center justify-center gap-1.5 ${
-                          scanningQr
-                            ? 'bg-rose-600 text-white'
-                            : 'bg-indigo-600 text-white'
-                        }`}
-                      >
-                        <Camera className="w-3.5 h-3.5" /> {scanningQr ? t.stopCamera : t.scanQrCamera}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => (scanningRfid ? stopRfidScanner() : void startRfidScanner())}
-                        className={`py-2 px-2.5 rounded-xl text-[11px] font-bold inline-flex items-center justify-center gap-1.5 ${
-                          scanningRfid
-                            ? 'bg-amber-600 text-white'
-                            : 'bg-cyan-600 text-white'
-                        }`}
-                      >
-                        <Radio className={`w-3.5 h-3.5 ${scanningRfid ? 'animate-pulse' : ''}`} />
-                        {scanningRfid ? t.stopRfid : t.scanRfid}
-                      </button>
-                    </div>
-                    {scanningQr && (
-                      <div className="relative rounded-xl overflow-hidden border border-indigo-500/50 bg-black">
-                        <video ref={videoRef} playsInline muted className="w-full h-48 object-cover" />
-                        <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                          <div className="w-44 h-28 rounded-xl border-2 border-emerald-400/90 shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]" />
-                        </div>
-                        <div className="absolute bottom-2 inset-x-0 text-center text-[10px] font-semibold text-white/90">
-                          Align QR code or Asset Barcode inside frame
-                        </div>
+                    {isVisitLocked ? (
+                      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 px-3 py-2 text-xs font-mono text-slate-600 dark:text-slate-300 flex items-center justify-between">
+                        <span>{savedAssetTag || scannedAssetTag || 'No asset tag recorded'}</span>
+                        <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                       </div>
+                    ) : (
+                      <>
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => (scanningQr ? stopQrScanner() : void startQrScanner())}
+                            className={`py-2 px-2.5 rounded-xl text-[11px] font-bold inline-flex items-center justify-center gap-1.5 ${
+                              scanningQr
+                                ? 'bg-rose-600 text-white'
+                                : 'bg-indigo-600 text-white'
+                            }`}
+                          >
+                            <Camera className="w-3.5 h-3.5" /> {scanningQr ? t.stopCamera : t.scanQrCamera}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => (scanningRfid ? stopRfidScanner() : void startRfidScanner())}
+                            className={`py-2 px-2.5 rounded-xl text-[11px] font-bold inline-flex items-center justify-center gap-1.5 ${
+                              scanningRfid
+                                ? 'bg-amber-600 text-white'
+                                : 'bg-cyan-600 text-white'
+                            }`}
+                          >
+                            <Radio className={`w-3.5 h-3.5 ${scanningRfid ? 'animate-pulse' : ''}`} />
+                            {scanningRfid ? t.stopRfid : t.scanRfid}
+                          </button>
+                        </div>
+                        {scanningQr && (
+                          <div className="relative rounded-xl overflow-hidden border border-indigo-500/50 bg-black">
+                            <video ref={videoRef} playsInline muted className="w-full h-48 object-cover" />
+                            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                              <div className="w-44 h-28 rounded-xl border-2 border-emerald-400/90 shadow-[0_0_0_9999px_rgba(0,0,0,0.35)]" />
+                            </div>
+                            <div className="absolute bottom-2 inset-x-0 text-center text-[10px] font-semibold text-white/90">
+                              Align QR code or Asset Barcode inside frame
+                            </div>
+                          </div>
+                        )}
+                        {scanningRfid && (
+                          <div className="flex items-center gap-2 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3 py-2 text-[11px] text-cyan-700 dark:text-cyan-200">
+                            <Radio className="w-4 h-4 animate-ping shrink-0 text-cyan-500" />
+                            <span>{t.rfidListening}</span>
+                          </div>
+                        )}
+                        <div className="flex gap-2">
+                          <input
+                            ref={assetInputRef}
+                            type="text"
+                            value={scannedAssetTag}
+                            onChange={(e) => {
+                              setScannedAssetTag(e.target.value);
+                              if (!scanningRfid) setAssetScanMethod('MANUAL');
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                const mode = scanningRfid ? 'RFID_NFC' : 'MANUAL';
+                                if (scanningRfid) stopRfidScanner();
+                                void handleSaveAssetTag(e.currentTarget.value, mode);
+                              }
+                            }}
+                            placeholder={t.assetTagPlaceholder}
+                            className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-mono"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handleSaveAssetTag()}
+                            className="px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold shrink-0"
+                          >
+                            {t.saveAssetTag}
+                          </button>
+                        </div>
+                      </>
                     )}
-                    {scanningRfid && (
-                      <div className="flex items-center gap-2 rounded-xl border border-cyan-500/40 bg-cyan-500/10 px-3 py-2 text-[11px] text-cyan-700 dark:text-cyan-200">
-                        <Radio className="w-4 h-4 animate-ping shrink-0 text-cyan-500" />
-                        <span>{t.rfidListening}</span>
-                      </div>
-                    )}
-                    <div className="flex gap-2">
-                      <input
-                        ref={assetInputRef}
-                        type="text"
-                        value={scannedAssetTag}
-                        onChange={(e) => {
-                          setScannedAssetTag(e.target.value);
-                          if (!scanningRfid) setAssetScanMethod('MANUAL');
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            const mode = scanningRfid ? 'RFID_NFC' : 'MANUAL';
-                            if (scanningRfid) stopRfidScanner();
-                            void handleSaveAssetTag(e.currentTarget.value, mode);
-                          }
-                        }}
-                        placeholder={t.assetTagPlaceholder}
-                        className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-mono"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => void handleSaveAssetTag()}
-                        className="px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold shrink-0"
-                      >
-                        {t.saveAssetTag}
-                      </button>
-                    </div>
                   </section>
 
                   {/* Sub-Tasks */}
@@ -1803,8 +1928,11 @@ export default function StandaloneTechnicianMobileApp() {
                         <button
                           key={tk.id}
                           type="button"
+                          disabled={isVisitLocked}
                           onClick={() => void handleToggleTask(tk)}
-                          className="w-full flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 text-left text-xs"
+                          className={`w-full flex items-center gap-2.5 p-2.5 rounded-xl border border-slate-200 dark:border-slate-800 text-left text-xs ${
+                            isVisitLocked ? 'opacity-75 cursor-not-allowed' : ''
+                          }`}
                         >
                           {tk.status === 'COMPLETED' ? (
                             <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
@@ -1824,7 +1952,7 @@ export default function StandaloneTechnicianMobileApp() {
                     <h3 className="text-xs font-bold flex items-center gap-1.5">
                       <ClipboardCheck className="w-4 h-4 text-indigo-500" /> {t.checklistsTitle}
                     </h3>
-                    {templates.length > 0 && (
+                    {!isVisitLocked && templates.length > 0 && (
                       <div className="flex flex-wrap gap-1.5">
                         {templates.map((tpl) => (
                           <button
@@ -1837,6 +1965,9 @@ export default function StandaloneTechnicianMobileApp() {
                           </button>
                         ))}
                       </div>
+                    )}
+                    {runs.length === 0 && isVisitLocked && (
+                      <p className="text-xs text-slate-500">No checklists recorded before job completion.</p>
                     )}
                     {runs.map((run) => {
                       const summary = evaluateChecklistCompletion(run.responses);
@@ -1858,8 +1989,9 @@ export default function StandaloneTechnicianMobileApp() {
                                 <div className="grid grid-cols-2 gap-2">
                                   <button
                                     type="button"
+                                    disabled={isVisitLocked}
                                     onClick={() => void handleUpdateChecklistItem(run, item.itemId, true)}
-                                    className={`py-2 rounded-lg text-xs font-bold border ${
+                                    className={`py-2 rounded-lg text-xs font-bold border disabled:opacity-65 disabled:cursor-not-allowed ${
                                       item.value === true
                                         ? 'bg-emerald-600 text-white border-emerald-600'
                                         : 'border-slate-300 dark:border-slate-700'
@@ -1869,8 +2001,9 @@ export default function StandaloneTechnicianMobileApp() {
                                   </button>
                                   <button
                                     type="button"
+                                    disabled={isVisitLocked}
                                     onClick={() => void handleUpdateChecklistItem(run, item.itemId, false)}
-                                    className={`py-2 rounded-lg text-xs font-bold border ${
+                                    className={`py-2 rounded-lg text-xs font-bold border disabled:opacity-65 disabled:cursor-not-allowed ${
                                       item.value === false
                                         ? 'bg-rose-600 text-white border-rose-600'
                                         : 'border-slate-300 dark:border-slate-700'
@@ -1882,6 +2015,8 @@ export default function StandaloneTechnicianMobileApp() {
                               ) : (
                                 <input
                                   type={item.type === 'NUMBER' ? 'number' : 'text'}
+                                  disabled={isVisitLocked}
+                                  readOnly={isVisitLocked}
                                   value={item.value !== null && item.value !== undefined ? String(item.value) : ''}
                                   onChange={(e) =>
                                     void handleUpdateChecklistItem(
@@ -1890,7 +2025,7 @@ export default function StandaloneTechnicianMobileApp() {
                                       item.type === 'NUMBER' ? Number(e.target.value) : e.target.value
                                     )
                                   }
-                                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs"
+                                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs disabled:opacity-65 disabled:cursor-not-allowed"
                                 />
                               )}
                             </div>
@@ -1906,7 +2041,7 @@ export default function StandaloneTechnicianMobileApp() {
                       <Package className="w-4 h-4 text-teal-500" /> {t.partsUsedTitle}
                     </h3>
 
-                    {stockBalances.length > 0 && (
+                    {!isVisitLocked && stockBalances.length > 0 && (
                       <div className="space-y-2 text-xs">
                         <select
                           value={selectedStockKey}
@@ -1984,57 +2119,89 @@ export default function StandaloneTechnicianMobileApp() {
                     <h3 className="text-xs font-bold flex items-center gap-1.5">
                       <Camera className="w-4 h-4 text-sky-500" /> {t.photosTitle}
                     </h3>
-                    <div className="grid grid-cols-2 gap-2">
-                      <label className="cursor-pointer py-2.5 px-3 rounded-xl border border-dashed border-sky-500/50 bg-sky-500/10 text-sky-700 dark:text-sky-300 text-xs font-bold text-center">
-                        {t.addBeforePhoto}
-                        <input
-                          type="file"
-                          accept="image/*"
-                          capture="environment"
-                          className="hidden"
-                          onChange={(e) => void handlePhotoCapture(e, 'before')}
-                        />
-                      </label>
-                      <label className="cursor-pointer py-2.5 px-3 rounded-xl border border-dashed border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs font-bold text-center">
-                        {t.addAfterPhoto}
-                        <input
-                          type="file"
-                          accept="image/*"
-                          capture="environment"
-                          className="hidden"
-                          onChange={(e) => void handlePhotoCapture(e, 'after')}
-                        />
-                      </label>
-                    </div>
-                    {(beforePhotos.length > 0 || afterPhotos.length > 0) && (
-                      <div className="grid grid-cols-3 gap-2">
-                        {beforePhotos.map((src, i) => (
-                          <div key={`b-${i}`} className="relative rounded-lg overflow-hidden border border-slate-300 dark:border-slate-700">
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src={src} alt={`Before ${i + 1}`} className="w-full h-20 object-cover" />
-                            <button
-                              type="button"
-                              onClick={() => setBeforePhotos((p) => p.filter((_, idx) => idx !== i))}
-                              className="absolute top-1 right-1 p-0.5 rounded bg-black/70 text-white"
-                            >
-                              <X className="w-3 h-3" />
-                            </button>
+                    {isVisitLocked ? (
+                      (() => {
+                        const savedBefore = reports.flatMap((r) => r.beforePhotoUrls ?? []);
+                        const savedAfter = reports.flatMap((r) => r.afterPhotoUrls ?? []);
+                        if (savedBefore.length === 0 && savedAfter.length === 0) {
+                          return (
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Photos are locked after job completion.
+                            </p>
+                          );
+                        }
+                        return (
+                          <div className="grid grid-cols-3 gap-2">
+                            {savedBefore.map((src, i) => (
+                              <div key={`rb-${i}`} className="relative rounded-lg overflow-hidden border border-slate-300 dark:border-slate-700">
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img src={src} alt={`Before ${i + 1}`} className="w-full h-20 object-cover" />
+                              </div>
+                            ))}
+                            {savedAfter.map((src, i) => (
+                              <div key={`ra-${i}`} className="relative rounded-lg overflow-hidden border border-emerald-500/50">
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img src={src} alt={`After ${i + 1}`} className="w-full h-20 object-cover" />
+                              </div>
+                            ))}
                           </div>
-                        ))}
-                        {afterPhotos.map((src, i) => (
-                          <div key={`a-${i}`} className="relative rounded-lg overflow-hidden border border-emerald-500/50">
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src={src} alt={`After ${i + 1}`} className="w-full h-20 object-cover" />
-                            <button
-                              type="button"
-                              onClick={() => setAfterPhotos((p) => p.filter((_, idx) => idx !== i))}
-                              className="absolute top-1 right-1 p-0.5 rounded bg-black/70 text-white"
-                            >
-                              <X className="w-3 h-3" />
-                            </button>
+                        );
+                      })()
+                    ) : (
+                      <>
+                        <div className="grid grid-cols-2 gap-2">
+                          <label className="cursor-pointer py-2.5 px-3 rounded-xl border border-dashed border-sky-500/50 bg-sky-500/10 text-sky-700 dark:text-sky-300 text-xs font-bold text-center">
+                            {t.addBeforePhoto}
+                            <input
+                              type="file"
+                              accept="image/*"
+                              capture="environment"
+                              className="hidden"
+                              onChange={(e) => void handlePhotoCapture(e, 'before')}
+                            />
+                          </label>
+                          <label className="cursor-pointer py-2.5 px-3 rounded-xl border border-dashed border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-xs font-bold text-center">
+                            {t.addAfterPhoto}
+                            <input
+                              type="file"
+                              accept="image/*"
+                              capture="environment"
+                              className="hidden"
+                              onChange={(e) => void handlePhotoCapture(e, 'after')}
+                            />
+                          </label>
+                        </div>
+                        {(beforePhotos.length > 0 || afterPhotos.length > 0) && (
+                          <div className="grid grid-cols-3 gap-2">
+                            {beforePhotos.map((src, i) => (
+                              <div key={`b-${i}`} className="relative rounded-lg overflow-hidden border border-slate-300 dark:border-slate-700">
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img src={src} alt={`Before ${i + 1}`} className="w-full h-20 object-cover" />
+                                <button
+                                  type="button"
+                                  onClick={() => setBeforePhotos((p) => p.filter((_, idx) => idx !== i))}
+                                  className="absolute top-1 right-1 p-0.5 rounded bg-black/70 text-white"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </div>
+                            ))}
+                            {afterPhotos.map((src, i) => (
+                              <div key={`a-${i}`} className="relative rounded-lg overflow-hidden border border-emerald-500/50">
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img src={src} alt={`After ${i + 1}`} className="w-full h-20 object-cover" />
+                                <button
+                                  type="button"
+                                  onClick={() => setAfterPhotos((p) => p.filter((_, idx) => idx !== i))}
+                                  className="absolute top-1 right-1 p-0.5 rounded bg-black/70 text-white"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </div>
+                            ))}
                           </div>
-                        ))}
-                      </div>
+                        )}
+                      </>
                     )}
                   </section>
 
@@ -2047,75 +2214,84 @@ export default function StandaloneTechnicianMobileApp() {
                       <FileSignature className="w-4 h-4 text-emerald-500" /> {t.fsrTitle}
                     </h3>
 
-                    <div className="space-y-2.5 text-xs">
-                      <div>
-                        <label className="block font-semibold mb-1">{t.workPerformedLabel}</label>
-                        <textarea
-                          rows={3}
-                          value={workPerformed}
-                          onChange={(e) => setWorkPerformed(e.target.value)}
-                          placeholder={t.workPerformedPlaceholder}
-                          className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2"
-                          required
-                        />
+                    {isVisitLocked ? (
+                      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3 text-[11px] text-slate-600 dark:text-slate-300 flex items-center gap-2">
+                        <Lock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                        <span>
+                          Field Service Report inputs and e-signatures are locked because this job is completed.
+                        </span>
                       </div>
-
-                      <div className="grid grid-cols-2 gap-2">
+                    ) : (
+                      <div className="space-y-2.5 text-xs">
                         <div>
-                          <label className="block font-semibold mb-1">{t.rootCauseLabel}</label>
-                          <select
-                            value={rootCauseCode}
-                            onChange={(e) => setRootCauseCode(e.target.value)}
-                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2 py-2"
-                          >
-                            {ROOT_CAUSE_CODES.map((c) => (
-                              <option key={c} value={c}>{c.replace(/_/g, ' ')}</option>
-                            ))}
-                          </select>
+                          <label className="block font-semibold mb-1">{t.workPerformedLabel}</label>
+                          <textarea
+                            rows={3}
+                            value={workPerformed}
+                            onChange={(e) => setWorkPerformed(e.target.value)}
+                            placeholder={t.workPerformedPlaceholder}
+                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2"
+                            required
+                          />
                         </div>
-                        <div>
-                          <label className="block font-semibold mb-1">{t.remedyLabel}</label>
-                          <select
-                            value={remedyCode}
-                            onChange={(e) => setRemedyCode(e.target.value)}
-                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2 py-2"
-                          >
-                            {REMEDY_CODES.map((c) => (
-                              <option key={c} value={c}>{c.replace(/_/g, ' ')}</option>
-                            ))}
-                          </select>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="block font-semibold mb-1">{t.rootCauseLabel}</label>
+                            <select
+                              value={rootCauseCode}
+                              onChange={(e) => setRootCauseCode(e.target.value)}
+                              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2 py-2"
+                            >
+                              {ROOT_CAUSE_CODES.map((c) => (
+                                <option key={c} value={c}>{c.replace(/_/g, ' ')}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block font-semibold mb-1">{t.remedyLabel}</label>
+                            <select
+                              value={remedyCode}
+                              onChange={(e) => setRemedyCode(e.target.value)}
+                              className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2 py-2"
+                            >
+                              {REMEDY_CODES.map((c) => (
+                                <option key={c} value={c}>{c.replace(/_/g, ' ')}</option>
+                              ))}
+                            </select>
+                          </div>
                         </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <input
+                            type="text"
+                            value={signerName}
+                            onChange={(e) => setSignerName(e.target.value)}
+                            placeholder={t.customerNameLabel}
+                            className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2"
+                          />
+                          <input
+                            type="text"
+                            value={signerTitle}
+                            onChange={(e) => setSignerTitle(e.target.value)}
+                            placeholder={t.customerTitleLabel}
+                            className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2"
+                          />
+                        </div>
+
+                        <SignaturePad label={t.customerSignature} value={customerSig} onChange={setCustomerSig} />
+                        <SignaturePad label={t.technicianSignature} value={techSig} onChange={setTechSig} />
+
+                        <button
+                          type="submit"
+                          disabled={submitting}
+                          className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50"
+                        >
+                          {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileSignature className="w-4 h-4" />}
+                          {t.submitFsrBtn}
+                        </button>
                       </div>
-
-                      <div className="grid grid-cols-2 gap-2">
-                        <input
-                          type="text"
-                          value={signerName}
-                          onChange={(e) => setSignerName(e.target.value)}
-                          placeholder={t.customerNameLabel}
-                          className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2"
-                        />
-                        <input
-                          type="text"
-                          value={signerTitle}
-                          onChange={(e) => setSignerTitle(e.target.value)}
-                          placeholder={t.customerTitleLabel}
-                          className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2"
-                        />
-                      </div>
-
-                      <SignaturePad label={t.customerSignature} value={customerSig} onChange={setCustomerSig} />
-                      <SignaturePad label={t.technicianSignature} value={techSig} onChange={setTechSig} />
-
-                      <button
-                        type="submit"
-                        disabled={submitting}
-                        className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50"
-                      >
-                        {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileSignature className="w-4 h-4" />}
-                        {t.submitFsrBtn}
-                      </button>
-                    </div>
+                    )}
 
                     {reports.length > 0 && (
                       <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2">
@@ -2123,36 +2299,49 @@ export default function StandaloneTechnicianMobileApp() {
                         {reports.map((r) => (
                           <div
                             key={r.id}
-                            className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs"
+                            className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5 text-xs"
                           >
-                            <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                              {r.reportNumber}
-                            </span>
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                disabled={downloadingPdfId === r.id}
-                                onClick={() => void handleDownloadPdf(r)}
-                                className="px-2.5 py-1 rounded-lg bg-emerald-600 disabled:opacity-50 text-white text-[11px] font-semibold inline-flex items-center gap-1"
-                              >
-                                {downloadingPdfId === r.id ? (
-                                  <Loader2 className="w-3 h-3 animate-spin" />
-                                ) : (
-                                  <Download className="w-3 h-3" />
-                                )}{' '}
-                                {t.downloadPdf}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEmailModalReport(r);
-                                  setEmailTo((r.emailedTo ?? []).join(', '));
-                                }}
-                                className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-semibold inline-flex items-center gap-1"
-                              >
-                                <Mail className="w-3 h-3" /> {t.emailPdf}
-                              </button>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <div className="font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                                  {r.reportNumber}
+                                </div>
+                                <div className="text-[10px] text-slate-500 tabular-nums">
+                                  {formatAbuDhabiDateTime(r.signedAt ?? r.createdAt)}
+                                  {r.customerSignerName ? ` · Signed by ${r.customerSignerName}` : ''}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={downloadingPdfId === r.id}
+                                  onClick={() => void handleDownloadPdf(r)}
+                                  className="px-2.5 py-1 rounded-lg bg-emerald-600 disabled:opacity-50 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                                >
+                                  {downloadingPdfId === r.id ? (
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <Download className="w-3 h-3" />
+                                  )}{' '}
+                                  {t.downloadPdf}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEmailModalReport(r);
+                                    setEmailTo((r.emailedTo ?? []).join(', '));
+                                  }}
+                                  className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                                >
+                                  <Mail className="w-3 h-3" /> {t.emailPdf}
+                                </button>
+                              </div>
                             </div>
+                            {r.workPerformed && (
+                              <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                                {r.workPerformed}
+                              </p>
+                            )}
                           </div>
                         ))}
                       </div>
@@ -2234,7 +2423,7 @@ export default function StandaloneTechnicianMobileApp() {
                         </div>
                       </div>
                       <div className="text-[10px] text-slate-500 tabular-nums">
-                        {item.queuedAt.slice(0, 19).replace('T', ' ')} · retries: {item.retryCount}
+                        {formatAbuDhabiDateTime(item.queuedAt, { includeSeconds: true })} · retries: {item.retryCount}
                       </div>
                       {item.lastError && <div className="text-[11px] text-rose-500">{item.lastError}</div>}
                     </div>
@@ -2272,7 +2461,7 @@ export default function StandaloneTechnicianMobileApp() {
                   </div>
                   {lastGps && (
                     <p className="text-[11px] text-slate-500 tabular-nums pt-0.5">
-                      Live GPS active: {lastGps.lat.toFixed(5)}, {lastGps.lng.toFixed(5)} · {lastGps.at.slice(11, 19)} UTC
+                      Live GPS active: {lastGps.lat.toFixed(5)}, {lastGps.lng.toFixed(5)} · {formatAbuDhabiTime(lastGps.at, { includeSeconds: true })}
                     </p>
                   )}
                 </div>

@@ -11,8 +11,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { residencySessionClaim } from '@/lib/data-residency';
 import crypto from 'crypto';
 import { isDbConnectionError, prisma } from '@/lib/prisma';
-import { withPlatformAdmin } from '@/lib/rls';
+import { withPlatformAdmin, withTenantRls } from '@/lib/rls';
 import { matchDriverProfileForUser } from '@/lib/drivers/driver-login-user';
+import { recordDrayageDriverLogin } from '@/lib/logistics/drayage-domain';
 import { signSession } from '@/lib/tenant-session';
 import { signJwtForBackend } from '@/lib/auth/jwt';
 import { verifyTotp, verifyRecoveryCode } from '@/lib/totp';
@@ -427,6 +428,17 @@ export async function POST(request: NextRequest) {
           ttlMs: 24 * 60 * 60 * 1000,
           ...residencyClaims,
         });
+
+        // Immediately mark Driver as Online from the time of login (opens ACTIVE shift)
+        const driverDisplayName =
+          [user.firstName, user.lastName].filter(Boolean).join(' ') || user.username || user.email;
+        await withTenantRls(prisma, userTenant.tenantId, (tx) =>
+          recordDrayageDriverLogin(tx, {
+            tenantId: userTenant.tenantId,
+            driverId: linkedDriverId,
+            driverName: driverDisplayName,
+          }),
+        ).catch(() => {});
       }
     } catch {
       // Non-fatal if driver lookup fails
