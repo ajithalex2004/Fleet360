@@ -53,10 +53,11 @@ describe('Automatic Push Enrollment on First Login / Signup', () => {
       configurable: true,
     });
 
-    const fetchMock = vi.fn(
-      async (_input: RequestInfo | URL, _init?: RequestInit) =>
-        new Response(JSON.stringify({ ok: true }), { status: 200 }),
-    );
+    const calledUrls: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      calledUrls.push(String(input));
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     const cleanup = startAutoEnableMobilePush({
@@ -67,9 +68,8 @@ describe('Automatic Push Enrollment on First Login / Signup', () => {
     await new Promise((r) => setTimeout(r, 10));
 
     expect(requestNotificationPermission).toHaveBeenCalledTimes(1);
-    const urls = fetchMock.mock.calls.map((c) => String(c[0]));
-    expect(urls).toContain('/api/push/devices');
-    expect(urls).toContain('/api/service-tickets/technicians/push-token');
+    expect(calledUrls).toContain('/api/push/devices');
+    expect(calledUrls).toContain('/api/service-tickets/technicians/push-token');
     expect(storage.get('fleet360_push_device_token')).toBe('fcm_token_abcdef0123456789_live');
 
     cleanup();
@@ -105,10 +105,11 @@ describe('Automatic Push Enrollment on First Login / Signup', () => {
       configurable: true,
     });
 
-    const fetchMock = vi.fn(
-      async (_input: RequestInfo | URL, _init?: RequestInit) =>
-        new Response(JSON.stringify({ ok: true }), { status: 200 }),
-    );
+    const calledUrls: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      calledUrls.push(String(input));
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     const cleanup = startAutoEnableMobilePush({
@@ -126,7 +127,7 @@ describe('Automatic Push Enrollment on First Login / Signup', () => {
     await new Promise((r) => setTimeout(r, 10));
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
+    expect(calledUrls[0]).toBe(
       'https://fleet360-app-production.up.railway.app/api/push/devices',
     );
     cleanup();
