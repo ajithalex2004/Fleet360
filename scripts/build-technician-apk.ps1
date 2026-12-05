@@ -1,18 +1,23 @@
 param(
-  [string]$VersionName = "1.1.2",
-  [int]$VersionCode = 22,
-  [string]$AppUrl = "https://fleet360-app-production.up.railway.app/technician-app"
+  [ValidateSet("release", "debug")]
+  [string]$BuildType = "release",
+  [string]$VersionName = "1.2.3",
+  [int]$VersionCode = 24,
+  [string]$AppUrl = "https://fleet360-app-production.up.railway.app/technician-app",
+  [switch]$Bundle
 )
 
 $ErrorActionPreference = "Stop"
-$root = "c:\Dev\Fleet360"
+$root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 # Detect Java Home (JDK 21 / Android Studio JBR)
-if (Test-Path "C:\Program Files\Android\Android Studio\jbr") {
-  $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
-} elseif (Test-Path "$root\jdk-21.0.12+8") {
-  $env:JAVA_HOME = "$root\jdk-21.0.12+8"
+if (-not $env:JAVA_HOME) {
+  if (Test-Path "C:\Program Files\Android\Android Studio\jbr") {
+    $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
+  } elseif (Test-Path "$root\jdk-21.0.12+8") {
+    $env:JAVA_HOME = "$root\jdk-21.0.12+8"
+  }
 }
 if ($env:JAVA_HOME) {
   $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
@@ -27,7 +32,7 @@ $origGradle = [System.IO.File]::ReadAllText($gradlePath)
 $origCapJson = if (Test-Path $capJsonPath) { [System.IO.File]::ReadAllText($capJsonPath) } else { $null }
 
 try {
-  Write-Host "=== 1. Configuring Android project for Fleet360 Technician v$VersionName (code $VersionCode) ===" -ForegroundColor Cyan
+  Write-Host "=== 1. Configuring Android project for Fleet360 Technician v$VersionName (code $VersionCode, $BuildType) ===" -ForegroundColor Cyan
 
   $techStrings = @"
 <?xml version="1.0" encoding="utf-8"?>
@@ -40,7 +45,12 @@ try {
 "@
   [System.IO.File]::WriteAllText($stringsPath, $techStrings, $utf8NoBom)
 
-  $techGradle = $origGradle `
+  $baseGradle = $origGradle
+  if ($BuildType -eq "release" -and $baseGradle -notmatch 'signingConfigs\s*\{') {
+    $baseGradle = [System.IO.File]::ReadAllText("$root\scripts\templates\android-app-build.gradle.release.template")
+  }
+
+  $techGradle = $baseGradle `
     -replace 'applicationId "com\.fleet360\.[a-zA-Z0-9_]+"', 'applicationId "com.fleet360.technician"' `
     -replace 'versionCode \d+', "versionCode $VersionCode" `
     -replace 'versionName "[^"]+"', "versionName `"$VersionName`""
@@ -83,24 +93,44 @@ try {
 "@
   [System.IO.File]::WriteAllText($capJsonPath, $techCapJson, $utf8NoBom)
 
-  Write-Host "=== 2. Compiling Fleet360-Technician.apk with Gradle ===" -ForegroundColor Cyan
+  Write-Host "=== 2. Compiling Fleet360-Technician ($BuildType) with Gradle ===" -ForegroundColor Cyan
+  $tasks = if ($BuildType -eq "release") {
+    if ($Bundle) { @(":app:assembleRelease", ":app:bundleRelease") } else { @(":app:assembleRelease") }
+  } else {
+    @(":app:assembleDebug")
+  }
+
   Push-Location "$root\android"
   try {
-    & .\gradlew.bat :app:assembleDebug --no-daemon
+    & .\gradlew.bat @tasks --no-daemon
     if ($LASTEXITCODE -ne 0) {
-      throw "Gradle assembleDebug failed with exit code $LASTEXITCODE"
+      throw "Gradle build failed with exit code $LASTEXITCODE"
     }
   } finally {
     Pop-Location
   }
 
-  $outApk = "$root\android\app\build\outputs\apk\debug\app-debug.apk"
+  $outApk = if ($BuildType -eq "release") {
+    "$root\android\app\build\outputs\apk\release\app-release.apk"
+  } else {
+    "$root\android\app\build\outputs\apk\debug\app-debug.apk"
+  }
   Copy-Item $outApk "$root\Fleet360-Technician.apk" -Force
-  Write-Host "`n=== FLEET360 TECHNICIAN APK v$VersionName BUILT SUCCESSFULLY ===" -ForegroundColor Green
+
+  if ($BuildType -eq "release") {
+    $outDir = "$root\dist-release"
+    New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+    Copy-Item $outApk "$outDir\Fleet360-Technician-v$VersionName-release.apk" -Force
+    if ($Bundle) {
+      Copy-Item "$root\android\app\build\outputs\bundle\release\app-release.aab" "$outDir\Fleet360-Technician-v$VersionName-release.aab" -Force
+    }
+  }
+
+  Write-Host "`n=== FLEET360 TECHNICIAN ($BuildType) v$VersionName BUILT SUCCESSFULLY ===" -ForegroundColor Green
   Get-Item "$root\Fleet360-Technician.apk" | Select-Object Name, Length, LastWriteTime
   (Get-FileHash "$root\Fleet360-Technician.apk" -Algorithm SHA256).Hash
 } finally {
-  # Always restore tracked Android project defaults (com.fleet360.driver) so git stays clean
+  # Always restore Android project defaults (com.fleet360.driver) so workspace stays clean
   [System.IO.File]::WriteAllText($stringsPath, $origStrings, $utf8NoBom)
   [System.IO.File]::WriteAllText($gradlePath, $origGradle, $utf8NoBom)
   if ($null -ne $origCapJson) {

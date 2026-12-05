@@ -141,3 +141,13 @@ tsc-*.txt
 tsc-*.log
 
 .agents/
+
+
+# Android Play Store release signing secrets & build outputs (NEVER COMMIT)
+*.aab
+*.jks
+*.keystore
+*.p12
+keystore.properties
+android/keystore.properties
+/dist-release/
