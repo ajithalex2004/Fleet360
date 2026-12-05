@@ -18,6 +18,7 @@ import {
 import LogisticsDataGrid, { type DataGridColumn } from '@/components/logistics/LogisticsDataGrid';
 import GoogleRouteMap from '@/components/logistics/GoogleRouteMap';
 import CargoClassificationPanel, { type CargoClassificationMeta } from '@/components/logistics/CargoClassificationPanel';
+import { formatAbuDhabiDateTime } from '@/lib/time/abu-dhabi';
 
 type Sla = 'ON_TRACK' | 'AT_RISK' | 'BREACHED';
 
@@ -40,10 +41,6 @@ interface TowerRow {
   highExceptions: number;
   slaStatus: Sla;
   latestComment: { text: string | null; at: string | null; type: string } | null;
-}
-interface Summary {
-  totalShipments: number; activeShipments: number; breached: number; atRisk: number;
-  openExceptions: number; trackedShipments: number;
 }
 
 interface DetailShipment {
@@ -111,12 +108,11 @@ function relTime(iso: string | null): string {
   return `${d} day${d > 1 ? 's' : ''} ago`;
 }
 function dt(iso: string | null): string {
-  return iso ? new Date(iso).toLocaleString('en-AE', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
+  return iso ? formatAbuDhabiDateTime(iso) : '—';
 }
 
 export default function ControlTowerPage() {
   const [rows, setRows] = useState<TowerRow[]>([]);
-  const [summary, setSummary] = useState<Summary | null>(null);
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState<ViewKey>('ON_TIME');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -126,7 +122,7 @@ export default function ControlTowerPage() {
     try {
       const res = await fetch('/api/logistics/control-tower?limit=500', { cache: 'no-store' });
       const body = await res.json().catch(() => ({}));
-      if (res.ok) { setRows(body.shipments ?? []); setSummary(body.summary ?? null); setLastUpdated(new Date()); }
+      if (res.ok) { setRows(body.shipments ?? []); setLastUpdated(new Date()); }
     } catch { /* silent */ }
     finally { setLoading(false); }
   }, []);

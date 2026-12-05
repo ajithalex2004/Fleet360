@@ -12,6 +12,7 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { PageHeader, Panel, StatusPill } from '@/components/ui/page-theme';
+import { formatAbuDhabiDate, formatAbuDhabiIsoDate } from '@/lib/time/abu-dhabi';
 import {
   fetchDrayageWorkspaceCached,
   getCachedDrayageData,
@@ -94,7 +95,7 @@ export default function DrayageReportsPage() {
     if (!data) return;
     let headers: string[] = [];
     let rows: string[][] = [];
-    const filename = `drayage_${activeReport.toLowerCase()}_${new Date().toISOString().slice(0, 10)}.csv`;
+    const filename = `drayage_${activeReport.toLowerCase()}_${formatAbuDhabiIsoDate()}.csv`;
 
     if (activeReport === 'DEMURRAGE_AUDIT') {
       headers = ['ContainerNumber', 'Customer', 'Terminal', 'Type', 'Discharged', 'DaysInPort', 'FreeDaysAllowed', 'OverdueDays', 'AccruedPenaltyAED', 'Status'];
@@ -292,7 +293,7 @@ export default function DrayageReportsPage() {
                     <td className="py-3 px-3 font-mono font-bold">{c.containerNumber}</td>
                     <td className="py-3 px-3">{c.customerName}</td>
                     <td className="py-3 px-3">{c.terminalName}</td>
-                    <td className="py-3 px-3">{new Date(c.dischargeDate).toLocaleDateString()}</td>
+                    <td className="py-3 px-3">{formatAbuDhabiDate(c.dischargeDate)}</td>
                     <td className="py-3 px-3 font-mono">{c.demurrage.daysInPort}d</td>
                     <td className="py-3 px-3 font-mono">
                       {c.demurrage.overdueDays > 0 ? (

@@ -2,10 +2,11 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
-  XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
+  XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
 } from 'recharts';
 import { ClipboardList, CheckCircle2, Truck, Clock, XCircle, Timer, Gauge } from 'lucide-react';
 import { KpiCard, StatGrid } from '@/components/ui/page-theme';
+import { formatAbuDhabiTime } from '@/lib/time/abu-dhabi';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -129,7 +130,7 @@ export default function LogisticsAnalyticsPage() {
         </div>
         <div className="flex items-center gap-1.5 text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1.5 rounded-full">
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-          Updated {lastUpdated.toLocaleTimeString()}
+          Updated {formatAbuDhabiTime(lastUpdated, { includeSeconds: true })}
         </div>
       </div>
 

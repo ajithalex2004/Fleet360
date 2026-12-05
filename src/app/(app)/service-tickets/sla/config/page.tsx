@@ -7,6 +7,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { formatAbuDhabiDateTime } from '@/lib/time/abu-dhabi';
 import {
   Bell,
   Calendar,
@@ -466,7 +467,7 @@ export default function FsmSlaCalendarsAndWebhooksPage() {
                       <span className="text-[var(--text-muted)]">→ {l.targetRole}</span>
                     </div>
                     <span className="text-[11px] text-[var(--text-faint)] tabular-nums">
-                      {new Date(l.sentAt).toLocaleString()}
+                      {formatAbuDhabiDateTime(l.sentAt)}
                     </span>
                   </div>
                 ))}
@@ -747,7 +748,7 @@ export default function FsmSlaCalendarsAndWebhooksPage() {
                       )}
                     </div>
                     <span className="text-[11px] text-[var(--text-faint)] tabular-nums">
-                      {new Date(d.deliveredAt).toLocaleString()}
+                      {formatAbuDhabiDateTime(d.deliveredAt)}
                     </span>
                   </div>
                 ))}

@@ -10,6 +10,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { formatAbuDhabiTimeRange } from '@/lib/time/abu-dhabi';
 import {
   CalendarClock,
   CheckSquare,
@@ -328,13 +329,7 @@ export function TicketFieldExecutionPanel({
                     )}
                   </div>
                   <span className="text-slate-400 tabular-nums">
-                    {new Date(v.scheduledStartAt).toLocaleString([], {
-                      month: 'short',
-                      day: 'numeric',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}{' '}
-                    – {new Date(v.scheduledEndAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    {formatAbuDhabiTimeRange(v.scheduledStartAt, v.scheduledEndAt)}
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400">

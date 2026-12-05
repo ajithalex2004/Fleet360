@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
+import { formatAbuDhabiDate } from '@/lib/time/abu-dhabi';
 import {
   UserCheck,
   Truck,
@@ -3980,7 +3981,7 @@ export default function DrayageAssignmentPage() {
                             {radar.doHoursRemaining <= 0 ? 'Expired' : `${radar.doHoursRemaining}h left`}
                           </strong>
                           <span className="block text-[9px] text-[var(--text-muted)]">
-                            {new Date(radar.doExpiryDate).toLocaleDateString()}
+                            {formatAbuDhabiDate(radar.doExpiryDate)}
                           </span>
                         </div>
                       </div>

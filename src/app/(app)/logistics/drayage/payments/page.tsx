@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { formatAbuDhabiDate, formatAbuDhabiDateTime, formatAbuDhabiIsoDate } from '@/lib/time/abu-dhabi';
 import {
   Wallet,
   DollarSign,
@@ -411,7 +412,7 @@ export default function DrayagePaymentsPage() {
   // Open Settlement Disbursement Modal
   const openSettlementModal = (ids: string[]) => {
     if (ids.length === 0) return;
-    const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const dateStr = formatAbuDhabiIsoDate().replace(/-/g, '');
     setSettlementTargetIds(ids);
     setSettlementMethod('WPS_PAYROLL');
     setSettlementRef(`WPS-${dateStr}-${Math.floor(1000 + Math.random() * 9000)}`);
@@ -605,7 +606,7 @@ export default function DrayagePaymentsPage() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', `fleet360-drayage-settlements-${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute('download', `fleet360-drayage-settlements-${formatAbuDhabiIsoDate()}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -918,7 +919,7 @@ export default function DrayagePaymentsPage() {
                             {a.routeSummary}
                           </div>
                           <div className="text-[10px] text-[var(--text-muted)]">
-                            {new Date(a.createdAt).toLocaleDateString()}
+                            {formatAbuDhabiDate(a.createdAt)}
                             {stripBonusItemsTag(a.adjustmentNotes) && (
                               <span className="ml-1.5 text-amber-400" title={stripBonusItemsTag(a.adjustmentNotes)}>
                                 · 📝 Note
@@ -1346,7 +1347,7 @@ export default function DrayagePaymentsPage() {
                               {rcpt.receiptNumber ? ` (#${rcpt.receiptNumber})` : ''}
                             </div>
                             <div className="text-[10px] text-[var(--text-muted)]">
-                              {new Date(rcpt.submittedAt).toLocaleString()}
+                              {formatAbuDhabiDateTime(rcpt.submittedAt)}
                               {rcpt.notes ? ` · "${rcpt.notes}"` : ''}
                             </div>
                           </div>

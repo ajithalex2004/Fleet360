@@ -1,5 +1,6 @@
 'use client';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { formatAbuDhabiTime } from '@/lib/time/abu-dhabi';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -48,6 +49,7 @@ function LiveTrackingMap({
   onSelect: (id: string) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const mapRef       = useRef<any>(null);
   const markersRef   = useRef<Map<string, import('mapbox-gl').Marker>>(new Map());
 
@@ -272,7 +274,7 @@ export default function LogisticsTrackingPage() {
         <div className="flex items-center gap-2">
           <div className="flex items-center gap-1.5 text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1.5 rounded-full">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            {lastRefresh.toLocaleTimeString()}
+            {formatAbuDhabiTime(lastRefresh, { includeSeconds: true })}
           </div>
           <button onClick={load}
             className="text-xs text-[var(--text-muted)] border border-[var(--border-subtle)] px-3 py-1.5 rounded-lg hover:border-[var(--border-strong)] hover:text-[var(--text-main)] transition-colors">

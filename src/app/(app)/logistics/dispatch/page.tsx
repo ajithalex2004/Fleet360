@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { AlertTriangle, ArrowRight, CheckCircle2, Clock, RefreshCw, Truck, UserRound, X } from 'lucide-react';
 import { KpiCard, StatGrid } from '@/components/ui/page-theme';
+import { formatAbuDhabiDateTime } from '@/lib/time/abu-dhabi';
 
 type StageKey =
   | 'SUBMITTED'
@@ -113,7 +114,7 @@ function routeLabel(s: Shipment) {
 }
 
 function dateLabel(value: string | null) {
-  return value ? new Date(value).toLocaleString('en-AE', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '-';
+  return value ? formatAbuDhabiDateTime(value) : '-';
 }
 
 function driverName(d: Driver) {

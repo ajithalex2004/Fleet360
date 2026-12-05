@@ -14,6 +14,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { formatAbuDhabiDate, formatAbuDhabiIsoDate, formatAbuDhabiTime } from '@/lib/time/abu-dhabi';
 import {
   Gavel,
   RefreshCw,
@@ -87,7 +88,7 @@ function money(amount: number, currency: string) {
   return `${currency} ${amount.toLocaleString('en-AE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 function fmtDate(iso: string | null) {
-  return iso ? new Date(iso).toLocaleDateString('en-AE', { day: '2-digit', month: 'short', year: 'numeric' }) : '—';
+  return iso ? formatAbuDhabiDate(iso) : '—';
 }
 
 // ── Page ──────────────────────────────────────────────────────────────────────
@@ -215,7 +216,7 @@ export default function MarketplacePage() {
       if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
         bc = new BroadcastChannel('fleet360-exchange-live');
         bc.onmessage = () => {
-          setLastLiveSyncAt(new Date().toLocaleTimeString('en-AE'));
+          setLastLiveSyncAt(formatAbuDhabiTime(new Date(), { includeSeconds: true }));
           void loadRfqs();
           if (selectedId) void loadBids(selectedId);
         };
@@ -225,7 +226,7 @@ export default function MarketplacePage() {
     }
 
     const timer = setInterval(() => {
-      setLastLiveSyncAt(new Date().toLocaleTimeString('en-AE'));
+      setLastLiveSyncAt(formatAbuDhabiTime(new Date(), { includeSeconds: true }));
       void loadRfqs();
       if (selectedId) void loadBids(selectedId);
     }, 10_000);
@@ -496,7 +497,7 @@ export default function MarketplacePage() {
     d.setDate(1);
     return d.toISOString().slice(0, 10);
   });
-  const [stmtPeriodEnd, setStmtPeriodEnd] = useState(() => new Date().toISOString().slice(0, 10));
+  const [stmtPeriodEnd, setStmtPeriodEnd] = useState(() => formatAbuDhabiIsoDate());
   const [settlementActing, setSettlementActing] = useState(false);
 
   const loadStatements = useCallback(async () => {

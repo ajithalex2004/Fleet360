@@ -48,6 +48,13 @@ import {
   type VisitStatus,
 } from '@/lib/service-tickets/dispatch';
 import { FsmLiveFieldMap } from '../components/fsm-live-field-map';
+import {
+  ABU_DHABI_OFFSET_MINUTES,
+  formatAbuDhabiDateTimeLocalInput,
+  formatAbuDhabiIsoDate,
+  formatAbuDhabiTimeRange,
+  parseAbuDhabiDateTimeLocalToIso,
+} from '@/lib/time/abu-dhabi';
 
 const HOURS = Array.from({ length: 14 }, (_, i) => i + 7); // 07:00 .. 20:00
 const TIMELINE_START_HOUR = 7;
@@ -89,24 +96,17 @@ function addDays(isoDay: string, delta: number): string {
 }
 
 function toLocalDateTimeInput(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return formatAbuDhabiDateTimeLocalInput(iso);
 }
 
 function computeBarPosition(startIso: string, endIso: string, dayIso: string): { leftPct: number; widthPct: number } | null {
-  const dayStart = new Date(`${dayIso}T00:00:00`);
-  const windowStart = new Date(dayStart);
-  windowStart.setHours(TIMELINE_START_HOUR, 0, 0, 0);
-  const windowEnd = new Date(dayStart);
-  windowEnd.setHours(TIMELINE_END_HOUR, 0, 0, 0);
+  const pad2 = (n: number) => String(n).padStart(2, '0');
+  const ws = new Date(`${dayIso}T${pad2(TIMELINE_START_HOUR)}:00:00+04:00`).getTime();
+  const we = new Date(`${dayIso}T${pad2(TIMELINE_END_HOUR)}:00:00+04:00`).getTime();
 
   const s = new Date(startIso).getTime();
   const e = new Date(endIso).getTime();
-  const ws = windowStart.getTime();
-  const we = windowEnd.getTime();
-  if (!Number.isFinite(s) || !Number.isFinite(e) || e <= ws || s >= we) return null;
+  if (!Number.isFinite(s) || !Number.isFinite(e) || !Number.isFinite(ws) || !Number.isFinite(we) || e <= ws || s >= we) return null;
 
   const clampedStart = Math.max(s, ws);
   const clampedEnd = Math.min(e, we);
@@ -117,7 +117,7 @@ function computeBarPosition(startIso: string, endIso: string, dayIso: string): {
 }
 
 export default function FsmDispatchBoardPage() {
-  const [selectedDate, setSelectedDate] = useState<string>(() => new Date().toISOString().slice(0, 10));
+  const [selectedDate, setSelectedDate] = useState<string>(() => formatAbuDhabiIsoDate());
   const [territoryId, setTerritoryId] = useState<string>('');
   const [department, setDepartment] = useState<string>('');
   const [viewMode, setViewMode] = useState<'split' | 'gantt' | 'map'>('split');
@@ -206,7 +206,7 @@ export default function FsmDispatchBoardPage() {
         }))
         .sort((a, b) => Number(b.rec.eligible) - Number(a.rec.eligible) || b.rec.score - a.rec.score);
 
-      const tzOffsetMinutes = -new Date().getTimezoneOffset();
+      const tzOffsetMinutes = ABU_DHABI_OFFSET_MINUTES;
       for (const candidate of ranked) {
         const slot = suggestNextAvailableSlot({
           dayIso: selectedDate,
@@ -375,7 +375,7 @@ export default function FsmDispatchBoardPage() {
           </button>
           <button
             type="button"
-            onClick={() => setSelectedDate(new Date().toISOString().slice(0, 10))}
+            onClick={() => setSelectedDate(formatAbuDhabiIsoDate())}
             className="ml-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] text-xs font-semibold text-[var(--text-main)] hover:bg-[var(--bg-surface-hover)]"
           >
             Today
@@ -708,8 +708,7 @@ export default function FsmDispatchBoardPage() {
                 <div className="p-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-subtle)]">
                   <div className="text-[10px] uppercase text-[var(--text-muted)]">Schedule Window</div>
                   <div className="font-semibold text-[var(--text-main)] mt-0.5 tabular-nums">
-                    {new Date(selectedVisit.scheduledStartAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} –{' '}
-                    {new Date(selectedVisit.scheduledEndAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    {formatAbuDhabiTimeRange(selectedVisit.scheduledStartAt, selectedVisit.scheduledEndAt)}
                   </div>
                 </div>
               </div>
@@ -886,8 +885,8 @@ function ScheduleVisitModal({
           ticketId,
           teamId: teamId || null,
           crew,
-          scheduledStartAt: new Date(startLocal).toISOString(),
-          scheduledEndAt: new Date(endLocal).toISOString(),
+          scheduledStartAt: parseAbuDhabiDateTimeLocalToIso(startLocal) ?? new Date(startLocal).toISOString(),
+          scheduledEndAt: parseAbuDhabiDateTimeLocalToIso(endLocal) ?? new Date(endLocal).toISOString(),
           dispatchNotes,
           allowConflicts,
         }),
@@ -1108,8 +1107,8 @@ function ScheduleActivityModal({
           title: title.trim(),
           taskCategory: category,
           assignedTechId: assignedTechId || null,
-          scheduledStartAt: new Date(startLocal).toISOString(),
-          scheduledEndAt: new Date(endLocal).toISOString(),
+          scheduledStartAt: parseAbuDhabiDateTimeLocalToIso(startLocal) ?? new Date(startLocal).toISOString(),
+          scheduledEndAt: parseAbuDhabiDateTimeLocalToIso(endLocal) ?? new Date(endLocal).toISOString(),
         }),
       });
       const data = await res.json().catch(() => ({}));

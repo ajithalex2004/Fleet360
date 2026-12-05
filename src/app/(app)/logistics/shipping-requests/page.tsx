@@ -13,6 +13,7 @@ import {
 import { PageHeader, KpiCard } from '@/components/ui/page-theme';
 import LogisticsDataGrid, { type DataGridColumn } from '@/components/logistics/LogisticsDataGrid';
 import CargoClassificationPanel, { type CargoClassificationMeta } from '@/components/logistics/CargoClassificationPanel';
+import { formatAbuDhabiDateTime } from '@/lib/time/abu-dhabi';
 
 type RequestMetadata = CargoClassificationMeta;
 interface ShippingRequest {
@@ -56,7 +57,7 @@ const chipColor = (s: string): string => {
 function Chip({ value }: { value: string }) {
   return <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium border ${chipColor(value)}`}>{value.replace(/_/g, ' ')}</span>;
 }
-const dt = (iso: string | null) => iso ? new Date(iso).toLocaleString('en-AE', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
+const dt = (iso: string | null) => (iso ? formatAbuDhabiDateTime(iso) : '—');
 
 const EMPTY = {
   shipperId: '', shipmentType: '', originName: '', destinationName: '',

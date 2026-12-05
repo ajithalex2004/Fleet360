@@ -1,6 +1,5 @@
 'use client';
 import React, { useState, useEffect, useCallback } from 'react';
-import Link from 'next/link';
 import {
   combineMasterOptions,
   LogisticsMessage,
@@ -13,6 +12,7 @@ import {
 } from '@/components/logistics/master-data-fields';
 import ContractedRateLookup from '@/components/logistics/ContractedRateLookup';
 import AccessorialPreviewPanel from '@/components/logistics/AccessorialPreviewPanel';
+import { formatAbuDhabiDate } from '@/lib/time/abu-dhabi';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -474,7 +474,7 @@ function QuotesList({ quotes, loading }: { quotes: Quote[]; loading: boolean }) 
                 </span>
               </td>
               <td className="px-4 py-3 text-[var(--text-faint)] text-xs">
-                {new Date(q.created_at).toLocaleDateString('en-AE')}
+                {formatAbuDhabiDate(q.created_at)}
               </td>
             </tr>
           ))}

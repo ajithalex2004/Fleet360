@@ -15,6 +15,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { formatAbuDhabiDateTime, formatAbuDhabiIsoDate, formatAbuDhabiTime } from '@/lib/time/abu-dhabi';
 import {
   Route as RouteIcon,
   Sparkles,
@@ -74,9 +75,8 @@ const OUTCOME_BADGE: Record<string, string> = {
 };
 
 function fmtTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toISOString().slice(11, 16);
+  const formatted = formatAbuDhabiTime(iso);
+  return formatted === '—' ? iso : formatted;
 }
 
 function fmtMoney(v: number, ccy = 'AED'): string {
@@ -90,7 +90,7 @@ export default function FsmRoutesAndIntegrationsPage() {
   const [banner, setBanner] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   // Route optimization state
-  const [planDate, setPlanDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [planDate, setPlanDate] = useState(() => formatAbuDhabiIsoDate());
   const [objective, setObjective] = useState<RouteObjective>('balanced');
   const [territoryId, setTerritoryId] = useState('');
   const [defaultWorkMins, setDefaultWorkMins] = useState('60');
@@ -1000,7 +1000,7 @@ export default function FsmRoutesAndIntegrationsPage() {
                       </span>
                     </div>
                     <p className="mt-1 truncate text-muted-foreground">{h.senderOrDevice} · {h.ticketReadableId}</p>
-                    <p className="text-[11px] text-muted-foreground">{new Date(h.createdAt).toLocaleString()}</p>
+                    <p className="text-[11px] text-muted-foreground">{formatAbuDhabiDateTime(h.createdAt)}</p>
                   </div>
                 ))}
               </div>
@@ -1112,7 +1112,7 @@ export default function FsmRoutesAndIntegrationsPage() {
                         </div>
                         <div className="mt-0.5 text-[11px] text-muted-foreground">
                           Endpoint: <code>{k.sourceType === 'IOT_BMS' ? '/api/service-tickets/iot-ingest' : '/api/service-tickets/email-ingest'}</code> · Dedup: {k.dedupWindowMins}m
-                          {k.lastUsedAt ? ` · Last used ${new Date(k.lastUsedAt).toLocaleString()}` : ''}
+                          {k.lastUsedAt ? ` · Last used ${formatAbuDhabiDateTime(k.lastUsedAt)}` : ''}
                         </div>
                       </div>
                       <button
@@ -1250,7 +1250,7 @@ export default function FsmRoutesAndIntegrationsPage() {
                 events.map((ev) => (
                   <tr key={ev.id} className="hover:bg-muted/30">
                     <td className="px-3 py-2 whitespace-nowrap text-muted-foreground">
-                      {new Date(ev.createdAt).toLocaleString()}
+                      {formatAbuDhabiDateTime(ev.createdAt)}
                     </td>
                     <td className="px-3 py-2 font-mono text-[11px]">{ev.sourceType}</td>
                     <td className="px-3 py-2">

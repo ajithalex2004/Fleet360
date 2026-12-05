@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
+import { formatAbuDhabiDate, formatAbuDhabiDateTime, formatAbuDhabiTime } from '@/lib/time/abu-dhabi';
 import {
   Radio, Compass, Truck, Layers,
 } from 'lucide-react';
@@ -224,21 +225,8 @@ interface StatusLog {
 
 function formatTimelineDateTime(iso: string): string {
   if (!iso) return '—';
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return iso;
-  const datePart = d.toLocaleDateString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    timeZone: 'Asia/Dubai',
-  });
-  const timePart = d.toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-    timeZone: 'Asia/Dubai',
-  });
-  return `${datePart}, ${timePart}`;
+  const formatted = formatAbuDhabiDateTime(iso);
+  return formatted === '—' ? iso : formatted;
 }
 
 interface DispatchMessage {
@@ -869,7 +857,7 @@ export default function DrayageJobTrackingPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to extend ETC');
       delete alertedEtcJobsRef.current[jobIdToExtend];
-      showToast('success', `ETC extended by +${minutesToAdd}m (New ETC: ${new Date(data.etcTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai' })})`);
+      showToast('success', `ETC extended by +${minutesToAdd}m (New ETC: ${formatAbuDhabiTime(data.etcTime)})`);
       await loadData();
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'Error extending ETC');
@@ -1418,7 +1406,7 @@ export default function DrayageJobTrackingPage() {
                           </span>
                         ) : job.etcTime ? (
                           <span className={isExpired ? 'text-rose-300 font-bold' : 'text-amber-300 font-bold'}>
-                            ETC: {new Date(job.etcTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai' })}
+                            ETC: {formatAbuDhabiTime(job.etcTime)}
                             {' · '}
                             {isExpired
                               ? minsLeft !== null && minsLeft < 0
@@ -1971,7 +1959,7 @@ export default function DrayageJobTrackingPage() {
                               : `${activeJob.riskRadar.doHoursRemaining}h left`}
                           </strong>
                           <div className="text-[9px] text-[var(--text-muted)]">
-                            {new Date(activeJob.riskRadar.doExpiryDate).toLocaleDateString()}
+                            {formatAbuDhabiDate(activeJob.riskRadar.doExpiryDate)}
                           </div>
                         </div>
                       </div>
@@ -2196,10 +2184,7 @@ export default function DrayageJobTrackingPage() {
                                 <>
                                   Expected Completion:{' '}
                                   <strong className="text-[var(--text-main)] font-mono">
-                                    {new Date(activeJob.etcTime).toLocaleTimeString([], {
-                                      hour: '2-digit',
-                                      minute: '2-digit',
-                                    })}
+                                    {formatAbuDhabiTime(activeJob.etcTime)}
                                   </strong>
                                   {' · '}
                                   <span
@@ -3215,7 +3200,7 @@ export default function DrayageJobTrackingPage() {
                         EDI Electronic Clearance Received ({ediResult.providerLabel})
                       </span>
                       <span className="font-mono text-[10px] text-[var(--text-muted)]">
-                        {new Date(ediResult.verifiedAt).toLocaleTimeString()}
+                        {formatAbuDhabiTime(ediResult.verifiedAt, { includeSeconds: true })}
                       </span>
                     </div>
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-2 pt-2 text-[11px]">

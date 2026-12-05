@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { ArrowRight, DatabaseZap, Map, Plus, RefreshCw, Truck, X } from 'lucide-react';
 import LogisticsDataGrid, { type DataGridColumn } from '@/components/logistics/LogisticsDataGrid';
 import LocationPickerModal, { type PickedLocation } from '@/components/logistics/LocationPickerModal';
+import { formatAbuDhabiDate, formatAbuDhabiDateTimeLocalInput } from '@/lib/time/abu-dhabi';
 
 interface Shipment {
   id: string;
@@ -40,7 +41,7 @@ const EMPTY = {
   destinationLng: null as number | null,
   shipmentType: 'FTL',
   requestedVehicleType: '',
-  pickupWindowFrom: new Date().toISOString().slice(0, 16),
+  pickupWindowFrom: formatAbuDhabiDateTimeLocalInput(),
   deliveryWindowTo: '',
   totalWeightKg: '',
   customerRateAmount: '',
@@ -72,7 +73,7 @@ const ACTIVE = new Set(['DRAFT', 'PENDING', 'APPROVED', 'ASSIGNED', 'DISPATCHED'
 const DONE = new Set(['DELIVERED', 'POD_SUBMITTED', 'CLOSED']);
 
 function dt(value: string | null) {
-  return value ? new Date(value).toLocaleDateString('en-AE') : '-';
+  return value ? formatAbuDhabiDate(value) : '-';
 }
 
 export default function LogisticsTripsPage() {
