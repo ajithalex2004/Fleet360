@@ -7,16 +7,12 @@ import {
   User,
   Phone,
   MessageCircle,
-  FileText,
   Clock,
-  AlertTriangle,
   Flame,
-  ShieldCheck,
   Fuel,
   Gauge,
   MapPin,
   Calendar,
-  Wrench,
   CheckCircle2,
   ExternalLink,
   RefreshCw,
@@ -28,6 +24,7 @@ import {
 } from 'lucide-react';
 import type { TicketContext360Data } from '@/lib/service-tickets/context-360-engine';
 import type { RecoveryOptionsData } from '@/lib/service-tickets/towing-recovery-engine';
+import { formatAbuDhabiDate, formatAbuDhabiDateTime } from '@/lib/time/abu-dhabi';
 import { CostLedgerCard } from './cost-ledger-card';
 import type { ServiceTicket } from '@/types/service-tickets';
 
@@ -387,7 +384,7 @@ export function ContextDrawer360({
                       ['Asset / equipment', [ticket.customFields?.assetNo, ticket.customFields?.assetName].filter(Boolean).join(' · ')],
                       ['S.No / Tag ID', ticket.customFields?.serialNumber],
                       ['Channel', CHANNEL_LABEL[ticket.requestChannel ?? ''] ?? ticket.requestChannel],
-                      ['Service needed at', ticket.serviceNeededAt ? new Date(ticket.serviceNeededAt).toLocaleString() : null],
+                      ['Service needed at', ticket.serviceNeededAt ? formatAbuDhabiDateTime(ticket.serviceNeededAt) : null],
                       ['Entitlement / billing', ENTITLEMENT_LABEL[ticket.entitlementType ?? ''] ?? ticket.entitlementType],
                     ] as Array<[string, unknown]>).map(([label, value]) => (
                       <div key={label}>
@@ -429,7 +426,7 @@ export function ContextDrawer360({
                         <span className="absolute -left-[21px] top-1 w-2.5 h-2.5 rounded-full bg-cyan-400 ring-2 ring-slate-900" />
                         <div className="flex flex-wrap items-baseline justify-between gap-x-2">
                           <strong className="text-white">{h.status}</strong>
-                          <span className="text-slate-500 tabular-nums">{h.date ? new Date(h.date).toLocaleString() : '—'}</span>
+                          <span className="text-slate-500 tabular-nums">{h.date ? formatAbuDhabiDateTime(h.date) : '—'}</span>
                         </div>
                         <div className="text-slate-400">by {h.actorName ?? h.actor ?? 'System'}</div>
                         {h.note && <div className="text-slate-500">{h.note}</div>}
@@ -630,7 +627,7 @@ export function ContextDrawer360({
                             </span>
                           </div>
                           <div className="text-[10px] text-slate-500 mt-0.5">
-                            {rt.createdAt ? new Date(rt.createdAt).toLocaleDateString() : 'Recent'} ·{' '}
+                            {rt.createdAt ? formatAbuDhabiDate(rt.createdAt) : 'Recent'} ·{' '}
                             {rt.ticketType}
                           </div>
                         </div>

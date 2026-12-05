@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
+import { formatAbuDhabiDate, formatAbuDhabiDateTime, formatAbuDhabiTime } from '@/lib/time/abu-dhabi';
 import {
   Globe,
   Search,
@@ -389,7 +390,7 @@ export default function ConsigneeTrackingPortalPage() {
       if (!res.ok) throw new Error(data.error || 'Failed to extend ETC');
       showToast(
         'success',
-        `Warehouse offload ETC extended by +${minutesToAdd / 60}h (New ETC: ${new Date(data.etcTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`,
+        `Warehouse offload ETC extended by +${minutesToAdd / 60}h (New ETC: ${formatAbuDhabiTime(data.etcTime)})`,
       );
       await loadData();
     } catch (err) {
@@ -419,7 +420,7 @@ export default function ConsigneeTrackingPortalPage() {
       if (!res.ok) throw new Error(data.error || 'Failed to extend Delivery Order');
       showToast(
         'success',
-        `Delivery Order extended by +3 Days (Valid until ${new Date(data.newDoExpiryDate).toLocaleDateString()})`,
+        `Delivery Order extended by +3 Days (Valid until ${formatAbuDhabiDate(data.newDoExpiryDate)})`,
       );
       await loadData();
     } catch (err) {
@@ -763,7 +764,7 @@ export default function ConsigneeTrackingPortalPage() {
                           <>
                             Expected Empty Release:{' '}
                             <strong className="font-mono text-[var(--text-main)]">
-                              {new Date(activeJob.etcTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                              {formatAbuDhabiTime(activeJob.etcTime)}
                             </strong>
                             {' · '}
                             {new Date(activeJob.etcTime).getTime() <= Date.now()
@@ -821,7 +822,7 @@ export default function ConsigneeTrackingPortalPage() {
                     value={doCountdown.label}
                     sub={
                       activeJob.doExpiryDate
-                        ? `Valid til ${new Date(activeJob.doExpiryDate).toLocaleDateString()}`
+                        ? `Valid til ${formatAbuDhabiDate(activeJob.doExpiryDate)}`
                         : 'Electronic DO Active'
                     }
                     icon={Clock}
@@ -976,12 +977,7 @@ export default function ConsigneeTrackingPortalPage() {
                         </div>
                         <span className="text-[8px] font-mono text-slate-400 mt-0.5">
                           {activeJob.podSignedAt
-                            ? new Date(activeJob.podSignedAt).toLocaleString([], {
-                                month: 'short',
-                                day: 'numeric',
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })
+                            ? formatAbuDhabiDateTime(activeJob.podSignedAt)
                             : 'Verified Digital Stamp'}
                         </span>
                       </div>
@@ -1023,10 +1019,7 @@ export default function ConsigneeTrackingPortalPage() {
                               {log.status}
                             </span>
                             <span className="text-[10px] text-[var(--text-muted)]">
-                              {new Date(log.timestamp).toLocaleTimeString([], {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}{' '}
+                              {formatAbuDhabiTime(log.timestamp)}{' '}
                               · {log.actor}
                             </span>
                           </div>

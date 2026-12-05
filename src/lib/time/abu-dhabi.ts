@@ -6,6 +6,7 @@
  */
 
 export const ABU_DHABI_TIMEZONE = 'Asia/Dubai';
+export const ABU_DHABI_OFFSET_MINUTES = 240;
 export const ABU_DHABI_OFFSET_MS = 4 * 60 * 60 * 1000;
 export const ABU_DHABI_TZ_LABEL = 'UTC+4:00';
 
@@ -146,6 +147,47 @@ export function formatAbuDhabiDate(
     const p = toAbuDhabiParts(d);
     return p ? `${p.year}-${p.month}-${p.day}` : '—';
   }
+}
+
+/**
+ * Return YYYY-MM-DD calendar date strictly in Abu Dhabi (UTC+4:00).
+ * Safe for `<input type="date">` defaults and export filenames even between 00:00-03:59 UAE time.
+ */
+export function formatAbuDhabiIsoDate(
+  input: string | Date | number | null | undefined = new Date(),
+): string {
+  const p = toAbuDhabiParts(input);
+  if (!p) return '';
+  return `${p.year}-${p.month}-${p.day}`;
+}
+
+/**
+ * Format a timestamp as `YYYY-MM-DDTHH:mm` strictly in Abu Dhabi (UTC+4:00)
+ * for `<input type="datetime-local">` fields.
+ */
+export function formatAbuDhabiDateTimeLocalInput(
+  input: string | Date | number | null | undefined = new Date(),
+): string {
+  const p = toAbuDhabiParts(input);
+  if (!p) return '';
+  return `${p.year}-${p.month}-${p.day}T${p.hour24Str}:${p.minute}`;
+}
+
+/**
+ * Parse a `YYYY-MM-DDTHH:mm` value entered as Abu Dhabi (UTC+4:00) wall-clock time
+ * into a UTC ISO-8601 timestamp string.
+ */
+export function parseAbuDhabiDateTimeLocalToIso(localInput: string): string | null {
+  const cleaned = localInput.trim();
+  if (!cleaned) return null;
+  if (/[zZ]$|[+-]\d{2}:\d{2}$/.test(cleaned)) {
+    const direct = new Date(cleaned);
+    return Number.isNaN(direct.getTime()) ? null : direct.toISOString();
+  }
+  const withSec = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(cleaned) ? `${cleaned}:00` : cleaned;
+  const parsed = new Date(`${withSec}+04:00`);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toISOString();
 }
 
 /**

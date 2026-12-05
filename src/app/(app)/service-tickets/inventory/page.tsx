@@ -14,6 +14,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { formatAbuDhabiDateTime } from '@/lib/time/abu-dhabi';
 import {
   Package,
   Truck,
@@ -1391,7 +1392,7 @@ export default function FsmInventoryPage() {
                   {movements.map((m) => (
                     <tr key={m.id} className="hover:bg-muted/30">
                       <td className="px-3 py-2 text-muted-foreground whitespace-nowrap">
-                        {new Date(m.createdAt).toLocaleString()}
+                        {formatAbuDhabiDateTime(m.createdAt)}
                       </td>
                       <td className="px-3 py-2">
                         <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${MOVEMENT_BADGE[m.movementType] ?? 'bg-muted'}`}>

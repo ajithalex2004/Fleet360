@@ -1,6 +1,7 @@
 'use client';
 import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
+import { formatAbuDhabiDate, formatAbuDhabiTime } from '@/lib/time/abu-dhabi';
 import {
   Truck, MapPin, Inbox, Package,
   Plus, Map, Gavel, Building2, WalletCards,
@@ -71,7 +72,7 @@ export default function LogisticsDashboard() {
           <>
             <span className="inline-flex items-center gap-1.5 text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1.5 rounded-full">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              Live · {lastUpdated.toLocaleTimeString()}
+              Live · {formatAbuDhabiTime(lastUpdated, { includeSeconds: true })}
             </span>
             <Link href="/logistics/trips"
               className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-2 text-sm font-semibold text-white hover:opacity-90 transition-all shadow-lg shadow-amber-500/30">
@@ -134,7 +135,7 @@ export default function LogisticsDashboard() {
                         </td>
                         <td className="py-3 text-[var(--text-muted)]">{trip.customer_name ?? '—'}</td>
                         <td className="py-3 text-[var(--text-muted)] text-xs">
-                          {trip.start_date ? new Date(trip.start_date).toLocaleDateString('en-AE') : '—'}
+                          {trip.start_date ? formatAbuDhabiDate(trip.start_date) : '—'}
                         </td>
                       </tr>
                     ))}

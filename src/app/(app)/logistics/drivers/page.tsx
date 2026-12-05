@@ -1,6 +1,7 @@
 'use client';
 import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
+import { formatAbuDhabiDate } from '@/lib/time/abu-dhabi';
 
 interface DriverStat {
   driverId: string;
@@ -158,7 +159,7 @@ export default function LogisticsDriversPage() {
                       {d.license_expiry ? (
                         <span className={expired ? 'text-red-400 font-medium' : expiring ? 'text-amber-400 font-medium' : 'text-[var(--text-muted)]'}>
                           {expired ? '⚠️ ' : expiring ? '⏰ ' : ''}
-                          {new Date(d.license_expiry).toLocaleDateString('en-AE')}
+                          {formatAbuDhabiDate(d.license_expiry)}
                         </span>
                       ) : '—'}
                     </td>

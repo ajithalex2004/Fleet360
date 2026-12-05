@@ -5,6 +5,8 @@
  * for live fleet telematics and real-time monitoring across Abu Dhabi, Dubai, Sharjah, and Northern Emirates.
  */
 
+import { formatAbuDhabiDate, formatAbuDhabiTime } from '@/lib/time/abu-dhabi';
+
 export interface AreaCenter {
   name: string;
   lat: number;
@@ -120,15 +122,12 @@ export function resolveLocation(
   const pingDate = occurredAt ? new Date(occurredAt) : new Date();
   const validDate = isNaN(pingDate.getTime()) ? new Date() : pingDate;
 
-  // Format date & time
-  const dateFormatted = validDate.toLocaleDateString('en-GB', { timeZone: 'Asia/Dubai' }); // "05/11/2026"
-  const timeFormatted = validDate.toLocaleTimeString('en-US', {
-    timeZone: 'Asia/Dubai',
+  // Format date & time strictly in Abu Dhabi (UTC+4:00)
+  const dateFormatted = formatAbuDhabiDate(validDate);
+  const timeFormatted = formatAbuDhabiTime(validDate, {
+    includeSeconds: true,
     hour12: true,
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  }); // "07:15:30 PM"
+  });
   const relativeFreshness = formatLocationFreshness(validDate);
   const timestampIso = validDate.toISOString();
 

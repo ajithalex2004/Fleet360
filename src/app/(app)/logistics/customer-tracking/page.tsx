@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { MapPinned, PackageCheck, RefreshCcw, Search, Send, Truck } from 'lucide-react';
 import { KpiCard, PageHeader, Panel, StatusPill } from '@/components/ui/page-theme';
+import { formatAbuDhabiDateTime } from '@/lib/time/abu-dhabi';
 
 // Mapbox component touches window — load client-only.
 const ShipmentTrackingMap = dynamic(() => import('@/components/logistics/ShipmentTrackingMap'), { ssr: false });
@@ -41,7 +42,7 @@ function useTenantQuery(tenantId: string | null) {
 }
 
 function dateLabel(value?: string | null) {
-  return value ? new Date(value).toLocaleString('en-AE') : '-';
+  return value ? formatAbuDhabiDateTime(value) : '-';
 }
 
 export default function LogisticsCustomerTrackingPage() {

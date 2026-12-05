@@ -13,6 +13,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { formatAbuDhabiTimeRange } from '@/lib/time/abu-dhabi';
 import {
   Users,
   UserCheck,
@@ -1132,7 +1133,7 @@ function ShiftsModal({ technician, onClose }: { technician: FsmTechnician; onClo
                 <div>
                   <span className="font-semibold text-[var(--text-main)]">{s.entryType.replace('_', ' ')}</span>
                   <span className="text-[var(--text-muted)] ml-2">
-                    {new Date(s.startsAt).toLocaleString()} → {new Date(s.endsAt).toLocaleString()}
+                    {formatAbuDhabiTimeRange(s.startsAt, s.endsAt)}
                   </span>
                   {s.notes && <p className="text-[11px] text-[var(--text-faint)]">{s.notes}</p>}
                 </div>

@@ -1,5 +1,6 @@
 'use client';
 import React, { useState, useEffect, useCallback } from 'react';
+import { formatAbuDhabiDate } from '@/lib/time/abu-dhabi';
 
 interface Vehicle {
   id: string;
@@ -49,7 +50,7 @@ function ExpiryCell({ date }: { date: string | null }) {
   return (
     <span className={`text-xs font-medium ${expired ? 'text-red-400' : expiring ? 'text-amber-400' : 'text-[var(--text-muted)]'}`}>
       {expired ? '⚠️ ' : expiring ? '⏰ ' : ''}
-      {new Date(date).toLocaleDateString('en-AE')}
+      {formatAbuDhabiDate(date)}
     </span>
   );
 }

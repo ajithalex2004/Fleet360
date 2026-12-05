@@ -3,14 +3,11 @@
 import React, { useEffect, useState } from 'react';
 import {
   Star,
-  Sparkles,
   ShieldCheck,
-  TrendingUp,
   MessageSquare,
   ThumbsUp,
   UserCheck,
   RefreshCw,
-  ChevronRight,
   Smile,
   Meh,
   Frown,
@@ -19,6 +16,7 @@ import Link from 'next/link';
 import type { CsatAnalyticsSummary } from '@/lib/service-tickets/csat-analytics-engine';
 import { BACK_BUTTON } from '@/lib/ui/toggle';
 import { KpiCard, StatGrid } from '@/components/ui/page-theme';
+import { formatAbuDhabiDate } from '@/lib/time/abu-dhabi';
 
 export default function ServiceTicketsCsatPage() {
   const [loading, setLoading] = useState(true);
@@ -189,7 +187,7 @@ export default function ServiceTicketsCsatPage() {
                         {fb.ticketType}
                       </span>
                       <span className="text-[10px] text-slate-500">
-                        {fb.submittedAt ? new Date(fb.submittedAt).toLocaleDateString() : 'Today'}
+                        {fb.submittedAt ? formatAbuDhabiDate(fb.submittedAt) : 'Today'}
                       </span>
                     </div>
 

@@ -7,6 +7,7 @@ import {
   Key, ShieldAlert, CheckCheck,
 } from 'lucide-react';
 import { PageHeader, KpiCard, Panel } from '@/components/ui/page-theme';
+import { formatAbuDhabiDate, formatAbuDhabiIsoDate } from '@/lib/time/abu-dhabi';
 import {
   fetchDrayageWorkspaceCached,
   getCachedDrayageData,
@@ -74,7 +75,7 @@ export default function DrayageContainersPage() {
   const [terminalName] = useState('Jebel Ali Port - Terminal 1 (DP World)');
   const [warehouseName] = useState('JAFZA South Bonded Fulfillment Hub (Gate 5)');
   const [doExpiryDate, setDoExpiryDate] = useState(new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10));
-  const [dischargeDate, setDischargeDate] = useState(new Date().toISOString().slice(0, 10));
+  const [dischargeDate, setDischargeDate] = useState(() => formatAbuDhabiIsoDate());
   const [sealNumber] = useState('');
   const [weightKg, setWeightKg] = useState(22400);
   const [customsInspection] = useState(true);
@@ -220,7 +221,7 @@ export default function DrayageContainersPage() {
         terminalName: parts[4] || 'Jebel Ali Port - Terminal 1 (DP World)',
         warehouseName: parts[5] || 'JAFZA South Bonded Fulfillment Hub',
         doExpiryDate: parts[6] || new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10),
-        dischargeDate: parts[7] || new Date().toISOString().slice(0, 10),
+        dischargeDate: parts[7] || formatAbuDhabiIsoDate(),
         sealNumber: parts[8] || `SL-${Math.floor(100000 + Math.random() * 900000)}`,
         weightKg: Number(parts[9] || 22000),
       };
@@ -262,7 +263,7 @@ export default function DrayageContainersPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to revalidate Delivery Order');
-      showToast('success', `eDO for ${container.containerNumber} revalidated (+5 Days)! Valid til ${new Date(data.newDoExpiry).toLocaleDateString()}`);
+      showToast('success', `eDO for ${container.containerNumber} revalidated (+5 Days)! Valid til ${formatAbuDhabiDate(data.newDoExpiry)}`);
       invalidateDrayageClientCache();
       await loadContainers(true);
     } catch (err) {
@@ -580,7 +581,7 @@ export default function DrayageContainersPage() {
                         <div className="text-emerald-400 font-semibold">
                           {c.demurrage.freeDaysRemaining}d Remaining
                           <div className="text-[10px] text-[var(--text-muted)] font-normal">
-                            Discharged: {new Date(c.dischargeDate).toLocaleDateString()}
+                            Discharged: {formatAbuDhabiDate(c.dischargeDate)}
                           </div>
                         </div>
                       )}
@@ -595,7 +596,7 @@ export default function DrayageContainersPage() {
                           {readiness.label}
                         </span>
                         <div className="text-[10px] text-[var(--text-muted)]">
-                          eDO Valid: {c.doExpiryDate ? new Date(c.doExpiryDate).toLocaleDateString() : 'N/A'}
+                          eDO Valid: {c.doExpiryDate ? formatAbuDhabiDate(c.doExpiryDate) : 'N/A'}
                           {isDoExpired && <span className="text-rose-400 ml-1 font-bold">(EXPIRED)</span>}
                         </div>
                       </div>
