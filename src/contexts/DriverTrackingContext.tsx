@@ -69,13 +69,7 @@ export function DriverTrackingProvider({ children }: { children: React.ReactNode
     if (typeof window === 'undefined') return null;
     try {
       const isDriverAuthenticated = localStorage.getItem('fleet360_driver_authenticated') === 'true';
-      const hasSessionToken = Boolean(
-        localStorage.getItem('fleet360_session_token') || localStorage.getItem('fleet360_driver_token'),
-      );
-      if (!isDriverAuthenticated && !hasSessionToken) {
-        return null;
-      }
-      if (!isDriverAuthenticated && localStorage.getItem('fleet360_driver_tracking_active') === 'false') {
+      if (!isDriverAuthenticated) {
         return null;
       }
 
