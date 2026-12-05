@@ -17,6 +17,12 @@ import {
   QrCode,
   MapPin,
   Activity,
+  ShieldAlert,
+  Lock,
+  Pencil,
+  RotateCcw,
+  Loader2,
+  Check,
 } from 'lucide-react';
 import { PageHeader, KpiCard, StatusPill } from '@/components/ui/page-theme';
 import FleetDataGrid, { type DataGridColumn } from '@/components/ui/FleetDataGrid';
@@ -24,6 +30,26 @@ import {
   fetchDrayageWorkspaceCached,
   getCachedDrayageData,
 } from '@/lib/logistics/drayage-client-cache';
+import {
+  isDriverJobCompleted,
+  isTenantAdminOverrideRole,
+  MIN_COMPLETED_JOB_EDIT_REASON_LEN,
+  COMPLETED_JOB_REASON_REQUIRED_MESSAGE,
+} from '@/lib/auth/completed-job-lock';
+import {
+  formatAbuDhabiDate,
+  formatAbuDhabiDateTime,
+} from '@/lib/time/abu-dhabi';
+
+interface DrayageStatusLogEntry {
+  id: string;
+  jobId: string;
+  jobCode: string;
+  status: string;
+  notes: string;
+  actor: string;
+  timestamp: string;
+}
 
 interface DrayageJob {
   id: string;
@@ -45,6 +71,7 @@ interface DrayageJob {
   rateAmountAed: number;
   driverAllowanceAed: number;
   placementLocation: string | null;
+  notes?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -68,12 +95,8 @@ function getJobMilestones(job: DrayageJob): LifecycleMilestone[] {
   const isTokenIssued = Boolean(job.tokenNumber) || isInTransit;
   const isAssigned = Boolean(job.assignedVehiclePlate || job.assignedDriverName) || isTokenIssued;
 
-  const createdTime = new Date(job.createdAt).toLocaleString('en-GB', {
-    day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai'
-  });
-  const updatedTime = new Date(job.updatedAt || job.createdAt).toLocaleString('en-GB', {
-    day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai'
-  });
+  const createdTime = formatAbuDhabiDateTime(job.createdAt);
+  const updatedTime = formatAbuDhabiDateTime(job.updatedAt || job.createdAt);
 
   return [
     {
@@ -296,21 +319,60 @@ export default function DrayageHistoryPage() {
   const cached = getCachedDrayageData();
   const [loading, setLoading] = useState(!cached?.jobs);
   const [jobs, setJobs] = useState<DrayageJob[]>(cached?.jobs || []);
+  const [statusLogs, setStatusLogs] = useState<DrayageStatusLogEntry[]>(cached?.statusLogs || []);
   const [search] = useState('');
   const [shipmentFilter, setShipmentFilter] = useState<'ALL' | 'IMPORT' | 'EXPORT'>('ALL');
   const [selectedJobForInvoice, setSelectedJobForInvoice] = useState<DrayageJob | null>(null);
   const [selectedJobForLifecycle, setSelectedJobForLifecycle] = useState<DrayageJob | null>(null);
 
+  // Caller role for Tenant Admin completed-job override controls
+  const [userRole, setUserRole] = useState<string | null>(null);
+  const isTenantAdmin = isTenantAdminOverrideRole(userRole);
+
+  // Tenant Admin Completed Drayage Job Edit / Reopen Modal state
+  const [adminEditJob, setAdminEditJob] = useState<DrayageJob | null>(null);
+  const [adminOverrideMode, setAdminOverrideMode] = useState<'EDIT' | 'REOPEN'>('EDIT');
+  const [adminContainerNumber, setAdminContainerNumber] = useState('');
+  const [adminTokenNumber, setAdminTokenNumber] = useState('');
+  const [adminRateAmountAed, setAdminRateAmountAed] = useState('');
+  const [adminDriverAllowanceAed, setAdminDriverAllowanceAed] = useState('');
+  const [adminNotes, setAdminNotes] = useState('');
+  const [adminReopenStatus, setAdminReopenStatus] = useState('IN_TRANSIT');
+  const [adminEditReason, setAdminEditReason] = useState('');
+  const [adminSaving, setAdminSaving] = useState(false);
+  const [adminError, setAdminError] = useState<string | null>(null);
+  const [adminBannerNotice, setAdminBannerNotice] = useState<string | null>(null);
+
   // Detention Calculator Settings
   const [freeHours, setFreeHours] = useState(4);
   const [hourlyDetentionRate, setHourlyDetentionRate] = useState(150);
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/auth/me', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        const role = data?.user?.role ?? data?.role ?? null;
+        if (typeof role === 'string') setUserRole(role);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const loadData = useCallback(async (forceFresh = false) => {
     try {
       if (!getCachedDrayageData()?.jobs) setLoading(true);
       const data = await fetchDrayageWorkspaceCached({ forceFresh });
-      const loadedJobs = data?.jobs || [];
+      const loadedJobs: DrayageJob[] = data?.jobs || [];
+      const loadedLogs: DrayageStatusLogEntry[] = Array.isArray(data?.statusLogs) ? data.statusLogs : [];
       setJobs(loadedJobs);
+      setStatusLogs(loadedLogs);
+      setSelectedJobForLifecycle((prev) =>
+        prev ? loadedJobs.find((j) => j.id === prev.id) ?? prev : null,
+      );
     } catch {
       // Keep page usable
     } finally {
@@ -321,6 +383,83 @@ export default function DrayageHistoryPage() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  const openAdminOverrideModal = useCallback((job: DrayageJob, mode: 'EDIT' | 'REOPEN' = 'EDIT') => {
+    setAdminEditJob(job);
+    setAdminOverrideMode(mode);
+    setAdminContainerNumber(job.containerNumber || '');
+    setAdminTokenNumber(job.tokenNumber || '');
+    setAdminRateAmountAed(String(job.rateAmountAed ?? 0));
+    setAdminDriverAllowanceAed(String(job.driverAllowanceAed ?? 0));
+    setAdminNotes(job.notes || '');
+    setAdminReopenStatus('IN_TRANSIT');
+    setAdminEditReason('');
+    setAdminError(null);
+  }, []);
+
+  const handleSaveAdminOverride = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminEditJob) return;
+
+    const trimmedReason = adminEditReason.trim();
+    if (trimmedReason.length < MIN_COMPLETED_JOB_EDIT_REASON_LEN) {
+      setAdminError(COMPLETED_JOB_REASON_REQUIRED_MESSAGE);
+      return;
+    }
+
+    const parsedRate = Number(adminRateAmountAed);
+    const parsedAllowance = Number(adminDriverAllowanceAed);
+    if (!Number.isFinite(parsedRate) || parsedRate < 0) {
+      setAdminError('Base rate (AED) must be a valid non-negative number.');
+      return;
+    }
+    if (!Number.isFinite(parsedAllowance) || parsedAllowance < 0) {
+      setAdminError('Driver allowance (AED) must be a valid non-negative number.');
+      return;
+    }
+
+    setAdminSaving(true);
+    setAdminError(null);
+    try {
+      const payload: Record<string, unknown> = {
+        action: 'admin_edit_completed_job',
+        jobId: adminEditJob.id,
+        containerNumber: adminContainerNumber.trim().toUpperCase(),
+        tokenNumber: adminTokenNumber.trim().toUpperCase(),
+        rateAmountAed: parsedRate,
+        driverAllowanceAed: parsedAllowance,
+        notes: adminNotes.trim(),
+        editReason: trimmedReason,
+      };
+      if (adminOverrideMode === 'REOPEN') {
+        payload.status = adminReopenStatus;
+      }
+
+      const res = await fetch('/api/logistics/drayage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setAdminError(json?.error || `Failed to save override (HTTP ${res.status})`);
+        return;
+      }
+
+      const targetCode = adminEditJob.jobCode;
+      setAdminEditJob(null);
+      setAdminBannerNotice(
+        adminOverrideMode === 'REOPEN'
+          ? `Job ${targetCode} reopened to ${adminReopenStatus} with mandatory audit trail logged.`
+          : `Completed job ${targetCode} updated by Tenant Admin with mandatory audit trail logged.`,
+      );
+      await loadData(true);
+    } catch {
+      setAdminError('Network error while saving Tenant Admin override.');
+    } finally {
+      setAdminSaving(false);
+    }
+  };
 
   const filteredJobs = useMemo(() => {
     return jobs.filter((j) => {
@@ -339,18 +478,34 @@ export default function DrayageHistoryPage() {
   }, [jobs, search, shipmentFilter]);
 
   // Completed jobs & stats
-  const completedJobs = useMemo(() => jobs.filter((j) => j.status === 'COMPLETED'), [jobs]);
+  const completedJobs = useMemo(() => jobs.filter((j) => isDriverJobCompleted(j.status)), [jobs]);
   const totalBilledAed = jobs.reduce((sum, j) => sum + j.rateAmountAed, 0);
 
-  
+  const adminOverrideLogsByJob = useMemo(() => {
+    const map = new Map<string, DrayageStatusLogEntry[]>();
+    for (const log of statusLogs) {
+      const upperStatus = (log.status || '').toUpperCase();
+      const isOverride =
+        upperStatus === 'ADMIN_COMPLETED_EDIT' ||
+        upperStatus === 'ADMIN_REOPENED' ||
+        (log.notes || '').includes('[TENANT ADMIN OVERRIDE');
+      if (!isOverride) continue;
+      const list = map.get(log.jobId) ?? [];
+      list.push(log);
+      map.set(log.jobId, list);
+    }
+    return map;
+  }, [statusLogs]);
+
   const historyColumns: DataGridColumn<DrayageJob>[] = useMemo(() => [
     {
       key: 'jobCode',
       header: 'Job Reference',
-      accessor: (j) => `${j.jobCode} ${j.jobPhase} ${new Date(j.createdAt).toLocaleDateString()}`,
+      accessor: (j) => `${j.jobCode} ${j.jobPhase} ${formatAbuDhabiDate(j.createdAt)}`,
       filter: 'text',
       render: (job) => {
         const isL2 = job.jobPhase === 'L2';
+        const overrideCount = adminOverrideLogsByJob.get(job.id)?.length ?? 0;
         return (
           <div>
             <div className="font-mono font-bold text-[var(--text-main)] flex items-center gap-1.5">
@@ -364,9 +519,18 @@ export default function DrayageHistoryPage() {
               >
                 {job.jobPhase}
               </span>
+              {overrideCount > 0 && (
+                <span
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-500/15 text-amber-400 border border-amber-500/30"
+                  title={`${overrideCount} post-completion Tenant Admin override(s) logged`}
+                >
+                  <ShieldAlert className="w-2.5 h-2.5" />
+                  Audit ({overrideCount})
+                </span>
+              )}
             </div>
             <div className="text-[10px] text-[var(--text-muted)]">
-              {new Date(job.createdAt).toLocaleDateString()}
+              {formatAbuDhabiDate(job.createdAt)} (UTC+4:00)
             </div>
           </div>
         );
@@ -438,6 +602,18 @@ export default function DrayageHistoryPage() {
       filter: false,
       render: (job) => (
         <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+          {isTenantAdmin && isDriverJobCompleted(job.status) && (
+            <button
+              type="button"
+              data-testid="admin-edit-completed-drayage-btn"
+              onClick={() => openAdminOverrideModal(job, 'EDIT')}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/35 text-amber-400 hover:bg-amber-500/25 text-[11px] font-semibold transition-colors"
+              title="Tenant Admin: Edit or Reopen Completed Job (Mandatory Audit Reason)"
+            >
+              <Pencil className="w-3 h-3" />
+              Edit Completed Job
+            </button>
+          )}
           <button
             onClick={() => setSelectedJobForLifecycle(job)}
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-main)] border border-[var(--border-subtle)] text-[var(--text-main)] hover:border-blue-500/40 hover:text-blue-400 text-[11px] font-semibold transition-colors"
@@ -456,7 +632,7 @@ export default function DrayageHistoryPage() {
         </div>
       ),
     },
-  ], []);
+  ], [isTenantAdmin, openAdminOverrideModal, adminOverrideLogsByJob]);
 
   // Export CSV for Zoho, QuickBooks, Xero
   const handleExportCsv = (format: 'ZOHO' | 'QUICKBOOKS' | 'XERO') => {
@@ -516,6 +692,25 @@ export default function DrayageHistoryPage() {
       />
 
       {/* Summary KPI Cards */}
+      {adminBannerNotice && (
+        <div
+          data-testid="drayage-admin-override-toast"
+          className="flex items-center justify-between gap-3 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-300"
+        >
+          <div className="flex items-center gap-2 font-medium">
+            <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>{adminBannerNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAdminBannerNotice(null)}
+            className="text-emerald-300/70 hover:text-emerald-200 p-1 rounded"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <KpiCard
           label="Total Historical Jobs"
@@ -646,7 +841,7 @@ export default function DrayageHistoryPage() {
                     </span>
                   </div>
                   <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                    Customer: <strong className="text-[var(--text-main)]">{selectedJobForLifecycle.customerName}</strong> · Ordered on {new Date(selectedJobForLifecycle.createdAt).toLocaleDateString()}
+                    Customer: <strong className="text-[var(--text-main)]">{selectedJobForLifecycle.customerName}</strong> · Ordered on {formatAbuDhabiDate(selectedJobForLifecycle.createdAt)} (UTC+4:00)
                   </p>
                 </div>
               </div>
@@ -660,6 +855,58 @@ export default function DrayageHistoryPage() {
                 </button>
               </div>
             </div>
+
+            {/* Completed-Job Governance Banner */}
+            {isDriverJobCompleted(selectedJobForLifecycle.status) && (
+              <div
+                data-testid="drayage-completed-governance-banner"
+                className={`rounded-xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                  isTenantAdmin
+                    ? 'border-amber-500/35 bg-amber-500/10'
+                    : 'border-slate-500/30 bg-slate-500/10'
+                }`}
+              >
+                <div className="flex items-start gap-2.5 text-xs">
+                  {isTenantAdmin ? (
+                    <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                  ) : (
+                    <Lock className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+                  )}
+                  <div>
+                    <div className="font-bold text-[var(--text-main)]">
+                      {isTenantAdmin
+                        ? 'Completed Drayage Job — Tenant Admin Override Available'
+                        : 'Completed Drayage Job — Read-Only Lock Enforced'}
+                    </div>
+                    <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                      {isTenantAdmin
+                        ? 'Drivers and dispatchers cannot alter completed jobs. Tenant Admins may amend billing/container fields or reopen this job with a mandatory audit reason.'
+                        : 'This job is completed and locked from edits. Only a Tenant Admin can modify or reopen a completed drayage job.'}
+                    </p>
+                  </div>
+                </div>
+                {isTenantAdmin && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openAdminOverrideModal(selectedJobForLifecycle, 'EDIT')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300 hover:bg-amber-500/30 text-[11px] font-bold transition-colors"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                      Edit Completed Job
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openAdminOverrideModal(selectedJobForLifecycle, 'REOPEN')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-orange-500/20 border border-orange-500/40 text-orange-300 hover:bg-orange-500/30 text-[11px] font-bold transition-colors"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Reopen Job
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Corridor Routing Visual */}
             <div className="p-3.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-subtle)] flex items-center justify-between gap-4 text-xs">
@@ -879,12 +1126,76 @@ export default function DrayageHistoryPage() {
               );
             })()}
 
+            {/* Post-Completion Tenant Admin Override Audit Trail */}
+            {(() => {
+              const overrideLogs = adminOverrideLogsByJob.get(selectedJobForLifecycle.id) ?? [];
+              if (overrideLogs.length === 0) return null;
+              return (
+                <div
+                  data-testid="drayage-admin-override-audit-trail"
+                  className="rounded-xl border border-amber-500/35 bg-amber-500/5 p-4 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2 text-xs font-bold text-amber-300 uppercase tracking-wider">
+                      <ShieldAlert className="w-4 h-4 text-amber-400" />
+                      Post-Completion Tenant Admin Audit Trail
+                    </div>
+                    <span className="px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-[10px] font-mono font-bold text-amber-300">
+                      {overrideLogs.length} Override{overrideLogs.length === 1 ? '' : 's'} Logged
+                    </span>
+                  </div>
+                  <div className="space-y-2">
+                    {overrideLogs.map((log) => {
+                      const isReopen = (log.status || '').toUpperCase() === 'ADMIN_REOPENED';
+                      return (
+                        <div
+                          key={log.id}
+                          className="rounded-lg border border-amber-500/25 bg-[var(--bg-main)] p-3 text-xs space-y-1"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border ${
+                                  isReopen
+                                    ? 'bg-orange-500/15 text-orange-300 border-orange-500/35'
+                                    : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+                                }`}
+                              >
+                                {isReopen ? 'Admin Reopened' : 'Admin Override Edit'}
+                              </span>
+                              <span className="font-semibold text-[var(--text-main)]">{log.actor}</span>
+                            </div>
+                            <span className="text-[10px] font-mono text-[var(--text-muted)]">
+                              {formatAbuDhabiDateTime(log.timestamp)}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[var(--text-main)] leading-relaxed break-words">
+                            {log.notes}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
+
             {/* Modal Action Footer */}
             <div className="flex items-center justify-between pt-4 border-t border-[var(--border-subtle)]">
               <div className="text-[11px] text-[var(--text-muted)]">
-                Click any milestone stage to view inspection telemetry or generate invoice.
+                All timestamps shown strictly in Abu Dhabi time (UTC+4:00).
               </div>
               <div className="flex items-center gap-2">
+                {isTenantAdmin && isDriverJobCompleted(selectedJobForLifecycle.status) && (
+                  <button
+                    type="button"
+                    onClick={() => openAdminOverrideModal(selectedJobForLifecycle, 'EDIT')}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300 hover:bg-amber-500/30 text-xs font-bold transition-colors"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    Edit Completed Job
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setSelectedJobForLifecycle(null)}
@@ -1098,12 +1409,12 @@ export default function DrayageHistoryPage() {
 
                   <span className="text-slate-500">Tax Point / Issue Date:</span>
                   <span className="font-mono text-slate-800 text-right">
-                    {new Date(selectedJobForInvoice.createdAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+                    {formatAbuDhabiDate(selectedJobForInvoice.createdAt)}
                   </span>
 
                   <span className="text-slate-500">Supply / Delivery Date:</span>
                   <span className="font-mono text-slate-800 text-right">
-                    {new Date(selectedJobForInvoice.updatedAt || selectedJobForInvoice.createdAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+                    {formatAbuDhabiDate(selectedJobForInvoice.updatedAt || selectedJobForInvoice.createdAt)}
                   </span>
 
                   <span className="text-slate-500">Payment Terms:</span>
@@ -1113,7 +1424,7 @@ export default function DrayageHistoryPage() {
 
                   <span className="text-slate-500">Payment Due Date:</span>
                   <span className="font-mono font-bold text-slate-900 text-right">
-                    {new Date(new Date(selectedJobForInvoice.createdAt).getTime() + 30 * 86400000).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+                    {formatAbuDhabiDate(new Date(new Date(selectedJobForInvoice.createdAt).getTime() + 30 * 86400000))}
                   </span>
 
                   <span className="text-slate-500">Place of Supply:</span>
@@ -1393,6 +1704,221 @@ export default function DrayageHistoryPage() {
                 هذه فاتورة ضريبية رسمية صادرة وفقاً للمادة (59) من اللائحة التنفيذية للمرسوم بقانون اتحادي رقم (8) لسنة 2017 في شأن ضريبة القيمة المضافة بدولة الإمارات العربية المتحدة.
               </p>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Tenant Admin Completed Drayage Job Edit / Reopen Modal */}
+      {adminEditJob && isTenantAdmin && (
+        <div
+          data-testid="admin-edit-completed-drayage-modal"
+          className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+        >
+          <div className="w-full max-w-xl rounded-2xl bg-[var(--bg-surface)] border border-amber-500/40 shadow-2xl overflow-hidden my-8">
+            <div className="px-5 py-4 border-b border-[var(--border-subtle)] bg-amber-500/10 flex items-start justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-400 flex items-center justify-center shrink-0">
+                  <ShieldAlert className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-[var(--text-main)]">
+                    Tenant Admin Override — {adminEditJob.jobCode}
+                  </h3>
+                  <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                    Every post-completion amendment or reopen is permanently recorded in the drayage audit trail and security logs.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => !adminSaving && setAdminEditJob(null)}
+                className="text-[var(--text-muted)] hover:text-[var(--text-main)] p-1 rounded-lg transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveAdminOverride} className="p-5 space-y-4 text-xs">
+              {/* Mode Switcher */}
+              <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[var(--bg-main)] border border-[var(--border-subtle)]">
+                <button
+                  type="button"
+                  onClick={() => setAdminOverrideMode('EDIT')}
+                  className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition-colors ${
+                    adminOverrideMode === 'EDIT'
+                      ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                  }`}
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                  Amend Completed Job
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAdminOverrideMode('REOPEN')}
+                  className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-bold transition-colors ${
+                    adminOverrideMode === 'REOPEN'
+                      ? 'bg-orange-500/20 text-orange-300 border border-orange-500/40'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                  }`}
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Reopen Job
+                </button>
+              </div>
+
+              {adminOverrideMode === 'REOPEN' && (
+                <div className="space-y-1.5 rounded-xl border border-orange-500/30 bg-orange-500/5 p-3">
+                  <label className="block text-[11px] font-bold text-orange-300 uppercase tracking-wider">
+                    Reopen Target Execution Stage
+                  </label>
+                  <select
+                    value={adminReopenStatus}
+                    onChange={(e) => setAdminReopenStatus(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg bg-[var(--bg-main)] border border-[var(--border-subtle)] text-xs text-[var(--text-main)] outline-none focus:border-orange-500"
+                  >
+                    <option value="IN_TRANSIT">IN_TRANSIT — Active Corridor Transit</option>
+                    <option value="PLACED_AT_RAMP">PLACED_AT_RAMP — Placed at Warehouse Ramp</option>
+                    <option value="CONTAINER_DETACHED">CONTAINER_DETACHED — Chassis Drop / Destuffing</option>
+                    <option value="ASSIGNED">ASSIGNED — Assigned to Tractor & Driver</option>
+                  </select>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-semibold text-[var(--text-muted)]">
+                    Container Number
+                  </label>
+                  <input
+                    type="text"
+                    value={adminContainerNumber}
+                    onChange={(e) => setAdminContainerNumber(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg bg-[var(--bg-main)] border border-[var(--border-subtle)] text-xs font-mono text-[var(--text-main)] outline-none focus:border-amber-500"
+                    required
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-semibold text-[var(--text-muted)]">
+                    Port Token Number
+                  </label>
+                  <input
+                    type="text"
+                    value={adminTokenNumber}
+                    onChange={(e) => setAdminTokenNumber(e.target.value)}
+                    placeholder="e.g. DPW-TRN-8839"
+                    className="w-full px-3 py-2 rounded-lg bg-[var(--bg-main)] border border-[var(--border-subtle)] text-xs font-mono text-[var(--text-main)] outline-none focus:border-amber-500"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-semibold text-[var(--text-muted)]">
+                    Base Haulage Rate (AED)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={adminRateAmountAed}
+                    onChange={(e) => setAdminRateAmountAed(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg bg-[var(--bg-main)] border border-[var(--border-subtle)] text-xs font-mono text-[var(--text-main)] outline-none focus:border-amber-500"
+                    required
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-semibold text-[var(--text-muted)]">
+                    Driver Allowance (AED)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={adminDriverAllowanceAed}
+                    onChange={(e) => setAdminDriverAllowanceAed(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg bg-[var(--bg-main)] border border-[var(--border-subtle)] text-xs font-mono text-[var(--text-main)] outline-none focus:border-amber-500"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-[11px] font-semibold text-[var(--text-muted)]">
+                  Operational Notes
+                </label>
+                <textarea
+                  rows={2}
+                  value={adminNotes}
+                  onChange={(e) => setAdminNotes(e.target.value)}
+                  placeholder="Optional updated operational remarks..."
+                  className="w-full px-3 py-2 rounded-lg bg-[var(--bg-main)] border border-[var(--border-subtle)] text-xs text-[var(--text-main)] outline-none focus:border-amber-500 resize-none"
+                />
+              </div>
+
+              {/* Mandatory Audit Reason */}
+              <div className="space-y-1.5 rounded-xl border border-amber-500/35 bg-amber-500/5 p-3">
+                <div className="flex items-center justify-between">
+                  <label className="block text-[11px] font-bold text-amber-300 uppercase tracking-wider">
+                    Mandatory Edit / Reopen Reason *
+                  </label>
+                  <span
+                    className={`text-[10px] font-mono ${
+                      adminEditReason.trim().length >= MIN_COMPLETED_JOB_EDIT_REASON_LEN
+                        ? 'text-emerald-400'
+                        : 'text-amber-400'
+                    }`}
+                  >
+                    {adminEditReason.trim().length}/{MIN_COMPLETED_JOB_EDIT_REASON_LEN} min chars
+                  </span>
+                </div>
+                <textarea
+                  data-testid="admin-drayage-edit-reason-input"
+                  rows={3}
+                  value={adminEditReason}
+                  onChange={(e) => setAdminEditReason(e.target.value)}
+                  placeholder="Explain why this completed drayage job is being modified or reopened (e.g. FTA billing rate correction approved by Finance, container typo correction)..."
+                  className="w-full px-3 py-2 rounded-lg bg-[var(--bg-main)] border border-amber-500/30 text-xs text-[var(--text-main)] outline-none focus:border-amber-400 resize-none"
+                  required
+                />
+              </div>
+
+              {adminError && (
+                <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-300">
+                  {adminError}
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
+                <button
+                  type="button"
+                  disabled={adminSaving}
+                  onClick={() => setAdminEditJob(null)}
+                  className="px-3.5 py-2 rounded-lg text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-main)] transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={adminSaving || adminEditReason.trim().length < MIN_COMPLETED_JOB_EDIT_REASON_LEN}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 text-xs font-bold transition-colors shadow-sm"
+                >
+                  {adminSaving ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      Saving & Logging Audit...
+                    </>
+                  ) : adminOverrideMode === 'REOPEN' ? (
+                    <>
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Confirm Reopen & Log Audit
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      Save Override & Log Audit
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

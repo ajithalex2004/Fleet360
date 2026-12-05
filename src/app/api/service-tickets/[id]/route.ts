@@ -38,8 +38,10 @@ import { checkFsmPermission } from '@/lib/service-tickets/workforce';
 import { getUserFsmScopes } from '@/lib/service-tickets/workforce-db';
 import {
   COMPLETED_JOB_LOCK_MESSAGE,
+  formatCompletedJobAuditNote,
   isFsmTicketCompleted,
   isTenantAdminOverrideRole,
+  validateCompletedJobEditReason,
 } from '@/lib/auth/completed-job-lock';
 import { logAudit } from '@/lib/audit';
 import { bestEffortInTx } from '@/lib/db/best-effort';
@@ -171,10 +173,22 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
       const existing = await loadTicket(tenantId, id);
       if (!existing) return NextResponse.json({ ok: false, error: 'Ticket not found' }, { status: 404 });
 
-      // Completed-job lock: only TENANT_ADMIN / SUPER_ADMIN may edit a completed/closed ticket.
+      // Completed-job lock: only TENANT_ADMIN / SUPER_ADMIN may edit or reopen a completed/closed ticket,
+      // and every post-completion admin override requires a mandatory audit edit reason.
       const callerRole = authz.role || req.headers.get('x-user-role') || '';
-      if (isFsmTicketCompleted(existing.status) && !isTenantAdminOverrideRole(callerRole)) {
-        return NextResponse.json({ ok: false, error: COMPLETED_JOB_LOCK_MESSAGE }, { status: 403 });
+      const isExistingCompleted = isFsmTicketCompleted(existing.status);
+      let completedOverrideReason: string | null = null;
+      if (isExistingCompleted) {
+        if (!isTenantAdminOverrideRole(callerRole)) {
+          return NextResponse.json({ ok: false, error: COMPLETED_JOB_LOCK_MESSAGE }, { status: 403 });
+        }
+        const reasonCheck = validateCompletedJobEditReason(
+          body.editReason ?? body.completedJobEditReason,
+        );
+        if (!reasonCheck.ok) {
+          return NextResponse.json({ ok: false, error: reasonCheck.error }, { status: 400 });
+        }
+        completedOverrideReason = reasonCheck.reason;
       }
 
       // P0 Governance: Segregation of Duties & Approval Authorization
@@ -392,6 +406,37 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
       setIf('related_driver_id',      body.relatedDriverId);
       setIf('maintenance_request_id', body.maintenanceRequestId);
       if (body.history      !== undefined) { sets.push(`history = $${p}::jsonb`);       params2.push(JSON.stringify(body.history));      p++; }
+      else if (completedOverrideReason) {
+        const existingHistory = Array.isArray(existing.history) ? existing.history : [];
+        const changedFields: string[] = [];
+        if (effectiveStatus && effectiveStatus !== existing.status) {
+          changedFields.push(`status (${existing.status} → ${effectiveStatus})`);
+        }
+        if (typeof body.title === 'string' && body.title !== existing.title) changedFields.push('title');
+        if (typeof body.priority === 'string' && body.priority !== existing.priority) changedFields.push('priority');
+        if (typeof body.description === 'string' && body.description !== (existing.description ?? '')) changedFields.push('description');
+        if (body.dueDate !== undefined) changedFields.push('dueDate');
+        if (resolvedAssignedTo !== undefined && resolvedAssignedTo !== existing.assigned_to) changedFields.push('assignedTo');
+        if (body.reopenVisits === true) changedFields.push('reopened latest visit');
+
+        const isReopen = Boolean(effectiveStatus && !isFsmTicketCompleted(effectiveStatus));
+        const overrideEntry = {
+          date: new Date().toISOString(),
+          status: effectiveStatus ?? existing.status,
+          actor: userId || callerRole || 'Tenant Admin',
+          note: formatCompletedJobAuditNote({
+            actionLabel: isReopen ? 'REOPENED COMPLETED JOB' : 'EDITED COMPLETED JOB',
+            editReason: completedOverrideReason,
+            changedFields,
+          }),
+          overrideType: isReopen ? 'COMPLETED_JOB_REOPEN' : 'COMPLETED_JOB_EDIT',
+          editReason: completedOverrideReason,
+          changedFields,
+        };
+        sets.push(`history = $${p}::jsonb`);
+        params2.push(JSON.stringify([...existingHistory, overrideEntry]));
+        p++;
+      }
       if (body.attachments  !== undefined) { sets.push(`attachments = $${p}::jsonb`);   params2.push(JSON.stringify(body.attachments));  p++; }
       if (body.comments     !== undefined) { sets.push(`comments = $${p}::jsonb`);      params2.push(JSON.stringify(body.comments));     p++; }
       if (body.customFields !== undefined) { sets.push(`custom_fields = $${p}::jsonb`); params2.push(JSON.stringify(body.customFields)); p++; }
@@ -414,16 +459,62 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
         const ticket = updated[0];
         if (!ticket) return NextResponse.json({ ok: false, error: 'Update affected no rows' }, { status: 404 });
 
+        // When Tenant Admin explicitly reopens a completed ticket AND requests reopening field execution,
+        // reopen the latest COMPLETED visit back to IN_PROGRESS so the assigned technician can resume work.
+        if (
+          completedOverrideReason &&
+          body.reopenVisits === true &&
+          !isFsmTicketCompleted(ticket.status)
+        ) {
+          await tx
+            .$executeRawUnsafe(
+              `UPDATE fsm_work_visits
+                  SET status = 'IN_PROGRESS',
+                      completed_at = NULL,
+                      updated_at = NOW()
+                WHERE id = (
+                  SELECT id
+                    FROM fsm_work_visits
+                   WHERE ticket_id = $1::uuid
+                     AND tenant_id = $2
+                     AND status = 'COMPLETED'
+                   ORDER BY visit_number DESC
+                   LIMIT 1
+                )
+                  AND tenant_id = $2`,
+              ticket.id,
+              tenantId,
+            )
+            .catch(() => {});
+        }
+
+        const isCompletedReopen = Boolean(
+          completedOverrideReason && !isFsmTicketCompleted(ticket.status),
+        );
         void logAudit({
           tenantId,
           userId: userId ?? undefined,
+          userRole: callerRole || undefined,
           entityType: 'ServiceTicket',
           entityId: ticket.id,
           entityName: ticket.readable_id ?? ticket.id,
-          action: 'UPDATE',
-          details: `${cfg?.type.name ?? 'Ticket'} ${ticket.readable_id ?? ticket.id}: ${
-            Object.keys(body).filter(k => k !== 'history' && k !== 'attachments' && k !== 'comments').join(', ') || 'updated'
-          } → ${ticket.status}`,
+          action: isCompletedReopen ? 'REOPEN' : 'UPDATE',
+          details: completedOverrideReason
+            ? formatCompletedJobAuditNote({
+                actionLabel: isCompletedReopen ? 'REOPENED COMPLETED JOB' : 'EDITED COMPLETED JOB',
+                editReason: completedOverrideReason,
+                changedFields: Object.keys(body).filter(
+                  (k) =>
+                    k !== 'history' &&
+                    k !== 'attachments' &&
+                    k !== 'comments' &&
+                    k !== 'editReason' &&
+                    k !== 'completedJobEditReason',
+                ),
+              })
+            : `${cfg?.type.name ?? 'Ticket'} ${ticket.readable_id ?? ticket.id}: ${
+                Object.keys(body).filter(k => k !== 'history' && k !== 'attachments' && k !== 'comments').join(', ') || 'updated'
+              } → ${ticket.status}`,
         });
 
         const statusChanged = ticket.status !== existing.status;

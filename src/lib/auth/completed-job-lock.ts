@@ -11,6 +11,11 @@
 export const COMPLETED_JOB_LOCK_MESSAGE =
   'This job is completed and locked for editing. Only a Tenant Admin can modify a completed job.';
 
+export const MIN_COMPLETED_JOB_EDIT_REASON_LEN = 5;
+
+export const COMPLETED_JOB_REASON_REQUIRED_MESSAGE =
+  'A mandatory edit reason (at least 5 characters) is required when editing or reopening a completed job.';
+
 const TENANT_ADMIN_OVERRIDE_ROLES = new Set(['TENANT_ADMIN', 'SUPER_ADMIN']);
 
 const FSM_VISIT_LOCKED_STATUSES = new Set(['COMPLETED', 'CANCELLED']);
@@ -71,4 +76,39 @@ export function isDriverJobLockedForRole(
 ): boolean {
   if (isTenantAdminOverrideRole(role)) return false;
   return isDriverJobCompleted(jobStatus);
+}
+
+/**
+ * Validates the mandatory edit reason provided by a Tenant Admin when modifying
+ * or reopening a completed job so every override carries a clear audit rationale.
+ */
+export function validateCompletedJobEditReason(
+  raw: unknown,
+): { ok: true; reason: string } | { ok: false; error: string } {
+  if (typeof raw !== 'string') {
+    return { ok: false, error: COMPLETED_JOB_REASON_REQUIRED_MESSAGE };
+  }
+  const cleaned = raw.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (cleaned.length < MIN_COMPLETED_JOB_EDIT_REASON_LEN) {
+    return { ok: false, error: COMPLETED_JOB_REASON_REQUIRED_MESSAGE };
+  }
+  if (cleaned.length > 1000) {
+    return { ok: false, error: 'Edit reason must be 1,000 characters or fewer.' };
+  }
+  return { ok: true, reason: cleaned };
+}
+
+/**
+ * Builds a consistent, tamper-evident audit note for post-completion Tenant Admin overrides.
+ */
+export function formatCompletedJobAuditNote(input: {
+  actionLabel: string;
+  editReason: string;
+  changedFields?: string[];
+}): string {
+  const fieldsPart =
+    input.changedFields && input.changedFields.length > 0
+      ? ` · Changed: ${input.changedFields.join(', ')}`
+      : '';
+  return `[TENANT ADMIN OVERRIDE — ${input.actionLabel}] Reason: "${input.editReason}"${fieldsPart}`;
 }
