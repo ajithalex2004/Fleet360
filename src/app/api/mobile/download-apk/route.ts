@@ -5,9 +5,9 @@ import fs from 'fs';
 import path from 'path';
 
 const DEFAULT_TECHNICIAN_APK_URL =
-  'https://github.com/ajithalex2004/Fleet360/releases/download/technician-v1.2.2/Fleet360-Technician.apk';
+  'https://github.com/ajithalex2004/Fleet360/releases/download/technician-v1.2.3/Fleet360-Technician.apk';
 const DEFAULT_DRIVER_APK_URL =
-  'https://github.com/ajithalex2004/Fleet360/releases/download/driver-v1.2.4/Fleet360-Driver.apk';
+  'https://github.com/ajithalex2004/Fleet360/releases/download/driver-v1.2.5/Fleet360-Driver.apk';
 
 function safeHttpsUrl(candidate: string | undefined, fallback?: string): string | null {
   for (const raw of [candidate, fallback]) {
@@ -66,9 +66,10 @@ export async function GET(req: NextRequest) {
     if (appType === 'driver') {
       const publicDriverApkPath = path.join(process.cwd(), 'public', 'Fleet360-Driver.apk');
       const rootDriverApkPath = path.join(process.cwd(), 'Fleet360-Driver.apk');
-      const gradleOutputPath = path.join(process.cwd(), 'android', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk');
+      const gradleReleaseOutputPath = path.join(process.cwd(), 'android', 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk');
+      const gradleDebugOutputPath = path.join(process.cwd(), 'android', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk');
 
-      const candidates = [publicDriverApkPath, rootDriverApkPath, gradleOutputPath].filter((p) => fs.existsSync(p));
+      const candidates = [publicDriverApkPath, rootDriverApkPath, gradleReleaseOutputPath, gradleDebugOutputPath].filter((p) => fs.existsSync(p));
       if (candidates.length === 0) {
         const hostedUrl = safeHttpsUrl(process.env.DRIVER_APK_DOWNLOAD_URL, DEFAULT_DRIVER_APK_URL);
         if (hostedUrl) {
