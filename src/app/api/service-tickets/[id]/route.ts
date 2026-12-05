@@ -36,6 +36,11 @@ import {
 } from '@/lib/service-tickets/dispatch-notifications';
 import { checkFsmPermission } from '@/lib/service-tickets/workforce';
 import { getUserFsmScopes } from '@/lib/service-tickets/workforce-db';
+import {
+  COMPLETED_JOB_LOCK_MESSAGE,
+  isFsmTicketCompleted,
+  isTenantAdminOverrideRole,
+} from '@/lib/auth/completed-job-lock';
 import { logAudit } from '@/lib/audit';
 import { bestEffortInTx } from '@/lib/db/best-effort';
 import { isCriticalPriority, ungroundIfClear } from '@/lib/fleet/grounding-blocks';
@@ -165,6 +170,12 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
 
       const existing = await loadTicket(tenantId, id);
       if (!existing) return NextResponse.json({ ok: false, error: 'Ticket not found' }, { status: 404 });
+
+      // Completed-job lock: only TENANT_ADMIN / SUPER_ADMIN may edit a completed/closed ticket.
+      const callerRole = authz.role || req.headers.get('x-user-role') || '';
+      if (isFsmTicketCompleted(existing.status) && !isTenantAdminOverrideRole(callerRole)) {
+        return NextResponse.json({ ok: false, error: COMPLETED_JOB_LOCK_MESSAGE }, { status: 403 });
+      }
 
       // P0 Governance: Segregation of Duties & Approval Authorization
       if (body.status === 'Approved' || body.status === 'Rejected') {

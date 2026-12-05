@@ -15,6 +15,7 @@ import { withAuditedAction } from '@/lib/audited-action';
 import { logAudit } from '@/lib/audit';
 import { captureException } from '@/lib/sentry';
 import { WorkforceError } from '@/lib/service-tickets/workforce-db';
+import { assertFsmJobEditable } from '@/lib/service-tickets/completed-job-guard';
 import { createWorkTask, deleteWorkTask, listWorkTasks, updateWorkTask } from '@/lib/service-tickets/dispatch-db';
 
 export const runtime = 'nodejs';
@@ -48,7 +49,7 @@ async function handlePOST(req: NextRequest) {
   const authz = requireAuthorizedTenant({ headers: req.headers, nextUrl: req.nextUrl });
   if (!authz.ok) return NextResponse.json({ error: authz.error }, { status: authz.status });
   const { tenantId, userId } = authz;
-  const platformRole = req.headers.get('x-user-role') || '';
+  const platformRole = authz.role || req.headers.get('x-user-role') || '';
 
   let body: Record<string, unknown>;
   try {
@@ -59,6 +60,11 @@ async function handlePOST(req: NextRequest) {
 
   return withTenantRls(prisma, tenantId, async (tx) => {
     try {
+      await assertFsmJobEditable(tx, tenantId, {
+        visitId: body.visitId,
+        ticketId: body.ticketId,
+        platformRole,
+      });
       const task = await createWorkTask(tx, tenantId, body);
       void logAudit({
         tenantId,
@@ -85,7 +91,7 @@ async function handlePATCH(req: NextRequest) {
   const authz = requireAuthorizedTenant({ headers: req.headers, nextUrl: req.nextUrl });
   if (!authz.ok) return NextResponse.json({ error: authz.error }, { status: authz.status });
   const { tenantId, userId } = authz;
-  const platformRole = req.headers.get('x-user-role') || '';
+  const platformRole = authz.role || req.headers.get('x-user-role') || '';
 
   let body: Record<string, unknown>;
   try {
@@ -98,6 +104,12 @@ async function handlePATCH(req: NextRequest) {
 
   return withTenantRls(prisma, tenantId, async (tx) => {
     try {
+      await assertFsmJobEditable(tx, tenantId, {
+        taskId: id,
+        visitId: body.visitId,
+        ticketId: body.ticketId,
+        platformRole,
+      });
       const task = await updateWorkTask(tx, tenantId, id, body);
       void logAudit({
         tenantId,
@@ -124,12 +136,13 @@ async function handleDELETE(req: NextRequest) {
   const authz = requireAuthorizedTenant({ headers: req.headers, nextUrl: req.nextUrl });
   if (!authz.ok) return NextResponse.json({ error: authz.error }, { status: authz.status });
   const { tenantId, userId } = authz;
-  const platformRole = req.headers.get('x-user-role') || '';
+  const platformRole = authz.role || req.headers.get('x-user-role') || '';
   const id = req.nextUrl.searchParams.get('id') || '';
   if (!id) return NextResponse.json({ ok: false, error: 'id query parameter is required.' }, { status: 400 });
 
   return withTenantRls(prisma, tenantId, async (tx) => {
     try {
+      await assertFsmJobEditable(tx, tenantId, { taskId: id, platformRole });
       await deleteWorkTask(tx, tenantId, id);
       void logAudit({
         tenantId,

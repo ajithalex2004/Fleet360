@@ -16,8 +16,8 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
 import { BackButton } from '@/components/driver-app/BackButton';
+import { formatAbuDhabiDate, formatAbuDhabiTime } from '@/lib/time/abu-dhabi';
 
 interface TripSummary {
   id: string;
@@ -52,7 +52,6 @@ function formatMinor(minor: number, currency: string): string {
 }
 
 export default function TripHistoryPage() {
-  const router = useRouter();
   const [trips, setTrips] = useState<TripSummary[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>('');
@@ -134,12 +133,12 @@ export default function TripHistoryPage() {
                   {t.direction && ` · ${t.direction}`}
                 </div>
                 <div className="text-base font-semibold text-white">
-                  {new Date(t.departureTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  {formatAbuDhabiTime(t.departureTime, { includeLabel: false })}
                   {' – '}
-                  {new Date(t.arrivalTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  {formatAbuDhabiTime(t.arrivalTime)}
                 </div>
                 <div className="mt-0.5 text-xs text-slate-500">
-                  {new Date(t.departureTime).toLocaleDateString(undefined, {
+                  {formatAbuDhabiDate(t.departureTime, 'en-GB', {
                     weekday: 'short', day: 'numeric', month: 'short',
                   })}
                   {t.vehiclePlate && ` · ${t.vehiclePlate}`}

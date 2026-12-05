@@ -6,8 +6,9 @@
 import React from 'react';
 import { Document, Page, View, Text, Image, StyleSheet } from '@react-pdf/renderer';
 import type { Lang } from '../theme';
-import { colors, spacing, typography, fontFor, dirFor, formatDate } from '../theme';
+import { colors, spacing, typography, fontFor, dirFor } from '../theme';
 import { sanitizePdfImageSource } from '@/lib/service-tickets/fsr-helpers';
+import { formatAbuDhabiDateTime } from '@/lib/time/abu-dhabi';
 
 export interface FsrPdfChecklistItem {
   label: string;
@@ -290,7 +291,7 @@ export function FieldServiceReportPdf({
             </Text>
             <Text style={[s.reportNo, { fontFamily: font }]}>{data.reportNumber}</Text>
             <Text style={[s.brandSub, { fontFamily: font }]}>
-              {formatDate(data.signedAt ?? data.createdAt, lang)}
+              {formatAbuDhabiDateTime(data.signedAt ?? data.createdAt)}
             </Text>
             <Text style={isSigned ? s.badgeSigned : s.badgeDraft}>
               {isSigned
@@ -510,7 +511,7 @@ export function FieldServiceReportPdf({
                 {data.customerSignerTitle ? ` (${data.customerSignerTitle})` : ''}
               </Text>
               <Text style={s.brandSub}>
-                Signed: {data.signedAt ? formatDate(data.signedAt, lang) : 'Pending'}
+                Signed: {data.signedAt ? formatAbuDhabiDateTime(data.signedAt) : 'Pending'}
               </Text>
             </View>
 
@@ -525,7 +526,7 @@ export function FieldServiceReportPdf({
               </View>
               <Text style={s.label}>Field Service Technician</Text>
               <Text style={s.value}>{data.leadTechnicianName || 'Assigned Field Engineer'}</Text>
-              <Text style={s.brandSub}>Report Date: {formatDate(data.createdAt, lang)}</Text>
+              <Text style={s.brandSub}>Report Date: {formatAbuDhabiDateTime(data.createdAt)}</Text>
             </View>
           </View>
         </View>

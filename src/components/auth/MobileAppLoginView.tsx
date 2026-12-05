@@ -365,6 +365,22 @@ export default function MobileAppLoginView({
             localStorage.setItem('fleet360_driver_email', resolvedEmail);
             localStorage.setItem('fleet360_driver_name', displayName);
             window.dispatchEvent(new Event('fleet360_vehicle_changed'));
+
+            // Ensure Driver is immediately Online on server even before redirect completes
+            const driverHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+            if (activeSessionToken) {
+              driverHeaders.Authorization = `Bearer ${activeSessionToken}`;
+            }
+            void fetch('/api/driver/jobs/DRIVER_TELEMETRY/status', {
+              method: 'POST',
+              credentials: 'include',
+              headers: driverHeaders,
+              body: JSON.stringify({
+                action: 'DRIVER_LOGIN',
+                driverName: displayName,
+              }),
+              keepalive: true,
+            }).catch(() => {});
           }
 
           triggerAutoEnableMobilePushOnce({

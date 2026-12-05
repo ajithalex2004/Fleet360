@@ -31,11 +31,17 @@ import {
   QrCode,
   GanttChartSquare,
   Clock,
+  Lock,
   X,
   UploadCloud,
   Download,
 } from 'lucide-react';
 import { PageHeader } from '@/components/ui/page-theme';
+import {
+  COMPLETED_JOB_LOCK_MESSAGE,
+  isFsmVisitLockedForRole,
+} from '@/lib/auth/completed-job-lock';
+import { formatAbuDhabiDateTime } from '@/lib/time/abu-dhabi';
 import type { FsmTechnician } from '@/lib/service-tickets/workforce';
 import {
   REMEDY_CODES,
@@ -110,6 +116,7 @@ function stepIndex(status: VisitStatus): number {
 
 export default function TechnicianFieldAppPage() {
   const [isOnline, setIsOnline] = useState(true);
+  const [userRole, setUserRole] = useState<string>('');
   const [queue, setQueue] = useState<QueuedMutation[]>([]);
   const [syncingQueue, setSyncingQueue] = useState(false);
 
@@ -222,6 +229,30 @@ export default function TechnicianFieldAppPage() {
   useEffect(() => {
     void loadVisits();
   }, [loadVisits]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    void fetch('/api/auth/me', { cache: 'no-store', credentials: 'include' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        const resolvedRole = String(
+          data?.user?.roleCode || data?.user?.role || data?.roleCode || data?.role || '',
+        )
+          .trim()
+          .toUpperCase();
+        if (resolvedRole) setUserRole(resolvedRole);
+      })
+      .catch(() => {});
+  }, []);
+
+  const isVisitLocked = useMemo(
+    () =>
+      Boolean(
+        selectedVisit &&
+          isFsmVisitLockedForRole(selectedVisit.status, selectedVisit.ticketStatus, userRole),
+      ),
+    [selectedVisit, userRole],
+  );
 
   const loadVisitDetails = useCallback(async () => {
     if (!selectedVisit) return;
@@ -354,6 +385,10 @@ export default function TechnicianFieldAppPage() {
     status: VisitStatus,
     extra?: Record<string, unknown>,
   ) => {
+    if (isFsmVisitLockedForRole(visit.status, visit.ticketStatus, userRole)) {
+      setBanner({ kind: 'error', text: COMPLETED_JOB_LOCK_MESSAGE });
+      return;
+    }
     setBanner(null);
     const idempotencyKey = makeUuid();
     let coords: { latitude: number; longitude: number; accuracyM: number } | null = null;
@@ -420,6 +455,10 @@ export default function TechnicianFieldAppPage() {
   const handleAddFieldTask = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedVisit || !newTaskTitle.trim()) return;
+    if (isVisitLocked) {
+      setBanner({ kind: 'error', text: COMPLETED_JOB_LOCK_MESSAGE });
+      return;
+    }
     const res = await fetch('/api/service-tickets/tasks', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -437,6 +476,10 @@ export default function TechnicianFieldAppPage() {
   };
 
   const toggleFieldTask = async (task: FsmWorkTask) => {
+    if (isVisitLocked) {
+      setBanner({ kind: 'error', text: COMPLETED_JOB_LOCK_MESSAGE });
+      return;
+    }
     const res = await fetch('/api/service-tickets/tasks', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -451,6 +494,10 @@ export default function TechnicianFieldAppPage() {
   };
 
   const seedTemplates = async () => {
+    if (isVisitLocked) {
+      setBanner({ kind: 'error', text: COMPLETED_JOB_LOCK_MESSAGE });
+      return;
+    }
     await fetch('/api/service-tickets/checklists/templates', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -461,6 +508,10 @@ export default function TechnicianFieldAppPage() {
 
   const startChecklist = async (templateId: string) => {
     if (!selectedVisit) return;
+    if (isVisitLocked) {
+      setBanner({ kind: 'error', text: COMPLETED_JOB_LOCK_MESSAGE });
+      return;
+    }
     await fetch('/api/service-tickets/checklists/runs', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -475,6 +526,10 @@ export default function TechnicianFieldAppPage() {
   };
 
   const updateChecklistItem = async (run: FsmChecklistRun, itemId: string, value: boolean | string | number | null) => {
+    if (isVisitLocked) {
+      setBanner({ kind: 'error', text: COMPLETED_JOB_LOCK_MESSAGE });
+      return;
+    }
     const nextResponses: ChecklistResponseItem[] = run.responses.map((r) =>
       r.itemId === itemId ? { ...r, value } : r,
     );
@@ -505,6 +560,10 @@ export default function TechnicianFieldAppPage() {
   const handleSubmitFsr = async (e: React.FormEvent, completeVisit: boolean) => {
     e.preventDefault();
     if (!selectedVisit) return;
+    if (isVisitLocked) {
+      setBanner({ kind: 'error', text: COMPLETED_JOB_LOCK_MESSAGE });
+      return;
+    }
     if (!workPerformed.trim()) {
       setBanner({ kind: 'error', text: 'Please summarize the work performed before signing.' });
       return;
@@ -709,12 +768,7 @@ export default function TechnicianFieldAppPage() {
                   <div className="text-[11px] text-[var(--text-muted)] flex items-center gap-2 flex-wrap">
                     <span className="inline-flex items-center gap-1">
                       <Clock className="w-3 h-3" />
-                      {new Date(v.scheduledStartAt).toLocaleString([], {
-                        month: 'short',
-                        day: 'numeric',
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
+                      {formatAbuDhabiDateTime(v.scheduledStartAt)}
                     </span>
                     {v.siteName && (
                       <span className="inline-flex items-center gap-1 truncate">
@@ -780,21 +834,39 @@ export default function TechnicianFieldAppPage() {
                   })}
                 </div>
 
+                {isVisitLocked && (
+                  <div
+                    role="status"
+                    className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 flex items-start gap-2.5 text-xs text-amber-800 dark:text-amber-200"
+                  >
+                    <Lock className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                    <div>
+                      <div className="font-bold">Completed Job — Locked for Editing</div>
+                      <p className="text-[11px] opacity-90">
+                        All fields, checklists, tasks, photos, and signatures are locked after completion. Only a Tenant Admin can edit completed jobs.
+                      </p>
+                    </div>
+                  </div>
+                )}
+
                 {/* Asset QR Tag Input */}
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="relative flex-1 min-w-[200px]">
                     <QrCode className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-faint)]" />
                     <input
                       value={scannedAssetTag}
+                      disabled={isVisitLocked}
+                      readOnly={isVisitLocked}
                       onChange={(e) => setScannedAssetTag(e.target.value)}
-                      placeholder="Scan or enter Asset QR / Serial Tag…"
-                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-main)] pl-9 pr-3 py-2 text-xs text-[var(--text-main)]"
+                      placeholder={isVisitLocked ? 'Asset tag locked after completion' : 'Scan or enter Asset QR / Serial Tag…'}
+                      className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-main)] pl-9 pr-3 py-2 text-xs text-[var(--text-main)] disabled:opacity-65 disabled:cursor-not-allowed"
                     />
                   </div>
                 </div>
 
                 {/* Primary Tap-Friendly Execution Buttons */}
-                <div className="flex flex-wrap items-center gap-2">
+                {!isVisitLocked && (
+                  <div className="flex flex-wrap items-center gap-2">
                   {(selectedVisit.status === 'SCHEDULED' || selectedVisit.status === 'DISPATCHED') && (
                     <button
                       type="button"
@@ -867,6 +939,7 @@ export default function TechnicianFieldAppPage() {
                     </>
                   )}
                 </div>
+                )}
               </div>
 
               {/* Execution Sub-Tabs: Checklists / Tasks / FSR & e-Sign */}
@@ -910,28 +983,30 @@ export default function TechnicianFieldAppPage() {
                 <div className="p-4 space-y-4">
                   {execTab === 'checklists' && (
                     <div className="space-y-3">
-                      <div className="flex flex-wrap gap-2">
-                        {templates.length === 0 ? (
-                          <button
-                            type="button"
-                            onClick={() => void seedTemplates()}
-                            className="px-3 py-1.5 rounded-lg bg-violet-600 text-white text-xs font-semibold"
-                          >
-                            + Load 4 Standard FM Checklists
-                          </button>
-                        ) : (
-                          templates.map((tpl) => (
+                      {!isVisitLocked && (
+                        <div className="flex flex-wrap gap-2">
+                          {templates.length === 0 ? (
                             <button
-                              key={tpl.id}
                               type="button"
-                              onClick={() => void startChecklist(tpl.id)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] text-xs font-medium text-[var(--text-main)] hover:border-violet-500"
+                              onClick={() => void seedTemplates()}
+                              className="px-3 py-1.5 rounded-lg bg-violet-600 text-white text-xs font-semibold"
                             >
-                              <Plus className="w-3 h-3 text-violet-500" /> {tpl.name}
+                              + Load 4 Standard FM Checklists
                             </button>
-                          ))
-                        )}
-                      </div>
+                          ) : (
+                            templates.map((tpl) => (
+                              <button
+                                key={tpl.id}
+                                type="button"
+                                onClick={() => void startChecklist(tpl.id)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] text-xs font-medium text-[var(--text-main)] hover:border-violet-500"
+                              >
+                                <Plus className="w-3 h-3 text-violet-500" /> {tpl.name}
+                              </button>
+                            ))
+                          )}
+                        </div>
+                      )}
 
                       {runs.map((run) => {
                         const evalSum = evaluateChecklistCompletion(run.responses);
@@ -972,8 +1047,9 @@ export default function TechnicianFieldAppPage() {
                                     <div className="flex gap-1.5">
                                       <button
                                         type="button"
+                                        disabled={isVisitLocked}
                                         onClick={() => void updateChecklistItem(run, item.itemId, true)}
-                                        className={`px-3 py-1 rounded-lg text-xs font-semibold ${
+                                        className={`px-3 py-1 rounded-lg text-xs font-semibold disabled:opacity-65 disabled:cursor-not-allowed ${
                                           item.value === true
                                             ? 'bg-emerald-600 text-white'
                                             : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-muted)]'
@@ -983,8 +1059,9 @@ export default function TechnicianFieldAppPage() {
                                       </button>
                                       <button
                                         type="button"
+                                        disabled={isVisitLocked}
                                         onClick={() => void updateChecklistItem(run, item.itemId, false)}
-                                        className={`px-3 py-1 rounded-lg text-xs font-semibold ${
+                                        className={`px-3 py-1 rounded-lg text-xs font-semibold disabled:opacity-65 disabled:cursor-not-allowed ${
                                           item.value === false
                                             ? 'bg-rose-600 text-white'
                                             : 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-muted)]'
@@ -996,6 +1073,8 @@ export default function TechnicianFieldAppPage() {
                                   ) : (
                                     <input
                                       type={item.type === 'NUMBER' ? 'number' : 'text'}
+                                      disabled={isVisitLocked}
+                                      readOnly={isVisitLocked}
                                       value={item.value === null || item.value === undefined ? '' : String(item.value)}
                                       onChange={(e) =>
                                         void updateChecklistItem(
@@ -1009,7 +1088,7 @@ export default function TechnicianFieldAppPage() {
                                         )
                                       }
                                       placeholder={item.type === 'NUMBER' ? 'Enter reading' : 'Notes'}
-                                      className="w-36 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs text-[var(--text-main)]"
+                                      className="w-36 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs text-[var(--text-main)] disabled:opacity-65 disabled:cursor-not-allowed"
                                     />
                                   )}
                                 </div>
@@ -1023,28 +1102,33 @@ export default function TechnicianFieldAppPage() {
 
                   {execTab === 'tasks' && (
                     <div className="space-y-3">
-                      <form onSubmit={handleAddFieldTask} className="flex gap-2">
-                        <input
-                          value={newTaskTitle}
-                          onChange={(e) => setNewTaskTitle(e.target.value)}
-                          placeholder="Add field task…"
-                          className="flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-xs text-[var(--text-main)]"
-                        />
-                        <button
-                          type="submit"
-                          className="px-3.5 py-2 rounded-xl bg-violet-600 text-white text-xs font-semibold"
-                        >
-                          Add
-                        </button>
-                      </form>
+                      {!isVisitLocked && (
+                        <form onSubmit={handleAddFieldTask} className="flex gap-2">
+                          <input
+                            value={newTaskTitle}
+                            onChange={(e) => setNewTaskTitle(e.target.value)}
+                            placeholder="Add field task…"
+                            className="flex-1 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-xs text-[var(--text-main)]"
+                          />
+                          <button
+                            type="submit"
+                            className="px-3.5 py-2 rounded-xl bg-violet-600 text-white text-xs font-semibold"
+                          >
+                            Add
+                          </button>
+                        </form>
+                      )}
                       {tasks.map((t) => {
                         const done = t.status === 'COMPLETED';
                         return (
                           <button
                             key={t.id}
                             type="button"
+                            disabled={isVisitLocked}
                             onClick={() => void toggleFieldTask(t)}
-                            className="w-full flex items-center gap-2.5 p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-main)] text-left text-xs"
+                            className={`w-full flex items-center gap-2.5 p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-main)] text-left text-xs ${
+                              isVisitLocked ? 'opacity-75 cursor-not-allowed' : ''
+                            }`}
                           >
                             {done ? (
                               <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
@@ -1062,103 +1146,114 @@ export default function TechnicianFieldAppPage() {
 
                   {execTab === 'fsr' && (
                     <form onSubmit={(e) => void handleSubmitFsr(e, true)} className="space-y-3 text-xs">
-                      <label className="block space-y-1">
-                        <span className="font-semibold text-[var(--text-muted)]">Work Performed Summary *</span>
-                        <textarea
-                          rows={3}
-                          value={workPerformed}
-                          onChange={(e) => setWorkPerformed(e.target.value)}
-                          placeholder="Describe diagnostic findings, repair completed, and verification test results…"
-                          className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-[var(--text-main)]"
-                        />
-                      </label>
+                      {isVisitLocked ? (
+                        <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-main)] p-3 text-xs text-[var(--text-muted)] flex items-center gap-2">
+                          <Lock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                          <span>
+                            Field Service Report fields and signatures are locked because this job is completed. Only a Tenant Admin can edit completed jobs.
+                          </span>
+                        </div>
+                      ) : (
+                        <>
+                          <label className="block space-y-1">
+                            <span className="font-semibold text-[var(--text-muted)]">Work Performed Summary *</span>
+                            <textarea
+                              rows={3}
+                              value={workPerformed}
+                              onChange={(e) => setWorkPerformed(e.target.value)}
+                              placeholder="Describe diagnostic findings, repair completed, and verification test results…"
+                              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-[var(--text-main)]"
+                            />
+                          </label>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <label className="block space-y-1">
-                          <span className="font-semibold text-[var(--text-muted)]">Root Cause Code</span>
-                          <select
-                            value={rootCauseCode}
-                            onChange={(e) => setRootCauseCode(e.target.value)}
-                            className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-[var(--text-main)]"
-                          >
-                            <option value="">Select root cause…</option>
-                            {ROOT_CAUSE_CODES.map((c) => (
-                              <option key={c} value={c}>
-                                {c.replace(/_/g, ' ')}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <label className="block space-y-1">
-                          <span className="font-semibold text-[var(--text-muted)]">Remedy Code</span>
-                          <select
-                            value={remedyCode}
-                            onChange={(e) => setRemedyCode(e.target.value)}
-                            className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-[var(--text-main)]"
-                          >
-                            <option value="">Select remedy…</option>
-                            {REMEDY_CODES.map((c) => (
-                              <option key={c} value={c}>
-                                {c.replace(/_/g, ' ')}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <label className="block space-y-1">
+                              <span className="font-semibold text-[var(--text-muted)]">Root Cause Code</span>
+                              <select
+                                value={rootCauseCode}
+                                onChange={(e) => setRootCauseCode(e.target.value)}
+                                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-[var(--text-main)]"
+                              >
+                                <option value="">Select root cause…</option>
+                                {ROOT_CAUSE_CODES.map((c) => (
+                                  <option key={c} value={c}>
+                                    {c.replace(/_/g, ' ')}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                            <label className="block space-y-1">
+                              <span className="font-semibold text-[var(--text-muted)]">Remedy Code</span>
+                              <select
+                                value={remedyCode}
+                                onChange={(e) => setRemedyCode(e.target.value)}
+                                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-[var(--text-main)]"
+                              >
+                                <option value="">Select remedy…</option>
+                                {REMEDY_CODES.map((c) => (
+                                  <option key={c} value={c}>
+                                    {c.replace(/_/g, ' ')}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          </div>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <label className="block space-y-1">
-                          <span className="font-semibold text-[var(--text-muted)]">Customer Signer Name</span>
-                          <input
-                            value={signerName}
-                            onChange={(e) => setSignerName(e.target.value)}
-                            placeholder="Facility Manager / Site Contact"
-                            className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-[var(--text-main)]"
-                          />
-                        </label>
-                        <label className="block space-y-1">
-                          <span className="font-semibold text-[var(--text-muted)]">Signer Title</span>
-                          <input
-                            value={signerTitle}
-                            onChange={(e) => setSignerTitle(e.target.value)}
-                            placeholder="e.g. Operations Supervisor"
-                            className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-[var(--text-main)]"
-                          />
-                        </label>
-                      </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <label className="block space-y-1">
+                              <span className="font-semibold text-[var(--text-muted)]">Customer Signer Name</span>
+                              <input
+                                value={signerName}
+                                onChange={(e) => setSignerName(e.target.value)}
+                                placeholder="Facility Manager / Site Contact"
+                                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-[var(--text-main)]"
+                              />
+                            </label>
+                            <label className="block space-y-1">
+                              <span className="font-semibold text-[var(--text-muted)]">Signer Title</span>
+                              <input
+                                value={signerTitle}
+                                onChange={(e) => setSignerTitle(e.target.value)}
+                                placeholder="e.g. Operations Supervisor"
+                                className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-[var(--text-main)]"
+                              />
+                            </label>
+                          </div>
 
-                      <label className="block space-y-1">
-                        <span className="font-semibold text-[var(--text-muted)]">Follow-Up Recommendations</span>
-                        <input
-                          value={recommendations}
-                          onChange={(e) => setRecommendations(e.target.value)}
-                          placeholder="Optional preventive maintenance or parts follow-up notes"
-                          className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-[var(--text-main)]"
-                        />
-                      </label>
+                          <label className="block space-y-1">
+                            <span className="font-semibold text-[var(--text-muted)]">Follow-Up Recommendations</span>
+                            <input
+                              value={recommendations}
+                              onChange={(e) => setRecommendations(e.target.value)}
+                              placeholder="Optional preventive maintenance or parts follow-up notes"
+                              className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-[var(--text-main)]"
+                            />
+                          </label>
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <SignaturePad label="Customer e-Signature" value={customerSig} onChange={setCustomerSig} />
-                        <SignaturePad label="Technician e-Signature" value={techSig} onChange={setTechSig} />
-                      </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <SignaturePad label="Customer e-Signature" value={customerSig} onChange={setCustomerSig} />
+                            <SignaturePad label="Technician e-Signature" value={techSig} onChange={setTechSig} />
+                          </div>
 
-                      <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
-                        <button
-                          type="button"
-                          disabled={submitting}
-                          onClick={(e) => void handleSubmitFsr(e, false)}
-                          className="px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] text-[var(--text-main)] font-semibold"
-                        >
-                          Save FSR Only
-                        </button>
-                        <button
-                          type="submit"
-                          disabled={submitting}
-                          className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold shadow-sm"
-                        >
-                          {submitting ? 'Submitting…' : 'Sign FSR & Complete Visit'}
-                        </button>
-                      </div>
+                          <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+                            <button
+                              type="button"
+                              disabled={submitting}
+                              onClick={(e) => void handleSubmitFsr(e, false)}
+                              className="px-3.5 py-2 rounded-xl border border-[var(--border-subtle)] text-[var(--text-main)] font-semibold"
+                            >
+                              Save FSR Only
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={submitting}
+                              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold shadow-sm"
+                            >
+                              {submitting ? 'Submitting…' : 'Sign FSR & Complete Visit'}
+                            </button>
+                          </div>
+                        </>
+                      )}
 
                       {reports.length > 0 && (
                         <div className="pt-3 border-t border-[var(--border-subtle)] space-y-1.5">
@@ -1176,7 +1271,7 @@ export default function TechnicianFieldAppPage() {
                               </div>
                               <div className="flex items-center gap-2">
                                 <span className="text-[10px] text-[var(--text-faint)]">
-                                  {r.signedAt ? 'Signed' : 'Draft'}
+                                  {r.signedAt ? `Signed · ${formatAbuDhabiDateTime(r.signedAt)}` : 'Draft'}
                                 </span>
                                 <a
                                   href={`/api/service-tickets/service-reports/${r.id}/pdf?download=1`}

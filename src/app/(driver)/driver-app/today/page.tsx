@@ -21,6 +21,7 @@ import {
   Clock,
   FileText,
   Fingerprint,
+  Lock,
   LogOut,
   MapPin,
   MessageSquare,
@@ -35,6 +36,15 @@ import {
   resetAutoPushSessionCache,
   startAutoEnableMobilePush,
 } from '@/lib/push/auto-enable';
+import {
+  COMPLETED_JOB_LOCK_MESSAGE,
+  isDriverJobLockedForRole,
+} from '@/lib/auth/completed-job-lock';
+import {
+  formatAbuDhabiDateTime,
+  formatAbuDhabiTime,
+  parseAbuDhabiDateTimeToIso,
+} from '@/lib/time/abu-dhabi';
 
 function computeHaversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const R = 6371;
@@ -226,15 +236,8 @@ function formatDriverTokenTimeSlot(job: DrayageAssignment | null | undefined): s
       const eDt = job.pcsSlotEnd
         ? new Date(job.pcsSlotEnd)
         : new Date(sDt.getTime() + 2 * 60 * 60 * 1000);
-      const fmtHour = (d: Date) => {
-        const uaeH = (d.getUTCHours() + 4) % 24;
-        const mins = d.getUTCMinutes();
-        const ampm = uaeH >= 12 ? 'PM' : 'AM';
-        const h12 = uaeH % 12 === 0 ? 12 : uaeH % 12;
-        return `${String(h12).padStart(2, '0')}:${String(mins).padStart(2, '0')} ${ampm}`;
-      };
       if (!Number.isNaN(eDt.getTime())) {
-        return `${fmtHour(sDt)} – ${fmtHour(eDt)}`;
+        return `${formatAbuDhabiTime(sDt, { hour12: true, includeLabel: false })} – ${formatAbuDhabiTime(eDt, { hour12: true })}`;
       }
     }
   }
@@ -679,7 +682,7 @@ function buildSignatureSvgDataUri(args: {
     })
     .join('\n    ');
 
-  const timestampStr = `${new Date().toLocaleString('en-US', { timeZone: 'Asia/Dubai' })} GST`;
+  const timestampStr = formatAbuDhabiDateTime(new Date(), { hour12: true });
   const headerTitle = `Fleet360 — Digital ePOD Signature (${escapeXml(args.statusLabel || 'FCL_DELIVERED')})`;
   const subMeta = `Job: ${escapeXml(args.jobNumber || 'N/A')}${args.containerNumber ? ` | Container: ${escapeXml(args.containerNumber)}` : ''}`;
   const signerLine = `Received By: ${escapeXml(args.receiverName)}${args.receiverRole ? ` (${escapeXml(args.receiverRole)})` : ''}`;
@@ -1996,6 +1999,10 @@ export default function DriverTodayPage() {
     targetStatus: string,
     label: string,
   ) => {
+    if (isDriverJobLockedForRole(job.status, 'DRIVER')) {
+      showToast(COMPLETED_JOB_LOCK_MESSAGE);
+      return;
+    }
     const upper = targetStatus.toUpperCase();
     const currentUpper = (job.status || '').toUpperCase();
     const placementUpper = (job.placementLocation || '').toUpperCase();
@@ -2101,6 +2108,11 @@ export default function DriverTodayPage() {
 
   const handleConfirmSignaturePad = async () => {
     if (!selectedJob) return;
+    if (isDriverJobLockedForRole(selectedJob.status, 'DRIVER')) {
+      setShowSignatureModal(false);
+      showToast(COMPLETED_JOB_LOCK_MESSAGE);
+      return;
+    }
     const trimmedName = sigReceiverName.trim();
     if (!trimmedName) {
       setReceiverNameError(true);
@@ -2292,6 +2304,11 @@ export default function DriverTodayPage() {
 
   const handleSelectEtcHours = async (hours: number) => {
     if (!selectedJob) return;
+    if (isDriverJobLockedForRole(selectedJob.status, 'DRIVER')) {
+      setShowEtcModal(false);
+      showToast(COMPLETED_JOB_LOCK_MESSAGE);
+      return;
+    }
     setShowEtcModal(false);
     const etcDate = new Date(Date.now() + hours * 60 * 60 * 1000);
     await handleStatusUpdate(selectedJob, pendingRampStatus, etcDate.toISOString());
@@ -2299,22 +2316,32 @@ export default function DriverTodayPage() {
 
   const handleConfirmCustomEtc = async () => {
     if (!selectedJob) return;
+    if (isDriverJobLockedForRole(selectedJob.status, 'DRIVER')) {
+      setShowEtcModal(false);
+      showToast(COMPLETED_JOB_LOCK_MESSAGE);
+      return;
+    }
     if (!customEtcDate || !customEtcTime) {
       showToast('Please select both Custom Date and Time for Offloading ETC.');
       return;
     }
-    const parsed = new Date(`${customEtcDate}T${customEtcTime}:00`);
-    if (isNaN(parsed.getTime())) {
+    const iso = parseAbuDhabiDateTimeToIso(customEtcDate, customEtcTime);
+    if (!iso) {
       showToast('Invalid Custom Date or Time selected.');
       return;
     }
     setShowEtcModal(false);
-    await handleStatusUpdate(selectedJob, pendingRampStatus, parsed.toISOString());
+    await handleStatusUpdate(selectedJob, pendingRampStatus, iso);
   };
 
   const handlePhotoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !selectedJob) return;
+    if (isDriverJobLockedForRole(selectedJob.status, 'DRIVER')) {
+      e.target.value = '';
+      showToast(COMPLETED_JOB_LOCK_MESSAGE);
+      return;
+    }
 
     const reader = new FileReader();
     reader.onload = async () => {
@@ -2348,14 +2375,36 @@ export default function DriverTodayPage() {
     e.target.value = '';
   };
 
-  // Always keep Instant Dispatch Push Alerts and Live GPS Heartbeat active by default on login/mount
+  // Always mark Driver Online & keep Instant Dispatch Push Alerts and Live GPS Heartbeat active by default on login/mount
   useEffect(() => {
     if (typeof window === 'undefined') return;
     try {
-      if (localStorage.getItem('fleet360_driver_authenticated') === 'true') {
-        localStorage.setItem('fleet360_driver_tracking_active', 'true');
-      }
+      localStorage.setItem('fleet360_driver_authenticated', 'true');
+      localStorage.setItem('fleet360_driver_tracking_active', 'true');
+      window.dispatchEvent(new Event('fleet360_vehicle_changed'));
     } catch {}
+
+    // Signal DRIVER_LOGIN immediately so Dispatch & Telematics mark the driver Online from login time
+    try {
+      const token =
+        localStorage.getItem('fleet360_session_token') ||
+        localStorage.getItem('fleet360_driver_token') ||
+        '';
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
+      void fetch(getApiEndpoint('/api/driver/jobs/DRIVER_TELEMETRY/status'), {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+        body: JSON.stringify({
+          action: 'DRIVER_LOGIN',
+          vehicleId: localStorage.getItem('fleet360_driver_vehicle_id') || undefined,
+          vehiclePlate: localStorage.getItem('fleet360_driver_vehicle_plate') || undefined,
+          driverName: localStorage.getItem('fleet360_driver_name') || undefined,
+        }),
+      }).catch(() => {});
+    } catch {}
+
     return startAutoEnableMobilePush({
       appSurface: 'DRIVER_APK',
       apiBase: getApiEndpoint(''),
@@ -2404,7 +2453,8 @@ export default function DriverTodayPage() {
   // VIEW 2: SIMPLIFIED JOB DETAIL SCREEN (LogiXL-Connect JobDetailScreen.js)
   // ══════════════════════════════════════════════════════════════════════════
   if (selectedJob) {
-    const nextStep = getNextStep(selectedJob);
+    const isJobLocked = isDriverJobLockedForRole(selectedJob.status, 'DRIVER');
+    const nextStep = isJobLocked ? null : getNextStep(selectedJob);
     const badge = getStatusBadgeStyle(selectedJob.status);
     const { pickupName, pickupLat, pickupLng, dropoffName, dropoffLat, dropoffLng } =
       getPickupAndDropoff(selectedJob);
@@ -2673,8 +2723,18 @@ export default function DriverTodayPage() {
                 )}
               </div>
             ) : (
-              <div className="bg-emerald-500 rounded-xl p-4 text-white text-center font-bold">
-                ✓ This job is completed
+              <div
+                role="status"
+                data-testid="driver-completed-job-lock-banner"
+                className="bg-emerald-600/95 border border-emerald-300/40 rounded-xl p-4 text-white text-center space-y-1 shadow-inner"
+              >
+                <div className="font-extrabold text-sm flex items-center justify-center gap-1.5">
+                  <Lock className="w-4 h-4 shrink-0" />
+                  <span>Completed Job — Locked (Read-Only)</span>
+                </div>
+                <p className="text-[11px] text-emerald-50 font-medium">
+                  All fields, photos, POD signatures, and status updates are locked after completion. Only a Tenant Admin can edit completed jobs.
+                </p>
               </div>
             )}
           </div>
@@ -2768,11 +2828,7 @@ export default function DriverTodayPage() {
                             <span>{msg.senderName || (isDriver ? driverName : 'Port Operations Desk')}</span>
                             <span>
                               {msg.createdAt
-                                ? new Date(msg.createdAt).toLocaleTimeString('en-US', {
-                                    hour: '2-digit',
-                                    minute: '2-digit',
-                                    timeZone: 'Asia/Dubai',
-                                  })
+                                ? formatAbuDhabiTime(msg.createdAt, { hour12: true })
                                 : ''}
                             </span>
                           </div>
@@ -2907,11 +2963,7 @@ export default function DriverTodayPage() {
               <div className="flex justify-between py-1.5 border-b border-slate-100">
                 <span className="text-slate-500 font-medium">Offload ETC</span>
                 <span className="font-bold text-emerald-700">
-                  {new Date(selectedJob.etcTime).toLocaleTimeString('en-US', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    timeZone: 'Asia/Dubai',
-                  })}
+                  {formatAbuDhabiTime(selectedJob.etcTime, { hour12: true })}
                 </span>
               </div>
             )}
@@ -3497,11 +3549,7 @@ export default function DriverTodayPage() {
                       </span>
                       <span>
                         {b.createdAt
-                          ? new Date(b.createdAt).toLocaleTimeString('en-US', {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                              timeZone: 'Asia/Dubai',
-                            })
+                          ? formatAbuDhabiTime(b.createdAt, { hour12: true })
                           : ''}
                       </span>
                     </div>

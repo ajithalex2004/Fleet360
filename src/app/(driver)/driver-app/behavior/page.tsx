@@ -48,6 +48,7 @@ import {
 } from '@/lib/driver-offline/behavior-watcher';
 import { ALERT_LEVEL_META } from '@/lib/driver-offline/continuous-driving-watcher';
 import { useContinuousDriving } from '@/hooks/useContinuousDriving';
+import { formatAbuDhabiTime } from '@/lib/time/abu-dhabi';
 
 const TYPE_ICONS: Record<BehaviorEvent['type'], string> = {
   HARSH_BRAKE: '🛑',
@@ -97,20 +98,16 @@ function scoreRingColor(score: number): string {
 }
 
 function BehaviorInner() {
-  const params = useSearchParams();
-  const tripId = params?.get('tripId') ?? undefined;
+  useSearchParams();
 
-  const [score, setScore] = useState<BehaviorScore>(ZERO_SCORE);
-  const [events, setEvents] = useState<BehaviorEvent[]>([]);
+  const [score] = useState<BehaviorScore>(ZERO_SCORE);
+  const [events] = useState<BehaviorEvent[]>([]);
   const [running, setRunning] = useState(false);
   const [mode, setMode] = useState<'idle' | 'live' | 'simulated'>('idle');
-  const [shiftId, setShiftId] = useState<string | undefined>(undefined);
   const [driverId, setDriverId] = useState<string>('');
-  const [tenantId, setTenantId] = useState<string>('');
-  const [err, setErr] = useState<string | null>(null);
+  const [err] = useState<string | null>(null);
 
   const watcherRef = useRef<BehaviorWatcher | null>(null);
-  const eventsRef = useRef<BehaviorEvent[]>([]);
 
   // Pull the driver + tenant + shift from the session
   useEffect(() => {
@@ -121,8 +118,6 @@ function BehaviorInner() {
         if (cancelled) return;
         if (ctx) {
           setDriverId(ctx.driverId);
-          setTenantId(ctx.tenantId);
-          setShiftId(ctx.shiftId ?? undefined);
         }
       } catch {
         // ignore — UI will show a "not signed in" message
@@ -375,7 +370,7 @@ function BehaviorInner() {
                   </div>
                   <div className="text-right text-[10px] text-slate-400">
                     {e.speedKph != null && <div>{e.speedKph.toFixed(0)} km/h</div>}
-                    <div>{new Date(e.occurredAt).toLocaleTimeString()}</div>
+                    <div>{formatAbuDhabiTime(e.occurredAt, { includeSeconds: true })}</div>
                   </div>
                 </li>
               ))}

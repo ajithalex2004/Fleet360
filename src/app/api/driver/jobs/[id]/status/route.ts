@@ -6,6 +6,7 @@ import { withTenantRls } from '@/lib/rls';
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 import {
   updateDrayageJobExecutionStatus,
+  recordDrayageDriverLogin,
   recordDrayageDriverLocationPing,
   recordDrayageDriverLogout,
   submitJobPodEvidence,
@@ -16,6 +17,10 @@ import {
 } from '@/lib/logistics/drayage-domain';
 import { requireDriverSession } from '@/lib/driver-session';
 import { emitDrayageEvent } from '@/lib/logistics/drayage-events';
+import {
+  COMPLETED_JOB_LOCK_MESSAGE,
+  isDriverJobLockedForRole,
+} from '@/lib/auth/completed-job-lock';
 
 async function resolveDriverActorLabel(
   tx: { $queryRawUnsafe: <T = unknown>(query: string, ...values: unknown[]) => Promise<T> },
@@ -172,6 +177,38 @@ export async function POST(
       });
     }
 
+    // 1b2. Driver Login — immediately mark driver Online (active shift + optional initial GPS ping)
+    if (action === 'DRIVER_LOGIN') {
+      const sessionCtx = await requireDriverSession(req).catch(() => null);
+      const sessionDriverId =
+        sessionCtx && !(sessionCtx instanceof NextResponse) ? sessionCtx.userId : null;
+      const resolvedDriverId = sessionDriverId || (body.driverId ? String(body.driverId) : null);
+      const cookieVehicleId = req.cookies.get('xl-driver-vehicle-id')?.value || null;
+
+      const loginRes = await withTenantRls(prisma, tenantId, async (tx) => {
+        return recordDrayageDriverLogin(tx, {
+          tenantId,
+          driverId: resolvedDriverId,
+          driverName: body.driverName ? String(body.driverName) : null,
+          vehicleId: body.vehicleId ? String(body.vehicleId) : cookieVehicleId,
+          vehiclePlate: body.vehiclePlate ? String(body.vehiclePlate) : null,
+          latitude: body.latitude != null ? Number(body.latitude) : null,
+          longitude: body.longitude != null ? Number(body.longitude) : null,
+          speedKmh: body.speedKmh != null ? Number(body.speedKmh) : null,
+          heading: body.heading != null ? Number(body.heading) : null,
+        });
+      });
+      emitDrayageEvent(tenantId, {
+        type: 'telemetry_ping',
+        action: 'driver_login',
+        jobId,
+      });
+      return NextResponse.json({
+        success: true,
+        ...loginRes,
+      });
+    }
+
     // 1c. Driver Logout — immediately end active shift & clear recent mobile pings so status becomes Switched Off
     if (action === 'DRIVER_LOGOUT') {
       const sessionCtx = await requireDriverSession(req).catch(() => null);
@@ -238,6 +275,24 @@ export async function POST(
         success: true,
         ...pingRes,
       });
+    }
+
+    // Completed-Job Edit Lock: once a driver job is completed, block all job mutations
+    // (SCAN_VERIFY, EPOD_SIGN, EXPENSE_RECEIPT, STATUS_UPDATE) for non-admin callers.
+    // Only TENANT_ADMIN / SUPER_ADMIN may edit completed jobs.
+    const callerRole = authz.role || req.headers.get('x-user-role') || '';
+    const existingStatusRows = await withTenantRls(prisma, tenantId, async (tx) =>
+      tx
+        .$queryRawUnsafe<Array<{ status: string | null }>>(
+          `SELECT status FROM logistics_drayage_jobs WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+          jobId,
+          tenantId,
+        )
+        .catch(() => []),
+    );
+    const currentJobStatus = existingStatusRows[0]?.status ?? null;
+    if (isDriverJobLockedForRole(currentJobStatus, callerRole)) {
+      return NextResponse.json({ error: COMPLETED_JOB_LOCK_MESSAGE }, { status: 403 });
     }
 
     // 2. ISO 6346 Container & Bolt Seal Verification

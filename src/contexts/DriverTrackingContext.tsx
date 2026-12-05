@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
 import { getApiEndpoint } from '@/lib/api-endpoint';
+import { formatAbuDhabiTime } from '@/lib/time/abu-dhabi';
 
 interface DriverTrackingContextType {
   isTracking: boolean;
@@ -61,6 +62,7 @@ export function DriverTrackingProvider({ children }: { children: React.ReactNode
   const lastCoordsRef = useRef<{ lat: number; lng: number; heading: number; accuracy: number } | null>(null);
   const isPingingRef = useRef(false);
   const drayageDeniedRef = useRef(false);
+  const driverOnlineSentRef = useRef(false);
 
   // Resolves tracking target immediately upon Driver login (default-on live GPS heartbeat)
   const getTrackableVehicle = useCallback(() => {
@@ -70,7 +72,10 @@ export function DriverTrackingProvider({ children }: { children: React.ReactNode
       const hasSessionToken = Boolean(
         localStorage.getItem('fleet360_session_token') || localStorage.getItem('fleet360_driver_token'),
       );
-      if (!isDriverAuthenticated || !hasSessionToken) {
+      if (!isDriverAuthenticated && !hasSessionToken) {
+        return null;
+      }
+      if (!isDriverAuthenticated && localStorage.getItem('fleet360_driver_tracking_active') === 'false') {
         return null;
       }
 
@@ -222,7 +227,7 @@ export function DriverTrackingProvider({ children }: { children: React.ReactNode
       }
 
       if (drayageRes?.ok || res?.ok) {
-        setLastPingTime(new Date().toLocaleTimeString('en-US', { timeZone: 'Asia/Dubai' }));
+        setLastPingTime(formatAbuDhabiTime(new Date(), { includeSeconds: true }));
       }
     } catch (err) {
       console.debug('[driver-tracking] Ping send error:', err);
@@ -370,6 +375,7 @@ export function DriverTrackingProvider({ children }: { children: React.ReactNode
     const startTrackingService = async () => {
       const vehicle = getTrackableVehicle();
       if (!vehicle) {
+        driverOnlineSentRef.current = false;
         if (watchIdRef.current !== null && typeof navigator !== 'undefined') {
           navigator.geolocation.clearWatch(watchIdRef.current);
           watchIdRef.current = null;
@@ -383,6 +389,35 @@ export function DriverTrackingProvider({ children }: { children: React.ReactNode
       }
 
       setIsTracking(true);
+
+      // Immediately signal DRIVER_LOGIN so server marks driver Online from login time
+      // even before the handset finishes acquiring a satellite GPS fix.
+      if (!driverOnlineSentRef.current && !drayageDeniedRef.current && typeof window !== 'undefined') {
+        driverOnlineSentRef.current = true;
+        try {
+          const token =
+            localStorage.getItem('fleet360_session_token') ||
+            localStorage.getItem('fleet360_driver_token') ||
+            '';
+          const driverName = localStorage.getItem('fleet360_driver_name') || '';
+          const headers: Record<string, string> = {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          };
+          if (token) headers.Authorization = `Bearer ${token}`;
+          void fetch(getApiEndpoint('/api/driver/jobs/DRIVER_TELEMETRY/status'), {
+            method: 'POST',
+            credentials: 'include',
+            headers,
+            body: JSON.stringify({
+              action: 'DRIVER_LOGIN',
+              ...(vehicle.id ? { vehicleId: vehicle.id } : {}),
+              vehiclePlate: vehicle.licensePlate || undefined,
+              driverName: driverName || undefined,
+            }),
+          }).catch(() => {});
+        } catch {}
+      }
 
       // Verify native permissions
       void ensureNativePermissions();

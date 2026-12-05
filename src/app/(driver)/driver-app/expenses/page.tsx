@@ -20,6 +20,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { BackButton } from '@/components/driver-app/BackButton';
 import { getAllTrips, type OfflineTrip, newId } from '@/lib/driver-offline/db';
+import { formatAbuDhabiDateTime } from '@/lib/time/abu-dhabi';
 
 const CATEGORIES = [
   { code: 'TOLLS',   label: 'Tolls',   emoji: '🛣️' },
@@ -188,7 +189,7 @@ export default function ExpensesPage() {
               <option value="">Select a trip…</option>
               {trips.map((t) => (
                 <option key={t.id} value={t.id}>
-                  {t.routeName} · {new Date(t.scheduledDeparture).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}
+                  {t.routeName} · {formatAbuDhabiDateTime(t.scheduledDeparture)}
                 </option>
               ))}
             </select>
