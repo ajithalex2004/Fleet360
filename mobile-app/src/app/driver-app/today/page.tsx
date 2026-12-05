@@ -31,6 +31,10 @@ import {
   X,
 } from 'lucide-react';
 import { getApiEndpoint } from '@/lib/api-endpoint';
+import {
+  resetAutoPushSessionCache,
+  startAutoEnableMobilePush,
+} from '@/lib/push/auto-enable';
 
 function computeHaversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const R = 6371;
@@ -2344,6 +2348,20 @@ export default function DriverTodayPage() {
     e.target.value = '';
   };
 
+  // Always keep Instant Dispatch Push Alerts and Live GPS Heartbeat active by default on login/mount
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      if (localStorage.getItem('fleet360_driver_authenticated') === 'true') {
+        localStorage.setItem('fleet360_driver_tracking_active', 'true');
+      }
+    } catch {}
+    return startAutoEnableMobilePush({
+      appSurface: 'DRIVER_APK',
+      apiBase: getApiEndpoint(''),
+    });
+  }, []);
+
   const handleLogout = async () => {
     try {
       await fetch(getApiEndpoint('/api/driver/jobs/DRIVER_TELEMETRY/status'), {
@@ -2363,6 +2381,7 @@ export default function DriverTodayPage() {
         Fleet360Android?: { stopBackgroundService?: () => void };
       };
       w.Fleet360Android?.stopBackgroundService?.();
+      resetAutoPushSessionCache();
       localStorage.setItem('fleet360_driver_tracking_active', 'false');
       localStorage.removeItem('fleet360_session_token');
       localStorage.removeItem('fleet360_driver_token');

@@ -62,7 +62,7 @@ export function DriverTrackingProvider({ children }: { children: React.ReactNode
   const isPingingRef = useRef(false);
   const drayageDeniedRef = useRef(false);
 
-  // Resolves the vehicle to track ONLY when the driver is actively logged in
+  // Resolves tracking target immediately upon Driver login (default-on live GPS heartbeat)
   const getTrackableVehicle = useCallback(() => {
     if (typeof window === 'undefined') return null;
     try {
@@ -73,9 +73,6 @@ export function DriverTrackingProvider({ children }: { children: React.ReactNode
       if (!isDriverAuthenticated || !hasSessionToken) {
         return null;
       }
-
-      const explicitlyDisabled = localStorage.getItem('fleet360_driver_tracking_active') === 'false';
-      if (explicitlyDisabled) return null;
 
       const stored = localStorage.getItem('fleet360_active_vehicle');
       let vehicle = stored ? JSON.parse(stored) : null;
@@ -96,7 +93,14 @@ export function DriverTrackingProvider({ children }: { children: React.ReactNode
       }
 
       if (!vehicle || !vehicle.id) {
-        return null;
+        // Start driver-level live GPS heartbeat immediately upon login even before vehicle binding
+        return {
+          id: '',
+          vehicleCode: '',
+          licensePlate: '',
+          canActivateMobileTracking: true,
+          isDeviceBlank: true,
+        };
       }
 
       vehicle.canActivateMobileTracking = true;
@@ -184,7 +188,7 @@ export function DriverTrackingProvider({ children }: { children: React.ReactNode
             headers,
             body: JSON.stringify({
               action: 'LOCATION_PING',
-              vehicleId,
+              ...(vehicleId ? { vehicleId } : {}),
               vehiclePlate: vehiclePlate || undefined,
               driverName: driverName || undefined,
               latitude: lat,
@@ -197,22 +201,25 @@ export function DriverTrackingProvider({ children }: { children: React.ReactNode
         drayageDeniedRef.current = true;
       }
 
-      const endpoint = getApiEndpoint('/api/driver-app/telematics/live-location');
-      const payload = {
-        vehicleId,
-        lat,
-        lng,
-        speedKmh: Math.max(0, Number(speedKmh) || 0),
-        heading: Math.max(0, Number(heading) || 0),
-        accuracy: Math.round(accuracy) || 5,
-      };
+      let res: Response | null = null;
+      if (vehicleId) {
+        const endpoint = getApiEndpoint('/api/driver-app/telematics/live-location');
+        const payload = {
+          vehicleId,
+          lat,
+          lng,
+          speedKmh: Math.max(0, Number(speedKmh) || 0),
+          heading: Math.max(0, Number(heading) || 0),
+          accuracy: Math.round(accuracy) || 5,
+        };
 
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        credentials: 'include',
-        headers,
-        body: JSON.stringify(payload),
-      }).catch(() => null);
+        res = await fetch(endpoint, {
+          method: 'POST',
+          credentials: 'include',
+          headers,
+          body: JSON.stringify(payload),
+        }).catch(() => null);
+      }
 
       if (drayageRes?.ok || res?.ok) {
         setLastPingTime(new Date().toLocaleTimeString('en-US', { timeZone: 'Asia/Dubai' }));
@@ -445,9 +452,8 @@ export function DriverTrackingProvider({ children }: { children: React.ReactNode
           setCurrentSpeed(loc.speed);
           void sendPing(v.id, loc.lat, loc.lng, loc.speed, loc.heading, loc.accuracy);
 
-          // Moving or Idling with active driver session -> 30s. Stopped/offline -> 1 hour.
-          const isMovingOrIdling = loc.speed >= 3.5 || (v && v.id);
-          const nextInterval = isMovingOrIdling ? 30000 : 3600000;
+          // Always maintain 30s live GPS heartbeat while driver is logged in
+          const nextInterval = 30000;
 
           if (currentIntervalMsRef.current !== nextInterval) {
             currentIntervalMsRef.current = nextInterval;

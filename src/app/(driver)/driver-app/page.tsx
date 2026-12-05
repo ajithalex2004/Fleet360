@@ -24,6 +24,10 @@ import { useMobileI18n, MobileLanguage } from '@/contexts/MobileLanguageContext'
 import { useMobileTheme } from '@/contexts/MobileThemeContext';
 import { getApiEndpoint, parseJsonSafely } from '@/lib/api-endpoint';
 import {
+  resetAutoPushSessionCache,
+  triggerAutoEnableMobilePushOnce,
+} from '@/lib/push/auto-enable';
+import {
   authenticateWithBiometric,
   detectBiometricCapability,
   enrollDeviceBiometric,
@@ -836,6 +840,12 @@ export default function DriverAppLauncher() {
           localStorage.getItem('fleet360_api_host') || 'https://fleet360-app-production.up.railway.app',
           localStorage.getItem('fleet360_driver_name') || 'Driver',
         );
+        localStorage.setItem('fleet360_driver_tracking_active', 'true');
+        triggerAutoEnableMobilePushOnce({
+          appSurface: 'DRIVER_APK',
+          bearerToken: token,
+          apiBase: getApiEndpoint(''),
+        });
       }
       const res = await fetch(getApiEndpoint('/api/driver-app/auth/vehicle-login'), {
         credentials: 'include',
@@ -845,8 +855,7 @@ export default function DriverAppLauncher() {
         const data = await parseJsonSafely(res);
         if (data && data.hasSession && data.vehicle) {
           setActiveVehicle(data.vehicle);
-          const explicitlyDisabled = typeof window !== 'undefined' && localStorage.getItem('fleet360_driver_tracking_active') === 'false';
-          if (!explicitlyDisabled && data.vehicle.canActivateMobileTracking) {
+          if (data.vehicle.canActivateMobileTracking) {
             startMobileTracking(data.vehicle);
           }
           // Immediately transmit login GPS coordinate to the server on session boot
@@ -1072,7 +1081,6 @@ export default function DriverAppLauncher() {
           const w = window as unknown as {
             Fleet360Android?: {
               syncAuthSession?: (t: string, h: string, n: string) => void;
-              getFcmToken?: () => string;
             };
           };
           w.Fleet360Android?.syncAuthSession?.(
@@ -1080,27 +1088,15 @@ export default function DriverAppLauncher() {
             localStorage.getItem('fleet360_api_host') || 'https://fleet360-app-production.up.railway.app',
             displayName,
           );
-          const fcmToken = w.Fleet360Android?.getFcmToken?.()?.trim();
-          if (fcmToken && fcmToken.length >= 16) {
-            localStorage.setItem('fleet360_push_device_token', fcmToken);
-            void fetch(getApiEndpoint('/api/push/devices'), {
-              method: 'POST',
-              credentials: 'include',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${activeSessionToken}`,
-              },
-              body: JSON.stringify({
-                channel: 'FCM',
-                platform: 'ANDROID',
-                appSurface: 'DRIVER_APK',
-                token: fcmToken,
-                deviceLabel: `Driver Android App (${displayName})`,
-              }),
-            }).catch(() => undefined);
-          }
+          triggerAutoEnableMobilePushOnce({
+            appSurface: 'DRIVER_APK',
+            bearerToken: activeSessionToken,
+            apiBase: getApiEndpoint(''),
+            deviceLabel: `Driver App (${displayName})`,
+          });
         }
         localStorage.setItem('fleet360_driver_authenticated', 'true');
+        localStorage.setItem('fleet360_driver_tracking_active', 'true');
         localStorage.setItem('fleet360_driver_email', resolvedDriverEmail);
         localStorage.setItem('fleet360_driver_name', displayName);
         saveRememberedEmail('driver', resolvedDriverEmail);
@@ -1219,7 +1215,6 @@ export default function DriverAppLauncher() {
           const w = window as unknown as {
             Fleet360Android?: {
               syncAuthSession?: (t: string, h: string, n: string) => void;
-              getFcmToken?: () => string;
             };
           };
           w.Fleet360Android?.syncAuthSession?.(
@@ -1227,27 +1222,15 @@ export default function DriverAppLauncher() {
             localStorage.getItem('fleet360_api_host') || 'https://fleet360-app-production.up.railway.app',
             displayName,
           );
-          const fcmToken = w.Fleet360Android?.getFcmToken?.()?.trim();
-          if (fcmToken && fcmToken.length >= 16) {
-            localStorage.setItem('fleet360_push_device_token', fcmToken);
-            void fetch(getApiEndpoint('/api/push/devices'), {
-              method: 'POST',
-              credentials: 'include',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${activeSessionToken}`,
-              },
-              body: JSON.stringify({
-                channel: 'FCM',
-                platform: 'ANDROID',
-                appSurface: 'DRIVER_APK',
-                token: fcmToken,
-                deviceLabel: `Driver Android App (${displayName})`,
-              }),
-            }).catch(() => undefined);
-          }
+          triggerAutoEnableMobilePushOnce({
+            appSurface: 'DRIVER_APK',
+            bearerToken: activeSessionToken,
+            apiBase: getApiEndpoint(''),
+            deviceLabel: `Driver App (${displayName})`,
+          });
         }
         localStorage.setItem('fleet360_driver_authenticated', 'true');
+        localStorage.setItem('fleet360_driver_tracking_active', 'true');
         localStorage.setItem('fleet360_driver_email', resolvedDriverEmail);
         localStorage.setItem('fleet360_driver_name', displayName);
         saveRememberedEmail('driver', resolvedDriverEmail);
@@ -1488,6 +1471,7 @@ export default function DriverAppLauncher() {
         Fleet360Android?: { stopBackgroundService?: () => void };
       };
       w.Fleet360Android?.stopBackgroundService?.();
+      resetAutoPushSessionCache();
       localStorage.setItem('fleet360_driver_tracking_active', 'false');
       localStorage.removeItem('fleet360_session_token');
       localStorage.removeItem('fleet360_driver_token');

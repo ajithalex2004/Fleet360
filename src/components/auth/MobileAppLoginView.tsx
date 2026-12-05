@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { setClientSession, setClientSessionSnapshot } from '@/lib/client-session';
 import { resolveSafePostLoginPath } from '@/lib/auth/post-login-redirect';
+import { triggerAutoEnableMobilePushOnce } from '@/lib/push/auto-enable';
 import {
   authenticateWithBiometric,
   detectBiometricCapability,
@@ -358,25 +359,20 @@ export default function MobileAppLoginView({
             }
           }
 
-          const fcmToken = w.Fleet360Android?.getFcmToken?.()?.trim();
-          if (fcmToken && fcmToken.length >= 16) {
-            localStorage.setItem('fleet360_push_device_token', fcmToken);
-            void fetch('/api/push/devices', {
-              method: 'POST',
-              credentials: 'include',
-              headers: {
-                'Content-Type': 'application/json',
-                ...(activeSessionToken ? { Authorization: `Bearer ${activeSessionToken}` } : {}),
-              },
-              body: JSON.stringify({
-                channel: 'FCM',
-                platform: 'ANDROID',
-                appSurface: isTech ? 'TECHNICIAN_APK' : 'DRIVER_APK',
-                token: fcmToken,
-                deviceLabel: `${isTech ? 'Technician' : 'Driver'} Android App (${displayName})`,
-              }),
-            }).catch(() => undefined);
+          if (!isTech) {
+            localStorage.setItem('fleet360_driver_authenticated', 'true');
+            localStorage.setItem('fleet360_driver_tracking_active', 'true');
+            localStorage.setItem('fleet360_driver_email', resolvedEmail);
+            localStorage.setItem('fleet360_driver_name', displayName);
+            window.dispatchEvent(new Event('fleet360_vehicle_changed'));
           }
+
+          triggerAutoEnableMobilePushOnce({
+            appSurface: isTech ? 'TECHNICIAN_APK' : 'DRIVER_APK',
+            technicianId: isTech ? localStorage.getItem('fleet360_tech_id') || undefined : undefined,
+            bearerToken: activeSessionToken || null,
+            deviceLabel: `${isTech ? 'Technician' : 'Driver'} App (${displayName})`,
+          });
         } catch {
           // Non-fatal local persistence error
         }

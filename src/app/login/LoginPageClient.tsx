@@ -11,6 +11,7 @@ import {
   resolveSafePostLoginPath,
   type MobileLoginSurface,
 } from '@/lib/auth/post-login-redirect';
+import { triggerAutoEnableMobilePushOnce } from '@/lib/push/auto-enable';
 
 const SSO_MESSAGES: Record<string, string> = {
   'unknown':                  'No SSO configured for that email domain.',
@@ -223,6 +224,15 @@ export default function LoginPageClient({
       } else {
         localStorage.removeItem('xl_backend_token');
       }
+      triggerAutoEnableMobilePushOnce({
+        appSurface:
+          (data.user?.roleCode ?? '').toUpperCase() === 'FIELD_TECHNICIAN'
+            ? 'TECHNICIAN_APK'
+            : (data.user?.roleCode ?? '').toUpperCase() === 'DRIVER'
+              ? 'DRIVER_APK'
+              : 'WEB',
+        bearerToken: data.sessionToken ?? null,
+      });
       const urlNext =
         typeof window !== 'undefined'
           ? new URLSearchParams(window.location.search).get('next')
