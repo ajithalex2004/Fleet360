@@ -20,6 +20,9 @@ export const PUBLIC_EXACT: readonly string[] = [
   '/',
   '/login',
   '/platform',
+  // Public legal & Google Play Console compliance pages (must return HTTP 200 unauthenticated)
+  '/privacy',
+  '/account-deletion',
   // Public marketing conversion flow. The API validates, rate-limits, and
   // sends the request to the configured operations inbox; it has no session.
   '/operations-review',

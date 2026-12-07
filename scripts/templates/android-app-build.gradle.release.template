@@ -26,8 +26,8 @@ android {
         applicationId "com.fleet360.driver"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 27
-        versionName "1.2.5"
+        versionCode 28
+        versionName "1.2.6"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
         multiDexEnabled true
@@ -35,6 +35,14 @@ android {
 
         aaptOptions {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+
+    // Google Play 16 KB memory page-size compliance:
+    // Exclude unused 4 KB-aligned native libsqlcipher.so pulled transitively by @capacitor-community/sqlite.
+    packaging {
+        jniLibs {
+            excludes += ['**/libsqlcipher.so']
         }
     }
 

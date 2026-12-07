@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isPublicPath } from '@/lib/auth-route-policies';
 
 const ROOT = process.cwd();
 const readSrc = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -65,5 +66,27 @@ describe('Android Play Store release signing (.aab / Release Keystore) governanc
       expect(s).toContain(':app:assembleRelease');
       expect(s).toContain(':app:bundleRelease');
     }
+  });
+
+  it('enforces Google Play 16 KB page-size compliance (excludes 4 KB libsqlcipher.so) and public legal pages', () => {
+    const tpl = readSrc('scripts/templates/android-app-build.gradle.release.template');
+    expect(tpl).toContain("excludes += ['**/libsqlcipher.so']");
+
+    const releaseScript = readSrc('scripts/build-android-release.ps1');
+    expect(releaseScript).toContain('PLAY STORE 16 KB GUARD');
+
+    // Google Play requires publicly accessible Privacy Policy & Account Deletion URLs
+    expect(isPublicPath('/privacy')).toBe(true);
+    expect(isPublicPath('/account-deletion')).toBe(true);
+
+    const privacySrc = readSrc('src/app/privacy/page.tsx');
+    expect(privacySrc).toContain('com.fleet360.driver');
+    expect(privacySrc).toContain('com.fleet360.technician');
+    expect(privacySrc).toContain('privacy@fleet360.ae');
+
+    const deletionSrc = readSrc('src/app/account-deletion/page.tsx');
+    expect(deletionSrc).toContain('com.fleet360.driver');
+    expect(deletionSrc).toContain('com.fleet360.technician');
+    expect(deletionSrc).toContain('privacy@fleet360.ae');
   });
 });
