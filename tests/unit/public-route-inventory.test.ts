@@ -29,6 +29,8 @@ const PUBLIC_ROUTE_AUTH: Record<string, string> = {
   '/robots.txt': 'none — static crawler rules, no data',
   '/sitemap.xml': 'none — static list of public marketing URLs',
   '/opengraph-image': 'none — static social share image, no data',
+  '/privacy': 'none — static legal privacy policy page required by Google Play, no tenant data',
+  '/account-deletion': 'none — static account & data deletion instructions page required by Google Play, no tenant data',
   '/onboarding': 'none — sign-up page',
   '/onboarding/': 'none — sign-up pages',
   '/forgot-password': 'none — page',

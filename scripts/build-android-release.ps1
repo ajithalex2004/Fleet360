@@ -1,10 +1,10 @@
 param(
   [ValidateSet("driver", "technician", "both")]
   [string]$App = "both",
-  [string]$DriverVersionName = "1.2.5",
-  [int]$DriverVersionCode = 27,
-  [string]$TechnicianVersionName = "1.2.3",
-  [int]$TechnicianVersionCode = 24,
+  [string]$DriverVersionName = "1.2.6",
+  [int]$DriverVersionCode = 28,
+  [string]$TechnicianVersionName = "1.2.4",
+  [int]$TechnicianVersionCode = 25,
   [string]$TechnicianAppUrl = "https://fleet360-app-production.up.railway.app/technician-app",
   [switch]$SkipWebBuild,
   [switch]$ApkOnly,
@@ -16,16 +16,13 @@ $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $env:NODE_OPTIONS = "--max-old-space-size=4096"
 
-# Detect Java Home (JDK 21 / Android Studio JBR)
-if (-not $env:JAVA_HOME) {
-  if (Test-Path "C:\Program Files\Android\Android Studio\jbr") {
-    $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
-  } elseif (Test-Path "$repoRoot\jdk-21.0.12+8") {
-    $env:JAVA_HOME = "$repoRoot\jdk-21.0.12+8"
-  }
-}
-if (-not $env:JAVA_HOME) {
-  throw "JAVA_HOME not found. Install Android Studio JBR or JDK 21."
+# Detect Java 17+ Home (AGP 8.9+ requires JDK 17+; prefer Android Studio JBR 21 over legacy JDK 11)
+if (Test-Path "C:\Program Files\Android\Android Studio\jbr") {
+  $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
+} elseif (Test-Path "$repoRoot\jdk-21.0.12+8") {
+  $env:JAVA_HOME = "$repoRoot\jdk-21.0.12+8"
+} elseif (-not $env:JAVA_HOME) {
+  throw "JDK 17+ not found. Install Android Studio JBR or JDK 21 and set JAVA_HOME."
 }
 $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
 
@@ -117,6 +114,20 @@ function Assert-ReleaseSignature {
       throw "SECURITY BLOCK: $AabPath is signed with the Android Debug certificate instead of a release keystore!"
     }
     Write-Host "  [OK] jarsigner verified Play Store AAB: $AabPath" -ForegroundColor Green
+
+    # Google Play 16 KB memory page-size guard: verify no 4 KB-aligned 64-bit native .so files remain
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($AabPath)
+    try {
+      $native64 = $zip.Entries | Where-Object { $_.FullName -match 'base/lib/(arm64-v8a|x86_64)/.+\.so$' }
+      if ($native64.Count -eq 0) {
+        Write-Host "  [OK] 16 KB page-size compliant (0 native 64-bit .so libraries in AAB)" -ForegroundColor Green
+      } else {
+        throw "PLAY STORE 16 KB GUARD: Found $($native64.Count) native 64-bit .so library(ies) in $($AabPath): $(($native64 | ForEach-Object { $_.FullName }) -join ', '). Verify 16 KB ELF alignment before upload."
+      }
+    } finally {
+      $zip.Dispose()
+    }
   }
 }
 
@@ -258,7 +269,7 @@ try {
   }
 
   Write-Host "`n=== Release Artifacts Ready in $outDir ===" -ForegroundColor Green
-  Get-ChildItem -Path $outDir | ForEach-Object {
+  Get-ChildItem -Path $outDir -File | ForEach-Object {
     $sha = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
     Write-Host ("{0,-42} {1,10:N0} bytes  SHA256={2}" -f $_.Name, $_.Length, $sha)
   }

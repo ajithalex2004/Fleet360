@@ -12,13 +12,11 @@ $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $env:NODE_OPTIONS = "--max-old-space-size=4096"
 
-# Detect Java Home
-if (-not $env:JAVA_HOME) {
-  if (Test-Path "C:\Program Files\Android\Android Studio\jbr") {
-    $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
-  } elseif (Test-Path "$root\jdk-21.0.12+8") {
-    $env:JAVA_HOME = "$root\jdk-21.0.12+8"
-  }
+# Detect Java 17+ Home (prefer Android Studio JBR 21 over legacy JDK 11)
+if (Test-Path "C:\Program Files\Android\Android Studio\jbr") {
+  $env:JAVA_HOME = "C:\Program Files\Android\Android Studio\jbr"
+} elseif (Test-Path "$root\jdk-21.0.12+8") {
+  $env:JAVA_HOME = "$root\jdk-21.0.12+8"
 }
 if ($env:JAVA_HOME) {
   $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"

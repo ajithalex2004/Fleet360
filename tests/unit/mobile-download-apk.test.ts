@@ -9,25 +9,25 @@ describe('GET /api/mobile/download-apk', () => {
     vi.restoreAllMocks();
   });
 
-  it('redirects to the GitHub Release Technician APK v1.2.3 when no local APK exists on disk', async () => {
+  it('redirects to the GitHub Release Technician APK v1.2.4 when no local APK exists on disk', async () => {
     vi.spyOn(fs, 'existsSync').mockReturnValue(false);
     vi.stubEnv('TECHNICIAN_APK_DOWNLOAD_URL', '');
 
     const res = await GET(new NextRequest('https://fleet360.example.com/api/mobile/download-apk?app=technician'));
     expect(res.status).toBe(302);
     expect(res.headers.get('location')).toBe(
-      'https://github.com/ajithalex2004/Fleet360/releases/download/technician-v1.2.3/Fleet360-Technician.apk',
+      'https://github.com/ajithalex2004/Fleet360/releases/download/technician-v1.2.4/Fleet360-Technician.apk',
     );
   });
 
-  it('redirects to the GitHub Release Driver APK v1.2.5 when no local APK exists on disk', async () => {
+  it('redirects to the GitHub Release Driver APK v1.2.6 when no local APK exists on disk', async () => {
     vi.spyOn(fs, 'existsSync').mockReturnValue(false);
     vi.stubEnv('DRIVER_APK_DOWNLOAD_URL', '');
 
     const res = await GET(new NextRequest('https://fleet360.example.com/api/mobile/download-apk?app=driver'));
     expect(res.status).toBe(302);
     expect(res.headers.get('location')).toBe(
-      'https://github.com/ajithalex2004/Fleet360/releases/download/driver-v1.2.5/Fleet360-Driver.apk',
+      'https://github.com/ajithalex2004/Fleet360/releases/download/driver-v1.2.6/Fleet360-Driver.apk',
     );
   });
 
@@ -43,7 +43,7 @@ describe('GET /api/mobile/download-apk', () => {
     const fallback = await GET(new NextRequest('https://fleet360.example.com/api/mobile/download-apk?app=technician'));
     expect(fallback.status).toBe(302);
     expect(fallback.headers.get('location')).toBe(
-      'https://github.com/ajithalex2004/Fleet360/releases/download/technician-v1.2.3/Fleet360-Technician.apk',
+      'https://github.com/ajithalex2004/Fleet360/releases/download/technician-v1.2.4/Fleet360-Technician.apk',
     );
   });
 
