@@ -17,10 +17,18 @@ import {
 } from '@/lib/logistics/drayage-domain';
 import { requireDriverSession } from '@/lib/driver-session';
 import { emitDrayageEvent } from '@/lib/logistics/drayage-events';
+import { loadModuleAccess } from '@/lib/authz/module-access';
 import {
   COMPLETED_JOB_LOCK_MESSAGE,
   isDriverJobLockedForRole,
 } from '@/lib/auth/completed-job-lock';
+
+const DRIVER_TELEMETRY_ONLY_ACTIONS = new Set([
+  'ACK_BROADCAST',
+  'DRIVER_LOGIN',
+  'DRIVER_LOGOUT',
+  'LOCATION_PING',
+]);
 
 async function resolveDriverActorLabel(
   tx: { $queryRawUnsafe: <T = unknown>(query: string, ...values: unknown[]) => Promise<T> },
@@ -88,37 +96,79 @@ export async function POST(
     return NextResponse.json({ error: authz.error }, { status: authz.status });
   }
   const { tenantId } = authz;
+  const callerRole = (authz.role || req.headers.get('x-user-role') || '').trim().toUpperCase();
+
+  // Defense-in-depth authorization (policy-matrix maps `driver` to SELF so
+  // signed DRIVER sessions work without staff module claims):
+  //  - DRIVER callers: verify durable session revocation when a token is
+  //    supplied and enforce assigned_driver_id ownership under tenant RLS.
+  //  - Non-driver staff callers: require logistics:create:* (blocks VIEWER
+  //    and non-logistics staff roles).
+  let verifiedDriverUserId: string | null = null;
+  if (callerRole === 'DRIVER') {
+    const hasSuppliedToken = Boolean(
+      req.headers.get('authorization') ||
+        req.cookies.get('xl-driver-session')?.value ||
+        req.cookies.get('xl-session')?.value,
+    );
+    if (hasSuppliedToken) {
+      const driverCtx = await requireDriverSession(req);
+      if (driverCtx instanceof NextResponse) return driverCtx;
+      if (driverCtx.tenantId !== tenantId) {
+        return NextResponse.json({ error: 'Session does not match tenant' }, { status: 403 });
+      }
+      verifiedDriverUserId = driverCtx.userId;
+    }
+  } else {
+    const checkModuleAccess = await loadModuleAccess(req.headers, tenantId);
+    const denied = checkModuleAccess(['logistics'], 'create', req.nextUrl.pathname);
+    if (denied) return denied;
+  }
 
   try {
     const rawBody = await req.json().catch(() => ({}));
     const body = stripTenantOwnershipFields(rawBody);
-    const action = body.action ? String(body.action) : 'STATUS_UPDATE';
+    const action = body.action ? String(body.action).trim().toUpperCase() : 'STATUS_UPDATE';
 
-    // Verify driver assignment if caller is a driver
-    if (authz.role === 'DRIVER') {
-      const jobRows = await prisma.$queryRawUnsafe<Array<{ assigned_driver_id: string | null }>>(
-        `SELECT assigned_driver_id FROM logistics_drayage_jobs WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
-        jobId,
-        tenantId,
-      ).catch(() => []);
+    // Verify driver assignment under tenant RLS for job-scoped mutations
+    if (callerRole === 'DRIVER' && !DRIVER_TELEMETRY_ONLY_ACTIONS.has(action)) {
+      const callerId = verifiedDriverUserId || authz.userId;
+      const ownership = await withTenantRls(prisma, tenantId, async (tx) => {
+        const jobRows = await tx.$queryRawUnsafe<Array<{ assigned_driver_id: string | null }>>(
+          `SELECT assigned_driver_id FROM logistics_drayage_jobs WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+          jobId,
+          tenantId,
+        );
 
-      if (jobRows.length > 0 && jobRows[0].assigned_driver_id) {
+        if (jobRows.length === 0) {
+          return { ok: false as const, status: 404, error: 'Job not found' };
+        }
         const assignedId = jobRows[0].assigned_driver_id;
-        const callerId = authz.userId;
-        const isAssigned = callerId === assignedId || (await prisma.$queryRawUnsafe<Array<{ id: string }>>(
+        if (!assignedId || !callerId) {
+          return { ok: false as const, status: 403, error: 'Driver is not assigned to this job' };
+        }
+        if (callerId === assignedId) {
+          return { ok: true as const };
+        }
+
+        const matchedRows = await tx.$queryRawUnsafe<Array<{ id: string }>>(
           `SELECT id FROM drivers
-           WHERE (id::text = $1 OR user_id::text = $1)
+           WHERE tenant_id = $3
+             AND deleted_at IS NULL
+             AND (id::text = $1 OR user_id::text = $1)
              AND (id::text = $2 OR user_id::text = $2)
-             AND tenant_id = $3
            LIMIT 1`,
           assignedId,
           callerId,
           tenantId,
-        ).catch(() => [])).length > 0;
+        );
+        return matchedRows.length > 0
+          ? { ok: true as const }
+          : { ok: false as const, status: 403, error: 'Driver is not assigned to this job' };
+      });
 
-        if (!isAssigned) {
-          return NextResponse.json({ error: 'Driver is not assigned to this job' }, { status: 403 });
-        }
+      if (!ownership.ok) {
+        return NextResponse.json({ error: ownership.error }, { status: ownership.status });
       }
     }
 
@@ -181,8 +231,12 @@ export async function POST(
     if (action === 'DRIVER_LOGIN') {
       const sessionCtx = await requireDriverSession(req).catch(() => null);
       const sessionDriverId =
-        sessionCtx && !(sessionCtx instanceof NextResponse) ? sessionCtx.userId : null;
-      const resolvedDriverId = sessionDriverId || (body.driverId ? String(body.driverId) : null);
+        verifiedDriverUserId ||
+        (sessionCtx && !(sessionCtx instanceof NextResponse) ? sessionCtx.userId : null);
+      const resolvedDriverId =
+        callerRole === 'DRIVER'
+          ? sessionDriverId || authz.userId || null
+          : sessionDriverId || (body.driverId ? String(body.driverId) : null);
       const cookieVehicleId = req.cookies.get('xl-driver-vehicle-id')?.value || null;
 
       const loginRes = await withTenantRls(prisma, tenantId, async (tx) => {
@@ -213,8 +267,12 @@ export async function POST(
     if (action === 'DRIVER_LOGOUT') {
       const sessionCtx = await requireDriverSession(req).catch(() => null);
       const sessionDriverId =
-        sessionCtx && !(sessionCtx instanceof NextResponse) ? sessionCtx.userId : null;
-      const resolvedDriverId = sessionDriverId || (body.driverId ? String(body.driverId) : null);
+        verifiedDriverUserId ||
+        (sessionCtx && !(sessionCtx instanceof NextResponse) ? sessionCtx.userId : null);
+      const resolvedDriverId =
+        callerRole === 'DRIVER'
+          ? sessionDriverId || authz.userId || null
+          : sessionDriverId || (body.driverId ? String(body.driverId) : null);
       const cookieVehicleId = req.cookies.get('xl-driver-vehicle-id')?.value || null;
 
       const logoutRes = await withTenantRls(prisma, tenantId, async (tx) => {
@@ -246,8 +304,12 @@ export async function POST(
       }
       const sessionCtx = await requireDriverSession(req).catch(() => null);
       const sessionDriverId =
-        sessionCtx && !(sessionCtx instanceof NextResponse) ? sessionCtx.userId : null;
-      const resolvedDriverId = sessionDriverId || (body.driverId ? String(body.driverId) : null);
+        verifiedDriverUserId ||
+        (sessionCtx && !(sessionCtx instanceof NextResponse) ? sessionCtx.userId : null);
+      const resolvedDriverId =
+        callerRole === 'DRIVER'
+          ? sessionDriverId || authz.userId || null
+          : sessionDriverId || (body.driverId ? String(body.driverId) : null);
 
       const pingRes = await withTenantRls(prisma, tenantId, async (tx) => {
         const driverActor = await resolveDriverActorLabel(tx, tenantId, jobId, body.driverName);
@@ -280,7 +342,6 @@ export async function POST(
     // Completed-Job Edit Lock: once a driver job is completed, block all job mutations
     // (SCAN_VERIFY, EPOD_SIGN, EXPENSE_RECEIPT, STATUS_UPDATE) for non-admin callers.
     // Only TENANT_ADMIN / SUPER_ADMIN may edit completed jobs.
-    const callerRole = authz.role || req.headers.get('x-user-role') || '';
     const existingStatusRows = await withTenantRls(prisma, tenantId, async (tx) =>
       tx
         .$queryRawUnsafe<Array<{ status: string | null }>>(

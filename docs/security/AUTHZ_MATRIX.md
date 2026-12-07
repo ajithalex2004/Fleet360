@@ -3,7 +3,7 @@
 Generated from `src/lib/authz/policy-matrix.ts` and `SYSTEM_ROLES` by `tests/unit/authz-policy-matrix.test.ts`.
 Do not edit by hand: run `UPDATE_AUTHZ_MATRIX=1 npx vitest run tests/unit/authz-policy-matrix.test.ts`.
 
-- Policy version: `2026-12-03.1`
+- Policy version: `2026-12-07.1`
 - Permission catalogue version: `6da8dd3a` (324 permissions)
 
 ## API areas
@@ -48,7 +48,7 @@ Do not edit by hand: run `UPDATE_AUTHZ_MATRIX=1 npx vitest run tests/unit/authz-
 | `dispatcher` | 2 | module `dispatch` | module `dispatch` |
 | `documents` | 8 | module `compliance` | module `compliance` |
 | `documents/intelligence/cron` | 1 | external | external |
-| `driver` | 1 | module `logistics` | module `logistics` |
+| `driver` | 1 | self | self |
 | `driver-app` | 34 | external | external |
 | `drivers` | 9 | module `driver-mgmt` | module `driver-mgmt` |
 | `esign` | 2 | module `leasing` | module `leasing` |

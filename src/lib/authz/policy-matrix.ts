@@ -33,7 +33,7 @@
  */
 import type { ModuleKey } from '@/lib/modules';
 
-export const POLICY_VERSION = '2026-12-03.1';
+export const POLICY_VERSION = '2026-12-07.1';
 
 export type Rule =
   | { kind: 'module'; module: ModuleKey; action?: 'view' | 'create' | 'edit' | 'delete' | 'approve' | 'export' }
@@ -141,10 +141,13 @@ export const AREAS: Readonly<Record<string, AreaRule>> = {
   'route-optimizer': m('bus-ops'),
   'school-bus': m('school-bus'),
   logistics: m('logistics'),
-  // Drayage job execution updates (/api/driver/jobs/[id]/status) — staff
-  // session, not the driver-app device session; part of the drayage /
-  // logistics workflow, so logistics edit is required to change a job.
-  driver: m('logistics'),
+  // Drayage job execution updates (/api/driver/jobs/[id]/status) — called by
+  // the Driver Mobile App with its signed driver session (Bearer token or
+  // xl-driver-session cookie, role DRIVER) and optionally by logistics staff.
+  // Middleware verifies the signed session & tenant; the handler enforces
+  // assigned-driver ownership under RLS for DRIVER callers and requires
+  // logistics:create:* via loadModuleAccess for non-driver staff callers.
+  driver: SELF,
   // A price calculation for the caller's tenant, also asked by shipper-portal
   // tokens (no staff permissions); the Go handler scopes to the tenant.
   'logistics/rates/quote': SELF,
