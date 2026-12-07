@@ -46,7 +46,7 @@ const REPORT_CATALOG: ReportMeta[] = [
   {
     key: 'work_orders',
     title: 'Work Order Operations Register',
-    description: 'Complete ticket audit log with timestamps, SLA paused minutes, FTFR flags, CSAT & actual cost.',
+    description: 'Complete request audit log with timestamps, SLA paused minutes, FTFR flags, CSAT & actual cost.',
     icon: ClipboardList,
     badge: 'Operations',
   },

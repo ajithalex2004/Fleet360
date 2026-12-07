@@ -541,8 +541,8 @@ export default function FsmInventoryPage() {
       flash(
         'ok',
         woForm.action === 'CONSUME'
-          ? `Consumed ${data.workOrderPart.partSku} and posted to ticket cost ledger.`
-          : `Reserved ${data.workOrderPart.partSku} for ticket.`,
+          ? `Consumed ${data.workOrderPart.partSku} and posted to request cost ledger.`
+          : `Reserved ${data.workOrderPart.partSku} for request.`,
       );
       setWoModalOpen(false);
       await loadAll();
@@ -1132,7 +1132,7 @@ export default function FsmInventoryPage() {
         <div className="space-y-4">
           <div className="flex items-center justify-between">
             <p className="text-xs text-muted-foreground">
-              Consumed parts automatically apply linked AMC/Warranty coverage and post into the ticket&apos;s{' '}
+              Consumed parts automatically apply linked AMC/Warranty coverage and post into the request&apos;s{' '}
               <code>service_case_costs</code> ledger and Field Service Report PDF.
             </p>
             <button
@@ -1152,7 +1152,7 @@ export default function FsmInventoryPage() {
               className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90"
             >
               <Plus className="h-3.5 w-3.5" />
-              Reserve / Issue Part to Ticket
+              Reserve / Issue Part to Request
             </button>
           </div>
 
@@ -1160,7 +1160,7 @@ export default function FsmInventoryPage() {
             <table className="w-full text-left text-xs">
               <thead className="border-b border-border bg-muted/50 text-[11px] uppercase text-muted-foreground">
                 <tr>
-                  <th className="px-3 py-2.5">Ticket</th>
+                  <th className="px-3 py-2.5">Request</th>
                   <th className="px-3 py-2.5">Part & Serial</th>
                   <th className="px-3 py-2.5">Source Stock</th>
                   <th className="px-3 py-2.5 text-right">Qty</th>
@@ -1403,7 +1403,7 @@ export default function FsmInventoryPage() {
                         <span className="font-semibold">{m.partSku}</span> · {m.partName}
                       </td>
                       <td className="px-3 py-2 text-muted-foreground">
-                        {m.fromWarehouseName ?? 'Supplier / External'} → {m.toWarehouseName ?? (m.ticketReadableId ? `Ticket ${m.ticketReadableId}` : 'Out')}
+                        {m.fromWarehouseName ?? 'Supplier / External'} → {m.toWarehouseName ?? (m.ticketReadableId ? `Request ${m.ticketReadableId}` : 'Out')}
                       </td>
                       <td className="px-3 py-2 text-right font-semibold">
                         {m.qty} {m.partUom}
@@ -1809,7 +1809,7 @@ export default function FsmInventoryPage() {
               ))}
             </div>
             <div>
-              <label className="mb-1 block font-medium">Service Ticket *</label>
+              <label className="mb-1 block font-medium">Service Request *</label>
               <select
                 required
                 value={woForm.ticketId}

@@ -156,7 +156,7 @@ export function ContextDrawer360({
           <div className="min-w-0 flex flex-col gap-1.5">
             <div className="flex items-center gap-2">
               <span className="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-violet-500/20 text-violet-300 border border-violet-500/30">
-                {data?.ticket?.readableId || 'Ticket 360'}
+                {data?.ticket?.readableId || 'Request 360'}
               </span>
               <span className="text-xs font-semibold text-white truncate max-w-[260px]">
                 {data?.ticket?.title || 'Loading Context...'}
@@ -172,7 +172,7 @@ export function ContextDrawer360({
                 target="_blank"
                 rel="noopener noreferrer"
                 className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
-                title="Open Standalone Ticket & Cost Ledger Page"
+                title="Open Standalone Request & Cost Ledger Page"
               >
                 <ExternalLink className="w-4 h-4" />
               </a>
@@ -201,7 +201,7 @@ export function ContextDrawer360({
           {loading ? (
             <div className="h-64 flex flex-col items-center justify-center text-slate-400 space-y-3">
               <RefreshCw className="w-6 h-6 animate-spin text-violet-400" />
-              <p>{isVehicleTicket ? 'Aggregating telematics, driver, lease & incident history…' : 'Loading ticket context…'}</p>
+              <p>{isVehicleTicket ? 'Aggregating telematics, driver, lease & incident history…' : 'Loading request context…'}</p>
             </div>
           ) : error ? (
             <div className="p-4 rounded-xl bg-rose-950/40 border border-rose-500/40 text-rose-300">
@@ -522,7 +522,7 @@ export function ContextDrawer360({
                   </div>
                 ) : (
                   <div className="text-slate-500 text-[11px]">
-                    No vehicle explicitly linked to this ticket.
+                    No vehicle explicitly linked to this request.
                   </div>
                 )}
               </div>
@@ -571,7 +571,7 @@ export function ContextDrawer360({
                         </div>
                       </>
                     ) : (
-                      <div className="text-[11px] text-slate-500">No contact number on this ticket.</div>
+                      <div className="text-[11px] text-slate-500">No contact number on this request.</div>
                     )}
                   </div>
 
@@ -712,7 +712,7 @@ function DrawerFooter({ ticket, onStatusChange, onForward }: {
           ))}
         </div>
       ) : !inTriage && (
-        <p className="text-[11px] text-slate-500">No further actions — ticket is {status}.</p>
+        <p className="text-[11px] text-slate-500">No further actions — request is {status}.</p>
       )}
     </div>
   );

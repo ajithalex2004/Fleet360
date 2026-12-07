@@ -250,7 +250,7 @@ export default function FsmWorkforcePage() {
               href="/service-tickets"
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] text-xs font-semibold text-[var(--text-main)]"
             >
-              <ArrowLeft className="w-3.5 h-3.5" /> Service Tickets
+              <ArrowLeft className="w-3.5 h-3.5" /> Service Requests
             </Link>
             <button
               type="button"
@@ -505,7 +505,7 @@ export default function FsmWorkforcePage() {
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs text-[var(--text-muted)]">
-              Create persistent named squads (e.g. &ldquo;Dubai Marina HVAC Squad A&rdquo;) to dispatch tickets directly to a team and its Team Lead.
+              Create persistent named squads (e.g. &ldquo;Dubai Marina HVAC Squad A&rdquo;) to dispatch requests directly to a team and its Team Lead.
             </p>
             <button
               type="button"

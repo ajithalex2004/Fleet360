@@ -62,7 +62,7 @@ export default function TicketTypesAccessPage() {
       }
       if (!matrixRes.ok) {
         const d = await matrixRes.json().catch(() => ({}));
-        throw new Error(d?.error ?? `Failed to load ticket types (HTTP ${matrixRes.status})`);
+        throw new Error(d?.error ?? `Failed to load service request types (HTTP ${matrixRes.status})`);
       }
       const data = await matrixRes.json();
       setRows(data.matrix ?? []);
@@ -112,11 +112,11 @@ export default function TicketTypesAccessPage() {
       <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-[var(--text-main)] inline-flex items-center gap-2">
-            <Headphones className="w-5 h-5 text-violet-400" /> Service-Ticket types
+            <Headphones className="w-5 h-5 text-violet-400" /> Service Request types
           </h1>
           <p className="text-[var(--text-muted)] text-sm mt-1">
             {tenantName ? <>For <strong className="text-[var(--text-main)]">{tenantName}</strong></> : null}
-            <span className="ml-2 text-[var(--text-faint)]">· toggle which ticket types this tenant can use, and override the default SLA</span>
+            <span className="ml-2 text-[var(--text-faint)]">· toggle which request types this tenant can use, and override the default SLA</span>
           </p>
         </div>
         <Link href={isSuperAdmin ? '/admin/tenants' : '/admin/company-profile'}
@@ -200,7 +200,7 @@ export default function TicketTypesAccessPage() {
 
       <div className="flex items-center justify-between">
         <p className="text-xs text-[var(--text-faint)]">
-          Defaults: every ticket type is <strong className="text-emerald-400">enabled</strong> for any tenant without explicit configuration.
+          Defaults: every request type is <strong className="text-emerald-400">enabled</strong> for any tenant without explicit configuration.
           Disabling a type here hides it from the tenant&rsquo;s Service &amp; Support module.
         </p>
         <button onClick={save} disabled={saving}

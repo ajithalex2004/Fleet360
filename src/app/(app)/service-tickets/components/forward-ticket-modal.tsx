@@ -29,7 +29,7 @@ interface ForwardTicketModalProps {
   ticket: ServiceTicket | null;
   isOpen: boolean;
   onClose: () => void;
-  onSuccess: (updatedTicket: ServiceTicket, createdMr?: any) => void;
+  onSuccess: (updatedTicket: ServiceTicket, createdMr?: { id?: string; workOrderNo?: string | null } | null) => void;
 }
 
 const DEPT_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -138,13 +138,13 @@ export function ForwardTicketModal({
 
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        throw new Error(data.error || 'Failed to forward ticket');
+        throw new Error(data.error || 'Failed to forward request');
       }
 
       onSuccess(data.ticket, data.maintenanceRequest);
       onClose();
-    } catch (err: any) {
-      setError(err.message || 'An error occurred while forwarding the ticket');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'An error occurred while forwarding the request');
     } finally {
       setLoading(false);
     }
@@ -161,10 +161,10 @@ export function ForwardTicketModal({
             </div>
             <div>
               <h3 className="text-base font-bold text-white flex items-center gap-2">
-                Forward Ticket to Department
+                Forward Request to Department
               </h3>
               <p className="text-xs text-slate-400">
-                Operations Triage · Re-route ticket to the concerned operating unit
+                Operations Triage · Re-route request to the concerned operating unit
               </p>
             </div>
           </div>

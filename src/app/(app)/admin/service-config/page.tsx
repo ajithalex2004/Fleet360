@@ -70,7 +70,7 @@ const TABS: { key: TabKey; label: string; icon: React.ComponentType<{ className?
   { key: 'vehicle',    label: 'Vehicle Rules',   icon: Truck       },
   { key: 'trip',       label: 'Trip & Dispatch', icon: Truck       },
   { key: 'finance',    label: 'Finance',         icon: DollarSign  },
-  { key: 'ticketing',  label: 'Ticketing',       icon: FileCheck   },
+  { key: 'ticketing',  label: 'Requests',        icon: FileCheck   },
   { key: 'epod',       label: 'EPOD',            icon: Lock        },
   { key: 'automation', label: 'Automation',      icon: Sparkles    },
 ];
@@ -1100,7 +1100,7 @@ function ModuleMappingTab({
             ))}
           </select>
         </Field>
-        <Field label="Sub-module" hint="Optional free text — e.g. 'Maintenance Tickets'">
+        <Field label="Sub-module" hint="Optional free text — e.g. 'Maintenance Requests'">
           <input value={subModule} onChange={e => setSubModule(e.target.value)}
             placeholder="Optional"
             className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-[var(--text-main)] text-sm" />

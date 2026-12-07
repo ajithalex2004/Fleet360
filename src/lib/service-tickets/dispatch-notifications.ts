@@ -916,7 +916,7 @@ export async function sendTicketAssignmentInstantAlerts(
   const waBody = [
     `🔔 Work Order Assigned — ${input.readableId} (${input.priority})`,
     '',
-    `${input.assigneeName ? `Hi ${input.assigneeName}, ` : ''}a service ticket has been assigned to you:`,
+    `${input.assigneeName ? `Hi ${input.assigneeName}, ` : ''}a service request has been assigned to you:`,
     `📋 ${input.title}`,
     `🏷️ Type: ${input.serviceTypeName}`,
     `📌 Status: ${input.status}`,

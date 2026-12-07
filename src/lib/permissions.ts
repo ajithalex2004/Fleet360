@@ -320,12 +320,12 @@ export const ALL_PERMISSIONS: readonly AppPermission[] = [
   { module: 'dispatch', action: 'approve', resource: '*', label: 'Approve Dispatch' },
   { module: 'dispatch', action: 'export', resource: '*', label: 'Export Dispatch' },
   // Service Tickets
-  { module: 'service-tickets', action: 'view', resource: '*', label: 'View Service Tickets' },
-  { module: 'service-tickets', action: 'create', resource: '*', label: 'Create Service Tickets' },
-  { module: 'service-tickets', action: 'edit', resource: '*', label: 'Edit Service Tickets' },
-  { module: 'service-tickets', action: 'delete', resource: '*', label: 'Delete Service Tickets' },
-  { module: 'service-tickets', action: 'approve', resource: '*', label: 'Approve Service Tickets' },
-  { module: 'service-tickets', action: 'export', resource: '*', label: 'Export Service Tickets' },
+  { module: 'service-tickets', action: 'view', resource: '*', label: 'View Service Requests' },
+  { module: 'service-tickets', action: 'create', resource: '*', label: 'Create Service Requests' },
+  { module: 'service-tickets', action: 'edit', resource: '*', label: 'Edit Service Requests' },
+  { module: 'service-tickets', action: 'delete', resource: '*', label: 'Delete Service Requests' },
+  { module: 'service-tickets', action: 'approve', resource: '*', label: 'Approve Service Requests' },
+  { module: 'service-tickets', action: 'export', resource: '*', label: 'Export Service Requests' },
   // Customers
   { module: 'customer-mgmt', action: 'view', resource: '*', label: 'View Customers' },
   { module: 'customer-mgmt', action: 'create', resource: '*', label: 'Create Customers' },

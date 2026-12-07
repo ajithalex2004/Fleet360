@@ -256,7 +256,7 @@ export default function ServiceCatalogPage() {
     <div className="space-y-6 max-w-7xl">
       <PageHeader
         title="Service Catalog & SLA"
-        subtitle="Service categories, request types, priorities, SLA timers, and tenant-wide Enable/Disable toggles (applies to both Staff Tickets & Customer Portal)."
+        subtitle="Service categories, request types, priorities, SLA timers, and tenant-wide Enable/Disable toggles (applies to both Staff Requests & Customer Portal)."
         icon={ListTree}
         accent="violet"
         actions={
@@ -551,7 +551,7 @@ function TypeDialog({ initial, categories, defaultCategoryId, busy, onSave, onCa
         )}
         <Label text="Trigger">
           <input className={inputCls} value={trigger} onChange={(e) => setTrigger(e.target.value)} maxLength={300}
-            placeholder="e.g. Customer Support Ticket / Fault Report" />
+            placeholder="e.g. Customer Support Request / Fault Report" />
         </Label>
         <div className="flex justify-end gap-2">
           <button type="button" className={btnGhost} onClick={onCancel}>Cancel</button>

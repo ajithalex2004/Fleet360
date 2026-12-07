@@ -436,7 +436,7 @@ export function AssignTechnicianModal({
                   disabled={submitting}
                   className="px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold disabled:opacity-50"
                 >
-                  {submitting ? 'Saving…' : mode === 'Escalated' ? 'Escalate Ticket' : 'Assign Ticket'}
+                  {submitting ? 'Saving…' : mode === 'Escalated' ? 'Escalate Request' : 'Assign Request'}
                 </button>
               </div>
             </form>

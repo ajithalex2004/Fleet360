@@ -31,7 +31,7 @@ export const LINKED_MODULES = [
 export type LinkedModule = typeof LINKED_MODULES[number];
 
 export const LINKED_MODULE_LABEL: Record<LinkedModule, string> = {
-  SERVICE_TICKETING: 'Service & Support Ticketing',
+  SERVICE_TICKETING: 'Field Service Requests',
   MAINTENANCE:       'Vehicle Maintenance',
   BOOKING:           'Booking & Dispatch',
   LEASING:           'Vehicle Leasing',

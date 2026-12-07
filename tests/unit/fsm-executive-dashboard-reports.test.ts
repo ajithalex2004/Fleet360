@@ -370,7 +370,7 @@ describe('FSM Executive Operations Dashboard & Report Suite (PR 5)', () => {
     expect(parsed.SheetNames).toContain('AMC Profitability');
     const woRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(parsed.Sheets['Work Orders']);
     expect(woRows).toHaveLength(3);
-    expect(woRows[0]['Ticket ID']).toBe('WO-1001');
+    expect(woRows[0]['Request ID']).toBe('WO-1001');
   });
 
   it('neutralizes Excel formula-injection payloads and escapes RFC 4180 CSV cells', () => {

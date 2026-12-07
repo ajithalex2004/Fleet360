@@ -74,7 +74,7 @@ const DEPT_ICONS: Record<string, React.ComponentType<{ className?: string }>> = 
 };
 
 const STATUS_STEPS = [
-  { key: 'Submitted', label: 'Ticket Filed' },
+  { key: 'Submitted', label: 'Request Filed' },
   { key: 'Triage', label: 'Ops Triage' },
   { key: 'Assigned', label: 'Department Handover' },
   { key: 'In Progress', label: 'In Progress' },
@@ -119,12 +119,12 @@ export default function PublicTicketTrackingPage({
       const res = await fetch(`/api/service-tickets/track/${token}`);
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        throw new Error(data.error || 'Ticket not found or link has expired');
+        throw new Error(data.error || 'Request not found or link has expired');
       }
       setTicket(data.ticket);
       setError(null);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to load ticket');
+      setError(err instanceof Error ? err.message : 'Failed to load request');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -147,7 +147,7 @@ export default function PublicTicketTrackingPage({
       <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
         <div className="text-center space-y-3">
           <div className="w-12 h-12 border-4 border-violet-500/30 border-t-violet-500 rounded-full animate-spin mx-auto" />
-          <p className="text-sm font-semibold text-slate-400">Loading live ticket status...</p>
+          <p className="text-sm font-semibold text-slate-400">Loading live request status...</p>
         </div>
       </div>
     );
@@ -162,7 +162,7 @@ export default function PublicTicketTrackingPage({
           </div>
           <h2 className="text-lg font-bold text-white">Tracking Link Expired or Invalid</h2>
           <p className="text-xs text-slate-400">
-            {error || 'We could not locate this ticket. Please verify your link or contact fleet support.'}
+            {error || 'We could not locate this request. Please verify your link or contact fleet support.'}
           </p>
           <a
             href="tel:+97180035338"

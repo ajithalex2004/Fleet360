@@ -224,7 +224,7 @@ export default function FsmContractsPage() {
               href="/service-tickets"
               className="px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-main)]"
             >
-              Back to Tickets
+              Back to Requests
             </Link>
             <button
               type="button"
@@ -332,7 +332,7 @@ export default function FsmContractsPage() {
         filteredContracts.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)] p-12 text-center space-y-3 text-xs text-[var(--text-muted)]">
             <p className="text-sm font-semibold text-[var(--text-main)]">No AMC or service contracts created yet.</p>
-            <p>Create customer AMCs, warranty extensions, or SLA retainers to automate entitlement checks on every incoming ticket.</p>
+            <p>Create customer AMCs, warranty extensions, or SLA retainers to automate entitlement checks on every incoming request.</p>
             <button
               type="button"
               onClick={() => setEditingContract('NEW')}
@@ -442,7 +442,7 @@ export default function FsmContractsPage() {
                   {/* Profitability strip */}
                   <div className="rounded-xl bg-[var(--bg-main)] border border-[var(--border-subtle)] px-3 py-2 flex items-center justify-between text-[11px]">
                     <span className="text-[var(--text-muted)]">
-                      {c.profitability.linkedTicketCount} linked ticket(s) · Actual spend:{' '}
+                      {c.profitability.linkedTicketCount} linked request(s) · Actual spend:{' '}
                       <strong className="text-[var(--text-main)]">
                         {c.currency} {c.profitability.actualTicketCost.toLocaleString()}
                       </strong>

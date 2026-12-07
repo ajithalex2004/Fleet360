@@ -127,7 +127,7 @@ export default function FsmSlaCalendarsAndWebhooksPage() {
       const rep = data.report;
       setBanner({
         kind: 'success',
-        text: `3-Milestone Sweep complete: evaluated ${rep?.evaluatedCount ?? 0} ticket(s) (${rep?.pausedCount ?? 0} paused) · ${rep?.warningsLogged ?? 0} warnings · ${rep?.breachesLogged ?? 0} breaches · ${rep?.webhooksDispatched ?? 0} webhooks dispatched.`,
+        text: `3-Milestone Sweep complete: evaluated ${rep?.evaluatedCount ?? 0} request(s) (${rep?.pausedCount ?? 0} paused) · ${rep?.warningsLogged ?? 0} warnings · ${rep?.breachesLogged ?? 0} breaches · ${rep?.webhooksDispatched ?? 0} webhooks dispatched.`,
       });
       await loadAll();
     } finally {
@@ -314,7 +314,7 @@ export default function FsmSlaCalendarsAndWebhooksPage() {
       )}
 
       <StatGrid cols={4}>
-        <KpiCard label="Tracked Open Tickets" value={evaluations.length} sub={`${pausedCount} SLA paused`} accent="cyan" icon={Clock} />
+        <KpiCard label="Tracked Open Requests" value={evaluations.length} sub={`${pausedCount} SLA paused`} accent="cyan" icon={Clock} />
         <KpiCard label="Breached (Tier 3)" value={breachedCount} sub={`${escalationLogs.length} escalations logged`} accent="rose" icon={AlertTriangle} />
         <KpiCard label="Operating Calendars" value={calendars.length} sub="business hours & 24/7" accent="violet" icon={Calendar} />
         <KpiCard
@@ -362,16 +362,16 @@ export default function FsmSlaCalendarsAndWebhooksPage() {
         <div className="space-y-5">
           <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
             <div className="px-4 py-3 border-b border-[var(--border-subtle)] text-xs font-bold text-[var(--text-main)]">
-              Open Tickets — Live Response / On-Site / Resolution Clocks
+              Open Requests — Live Response / On-Site / Resolution Clocks
             </div>
             {evaluations.length === 0 ? (
-              <div className="p-8 text-center text-xs text-[var(--text-muted)]">No open tickets to monitor right now.</div>
+              <div className="p-8 text-center text-xs text-[var(--text-muted)]">No open requests to monitor right now.</div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="bg-[var(--bg-main)] border-b border-[var(--border-subtle)] text-[11px] uppercase text-[var(--text-muted)]">
                     <tr>
-                      <th className="px-4 py-2.5">Ticket</th>
+                      <th className="px-4 py-2.5">Request</th>
                       <th className="px-4 py-2.5">Calendar</th>
                       <th className="px-4 py-2.5">Response</th>
                       <th className="px-4 py-2.5">On-Site</th>
@@ -450,7 +450,7 @@ export default function FsmSlaCalendarsAndWebhooksPage() {
             </div>
             {escalationLogs.length === 0 ? (
               <div className="p-6 text-center text-xs text-[var(--text-muted)]">
-                No SLA escalations triggered yet. Run a 3-milestone sweep to evaluate open tickets.
+                No SLA escalations triggered yet. Run a 3-milestone sweep to evaluate open requests.
               </div>
             ) : (
               <div className="divide-y divide-[var(--border-subtle)] text-xs">

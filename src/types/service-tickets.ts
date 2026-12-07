@@ -77,7 +77,7 @@ export const TICKET_DEPARTMENTS: TicketDepartmentDef[] = [
     key: 'OPERATIONS_TRIAGE',
     label: 'Operations Triage',
     shortLabel: 'Triage',
-    description: 'Initial landing hopper for newly ingested field & support tickets',
+    description: 'Initial landing hopper for newly ingested field & support requests',
     tone: 'slate',
   },
   {

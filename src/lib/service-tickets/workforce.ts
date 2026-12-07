@@ -36,7 +36,7 @@ export const FSM_ROLE_META: Record<FsmRole, { label: string; description: string
   },
   FSM_DISPATCHER: {
     label: 'Dispatcher',
-    description: 'Assigns technicians/teams, manages shifts, schedules visits, and triages tickets.',
+    description: 'Assigns technicians/teams, manages shifts, schedules visits, and triages requests.',
   },
   FSM_TEAM_LEAD: {
     label: 'Team Lead / Supervisor',
@@ -52,7 +52,7 @@ export const FSM_ROLE_META: Record<FsmRole, { label: string; description: string
   },
   FSM_VIEWER: {
     label: 'Read-Only Viewer',
-    description: 'View-only access to tickets, technicians, and SLA dashboards within scope.',
+    description: 'View-only access to requests, technicians, and SLA dashboards within scope.',
   },
 };
 

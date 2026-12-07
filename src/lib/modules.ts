@@ -117,7 +117,7 @@ export const MODULES: readonly ModuleDef[] = [
     key: 'service-tickets',
     name: 'Field Service Management',
     shortName: 'Field Service',
-    description: 'Service requests and tickets for field service and fleet support: a configurable service catalogue, SLAs per priority, triage and departments, notifications and per-tenant access control.',
+    description: 'Field service requests for field service and fleet support: a configurable service catalogue, SLAs per priority, triage and departments, notifications and per-tenant access control.',
     href: '/service-tickets',
     iconName: 'Headphones',
     gradient: 'from-violet-600 to-purple-600',

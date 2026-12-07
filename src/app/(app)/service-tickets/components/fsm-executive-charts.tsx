@@ -307,7 +307,7 @@ export function BacklogAgingChart({ buckets }: { buckets: BacklogAgingBucket[] }
     <div className="space-y-3">
       <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
         <span>Active Open Backlog</span>
-        <span className="font-semibold text-slate-900 dark:text-white tabular-nums">{totalOpen} open tickets</span>
+        <span className="font-semibold text-slate-900 dark:text-white tabular-nums">{totalOpen} open requests</span>
       </div>
       <div className="space-y-2.5">
         {buckets.map((b) => {

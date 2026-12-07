@@ -490,7 +490,7 @@ export const MODULES: ModuleDef[] = [
     ],
   },
   {
-    // Field Service Management — the service desk (tickets, SLAs, CSAT) and its
+    // Field Service Management — the service desk (requests, SLAs, CSAT) and its
     // configuration. Keeps the 'service-tickets' id so existing permissions,
     // subscriptions and features are unchanged.
     id: 'service-tickets',
@@ -500,7 +500,7 @@ export const MODULES: ModuleDef[] = [
     icon: Headphones,
     subPages: [
       { label: 'Executive Dashboard', href: '/service-tickets/dashboard', icon: BarChart3 },
-      { label: 'Service Tickets', href: '/service-tickets', icon: LayoutDashboard },
+      { label: 'Service Requests', href: '/service-tickets', icon: LayoutDashboard },
       { label: 'Dispatch Board & Map', href: '/service-tickets/dispatch', icon: Calendar },
       { label: 'Route Optimizer & ERP', href: '/service-tickets/routes', icon: Route },
       { label: 'Technician Field App', href: '/service-tickets/field-app', icon: Smartphone },

@@ -63,7 +63,7 @@ export default function ServiceTicketsCsatPage() {
             href="/service-tickets"
             className={BACK_BUTTON}
           >
-            ← Back to Tickets
+            ← Back to Requests
           </Link>
           <button
             onClick={fetchAnalytics}
@@ -99,7 +99,7 @@ export default function ServiceTicketsCsatPage() {
           accent="violet"
         />
         <KpiCard
-          label="Total Resolved Tickets"
+          label="Total Resolved Requests"
           value={analytics?.totalResolvedTickets ?? 0}
           sub="100% audit compliant"
           icon={ShieldCheck}
@@ -169,7 +169,7 @@ export default function ServiceTicketsCsatPage() {
           {!analytics?.recentFeedback || analytics.recentFeedback.length === 0 ? (
             <div className="h-48 flex flex-col items-center justify-center text-slate-500 text-xs">
               <MessageSquare className="w-7 h-7 text-slate-700 mb-2" />
-              <p>No customer reviews submitted yet. Rate tickets on the live tracking page to populate.</p>
+              <p>No customer reviews submitted yet. Rate requests on the live tracking page to populate.</p>
             </div>
           ) : (
             <div className="space-y-3">

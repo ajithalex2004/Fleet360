@@ -99,7 +99,7 @@ export const STANDARD_CATALOG: StdCategory[] = [
   { key: 'FSM_EMERGENCY', name: 'Emergency/Urgent Maintenance', description: 'Outages, safety hazards and SLA-critical dispatch.', types: [
     t('FSM_EMERG_OUTAGE', 'Critical Outage / System Down Restoration', 'EOR', 'Critical', 0.25, 2, 4, 'Urgent Customer Call / Critical System Alarm'),
     t('FSM_EMERG_SAFETY', 'Safety Hazard / Leak Containment', 'ESH', 'Critical', 0.25, 1, 4, 'Safety Alert / Emergency Hotline'),
-    t('FSM_EMERG_SLA_DISPATCH', 'SLA-Breach Imminent Dispatch', 'ESD', 'High', 1, 4, 8, 'SLA Escalation Timer / Priority Ticket'),
+    t('FSM_EMERG_SLA_DISPATCH', 'SLA-Breach Imminent Dispatch', 'ESD', 'High', 1, 4, 8, 'SLA Escalation Timer / Priority Request'),
   ] },
   { key: 'FSM_PREVENTIVE', name: 'Preventive/Planned Maintenance', description: 'Scheduled, meter-based and seasonal servicing.', types: [
     t('FSM_PREV_ROUTINE', 'Routine Scheduled Servicing (Monthly/Quarterly/Annual)', 'PRS', 'Low', 24, 168, 336, 'Recurring Calendar Schedule'),
@@ -107,7 +107,7 @@ export const STANDARD_CATALOG: StdCategory[] = [
     t('FSM_PREV_SEASONAL', 'Seasonal Startup / Shutdown', 'PSS', 'Medium', 8, 72, 168, 'Seasonal Maintenance Plan'),
   ] },
   { key: 'FSM_REACTIVE', name: 'Reactive/Corrective Maintenance', description: 'Break/fix repair, diagnostics and warranty replacement.', types: [
-    t('FSM_REACT_BREAK_FIX', 'Break/Fix Component Repair', 'RBF', 'High', 1, 4, 24, 'Customer Support Ticket / Fault Report'),
+    t('FSM_REACT_BREAK_FIX', 'Break/Fix Component Repair', 'RBF', 'High', 1, 4, 24, 'Customer Support Request / Fault Report'),
     t('FSM_REACT_DIAGNOSTIC', 'On-Site Diagnostic & Fault Troubleshooting', 'RDT', 'Medium', 4, 24, 48, 'Unresolved Remote Support Case'),
     t('FSM_REACT_WARRANTY_RMA', 'Warranty / RMA Part Replacement', 'RWR', 'Medium', 4, 48, 72, 'Approved Warranty Claim'),
   ] },

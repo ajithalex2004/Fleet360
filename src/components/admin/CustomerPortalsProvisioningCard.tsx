@@ -171,7 +171,7 @@ export function CustomerPortalsProvisioningCard({
               )}
             </div>
             <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-              Service tickets, site &amp; equipment registry, spare-parts inventory, SLA tracking, and assigned technician view.
+              Service requests, site &amp; equipment registry, spare-parts inventory, SLA tracking, and assigned technician view.
             </p>
             <p className="text-[11px] text-[var(--text-muted)]">
               Requires module:{' '}

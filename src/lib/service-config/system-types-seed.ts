@@ -111,7 +111,7 @@ export const SYSTEM_TICKET_TYPES: Record<TicketType, SystemTicketTypeMeta> = {
   },
   SUPPORT: {
     label: 'Support',
-    longLabel: 'Support Ticket',
+    longLabel: 'Support Request',
     description: 'Platform / app support — login problems, data corrections, configuration help.',
     iconName: 'LifeBuoy',
     tone: 'blue',
