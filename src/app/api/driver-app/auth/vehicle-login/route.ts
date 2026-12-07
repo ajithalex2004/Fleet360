@@ -60,19 +60,25 @@ async function resolveCallerAuth(
   req: NextRequest,
   authz: ReturnType<typeof requireAuthorizedTenant>,
 ): Promise<CallerAuth> {
-  const hasSuppliedToken = Boolean(
-    bearerToken(req.headers) ||
-      req.cookies.get('xl-driver-session')?.value ||
-      req.cookies.get('xl-session')?.value,
-  );
+  const candidateTokens = [
+    bearerToken(req.headers),
+    req.cookies.get('xl-driver-session')?.value,
+    req.cookies.get('xl-session')?.value,
+  ].filter((t): t is string => Boolean(t));
+  const hasSuppliedToken = candidateTokens.length > 0;
   const driverCtx = await getDriverTenantContext(req);
   if (driverCtx?.userId && driverCtx?.tenantId) {
+    let verified: Awaited<ReturnType<typeof verifySessionDurable>> = null;
+    for (const tok of candidateTokens) {
+      verified = await verifySessionDurable(tok).catch(() => null);
+      if (verified) break;
+    }
     return {
       ok: true,
       tenantId: driverCtx.tenantId,
       userId: driverCtx.userId,
-      permissions: driverCtx.permissions,
-      sid: driverCtx.sid,
+      permissions: verified?.permissions ?? null,
+      sid: verified?.sid,
     };
   }
   // Never fall back to Edge-injected headers when the caller supplied a token

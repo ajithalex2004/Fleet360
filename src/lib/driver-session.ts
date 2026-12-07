@@ -21,8 +21,6 @@ export interface DriverTenantContext {
   tenantId: string;
   plan: string;
   role: string;
-  permissions?: string[] | null;
-  sid?: string;
 }
 
 /**
@@ -53,8 +51,6 @@ export async function getDriverTenantContext(
         tenantId: session.tenantId,
         plan: session.plan,
         role: session.role,
-        permissions: session.permissions,
-        sid: session.sid,
       };
     }
   }
