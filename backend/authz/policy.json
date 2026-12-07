@@ -1,5 +1,5 @@
 {
- "policyVersion": "2026-12-03.1",
+ "policyVersion": "2026-12-07.1",
  "catalogueVersion": "6da8dd3a",
  "catalogue": [
   "leasing:view:*",
@@ -738,12 +738,10 @@
   {
    "prefix": "driver",
    "read": {
-    "kind": "module",
-    "module": "logistics"
+    "kind": "self"
    },
    "write": {
-    "kind": "module",
-    "module": "logistics"
+    "kind": "self"
    }
   },
   {

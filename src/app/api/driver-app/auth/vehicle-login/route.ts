@@ -20,6 +20,7 @@ import { getDriverTenantContext } from '@/lib/driver-session';
 import { matchDriverProfileForUser } from '@/lib/drivers/driver-login-user';
 import { recordDrayageDriverLocationPing, recordDrayageDriverLogin } from '@/lib/logistics/drayage-domain';
 import { emitDrayageEvent } from '@/lib/logistics/drayage-events';
+import { sessionPermissionsFor } from '@/lib/authz/session-permissions';
 
 const VEHICLE_SELECT = {
   id: true,
@@ -46,7 +47,9 @@ type DriverRef = {
   assignedVehicleId?: string | null;
 };
 
-type CallerAuth = { ok: true; tenantId: string; userId: string } | { ok: false; status: number };
+type CallerAuth =
+  | { ok: true; tenantId: string; userId: string; permissions?: string[] | null; sid?: string }
+  | { ok: false; status: number };
 
 /**
  * The caller: a signed driver token (the APK sends it as a Bearer token or
@@ -57,14 +60,26 @@ async function resolveCallerAuth(
   req: NextRequest,
   authz: ReturnType<typeof requireAuthorizedTenant>,
 ): Promise<CallerAuth> {
-  const hasSuppliedToken = Boolean(
-    bearerToken(req.headers) ||
-      req.cookies.get('xl-driver-session')?.value ||
-      req.cookies.get('xl-session')?.value,
-  );
+  const candidateTokens = [
+    bearerToken(req.headers),
+    req.cookies.get('xl-driver-session')?.value,
+    req.cookies.get('xl-session')?.value,
+  ].filter((t): t is string => Boolean(t));
+  const hasSuppliedToken = candidateTokens.length > 0;
   const driverCtx = await getDriverTenantContext(req);
   if (driverCtx?.userId && driverCtx?.tenantId) {
-    return { ok: true, tenantId: driverCtx.tenantId, userId: driverCtx.userId };
+    let verified: Awaited<ReturnType<typeof verifySessionDurable>> = null;
+    for (const tok of candidateTokens) {
+      verified = await verifySessionDurable(tok).catch(() => null);
+      if (verified) break;
+    }
+    return {
+      ok: true,
+      tenantId: driverCtx.tenantId,
+      userId: driverCtx.userId,
+      permissions: verified?.permissions ?? null,
+      sid: verified?.sid,
+    };
   }
   // Never fall back to Edge-injected headers when the caller supplied a token
   // that failed durable verification (prevents resurrecting a revoked session
@@ -88,7 +103,7 @@ async function resolveCallerAuth(
   if (rev.revoked) {
     return { ok: false, status: 401 };
   }
-  return { ok: true, tenantId: authz.tenantId, userId: authz.userId };
+  return { ok: true, tenantId: authz.tenantId, userId: authz.userId, sid };
 }
 
 /**
@@ -350,10 +365,20 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      const driverLinkRows = await prisma
+        .$queryRawUnsafe<Array<{ user_id: string | null }>>(
+          `SELECT user_id FROM drivers WHERE id::text = $1 AND tenant_id = $2 AND deleted_at IS NULL LIMIT 1`,
+          driver.id,
+          tenantId,
+        )
+        .catch(() => []);
+      const driverUserId = driverLinkRows[0]?.user_id?.trim() || null;
+
       return {
         kind: 'ok' as const,
         vehicle,
         driver,
+        driverUserId,
         trimmedDeviceId,
         canActivateMobileTracking,
         validOdo,
@@ -378,7 +403,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { vehicle, driver, trimmedDeviceId, canActivateMobileTracking, validOdo, hasLiveLoginCoords, rawLat, rawLng } = outcome;
+    const { vehicle, driver, driverUserId, trimmedDeviceId, canActivateMobileTracking, validOdo, hasLiveLoginCoords, rawLat, rawLng } = outcome;
 
     if (hasLiveLoginCoords) {
       emitDrayageEvent(tenantId, {
@@ -390,12 +415,24 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    let driverPermissions: string[] = Array.isArray(authz.permissions) ? [...authz.permissions] : [];
+    try {
+      const resolvedUserId = driverUserId || userId;
+      const freshPermissions = await sessionPermissionsFor(resolvedUserId, tenantId);
+      if (freshPermissions.length > 0) {
+        driverPermissions = freshPermissions;
+      }
+    } catch {
+      // Keep existing caller permissions (or []) when lookup is unavailable.
+    }
+
     const sessionToken = await signSession({
       userId: driver.id,
       tenantId,
       plan: 'DRIVER',
       role: 'DRIVER',
-      permissions: [],
+      permissions: driverPermissions,
+      ...(authz.sid ? { sid: authz.sid } : {}),
       ttlMs: 24 * 60 * 60 * 1000,
       ...(await residencyClaimForTenant(tenantId)),
     });

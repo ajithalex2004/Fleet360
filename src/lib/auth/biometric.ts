@@ -513,7 +513,7 @@ export async function issueFullBiometricSessionResponse(
         tenantId: userTenant.tenantId,
         plan: 'DRIVER',
         role: 'DRIVER',
-        permissions: [],
+        permissions,
         sid: sessionId,
         ttlMs: 24 * 60 * 60 * 1000,
         ...residencyClaims,
