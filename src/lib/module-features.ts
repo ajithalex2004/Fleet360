@@ -55,10 +55,10 @@ const f = (
 ): ModuleFeatureDef => ({ key, module, name, description, defaultEnabled, settingsField });
 
 export const MODULE_FEATURES: readonly ModuleFeatureDef[] = [
-  // ── Service & Support Ticketing ──
-  f('service-tickets', 'service-tickets.sla-tracking', 'SLA Tracking', 'SLA timers, breach warnings and escalation on tickets', true),
-  f('service-tickets', 'service-tickets.auto-assignment', 'Auto Assignment', 'Route new tickets to the right team automatically', true),
-  f('service-tickets', 'service-tickets.customer-notifications', 'Customer Notifications', 'Email/SMS updates to the requester as a ticket progresses', true),
+  // ── Field Service Requests ──
+  f('service-tickets', 'service-tickets.sla-tracking', 'SLA Tracking', 'SLA timers, breach warnings and escalation on requests', true),
+  f('service-tickets', 'service-tickets.auto-assignment', 'Auto Assignment', 'Route new requests to the right team automatically', true),
+  f('service-tickets', 'service-tickets.customer-notifications', 'Customer Notifications', 'Email/SMS updates to the requester as a request progresses', true),
 
   // ── AI Agents ──
   f('agents', 'agents.predictive-maintenance', 'Predictive Maintenance Agent', 'AI predictions of upcoming vehicle failures', true),

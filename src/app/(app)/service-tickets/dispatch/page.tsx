@@ -342,7 +342,7 @@ export default function FsmDispatchBoardPage() {
       )}
 
       <StatGrid cols={4}>
-        <KpiCard label="Unscheduled Tickets" value={kpis.unscheduled} sub="awaiting visit slot" accent="amber" icon={Clock} />
+        <KpiCard label="Unscheduled Requests" value={kpis.unscheduled} sub="awaiting visit slot" accent="amber" icon={Clock} />
         <KpiCard label="Scheduled Visits" value={kpis.scheduled} sub={`on ${selectedDate}`} accent="violet" icon={Calendar} />
         <KpiCard label="Active In Field" value={kpis.inField} sub="en route / on site / working" accent="cyan" icon={Navigation} />
         <KpiCard label="Completed Visits" value={kpis.completed} sub="signed & closed today" accent="emerald" icon={CheckCircle2} />
@@ -463,7 +463,7 @@ export default function FsmDispatchBoardPage() {
               <input
                 value={queueSearch}
                 onChange={(e) => setQueueSearch(e.target.value)}
-                placeholder="Filter tickets or sites…"
+                placeholder="Filter requests or sites…"
                 className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] pl-8 pr-2.5 py-1.5 text-xs text-[var(--text-main)]"
               />
             </div>
@@ -762,7 +762,7 @@ export default function FsmDispatchBoardPage() {
                     href={`/service-tickets/${selectedVisit.ticketId}`}
                     className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] text-[var(--text-main)] font-semibold hover:bg-[var(--bg-surface-hover)]"
                   >
-                    Open Ticket <ExternalLink className="w-3 h-3" />
+                    Open Request <ExternalLink className="w-3 h-3" />
                   </Link>
                   <Link
                     href="/service-tickets/field-app"

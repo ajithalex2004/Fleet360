@@ -91,7 +91,7 @@ export default function ServiceTicketsSlaControlTower() {
         const escalatedCount = json.sweepResult?.autoEscalatedTickets?.length || 0;
         const alertsCount = json.sweepResult?.directorAlerts?.length || 0;
         setSweepNotice(
-          `✅ Sweep Complete: Auto-escalated ${escalatedCount} unacknowledged tickets. Generated ${alertsCount} Director alerts.`
+          `✅ Sweep Complete: Auto-escalated ${escalatedCount} unacknowledged requests. Generated ${alertsCount} Director alerts.`
         );
         await fetchSlaData();
       }
@@ -115,7 +115,7 @@ export default function ServiceTicketsSlaControlTower() {
       if (res.ok && json?.ok) {
         const rep = json.report;
         setSweepNotice(
-          `✅ Automation Sweep Complete: Evaluated ${rep?.evaluatedTickets ?? 0} ticket(s) — auto-closed ${rep?.autoClosedCount ?? 0}, sent ${rep?.remindersSentCount ?? 0} reminder(s).`
+          `✅ Automation Sweep Complete: Evaluated ${rep?.evaluatedTickets ?? 0} request(s) — auto-closed ${rep?.autoClosedCount ?? 0}, sent ${rep?.remindersSentCount ?? 0} reminder(s).`
         );
         await fetchSlaData();
       } else {
@@ -157,7 +157,7 @@ export default function ServiceTicketsSlaControlTower() {
             href="/service-tickets"
             className={BACK_BUTTON}
           >
-            ← Back to Tickets
+            ← Back to Requests
           </Link>
           <Link
             href="/service-tickets/sla/config"
@@ -209,7 +209,7 @@ export default function ServiceTicketsSlaControlTower() {
 
       {/* KPI Cards */}
       <StatGrid cols={5}>
-        <KpiCard label="Total Open Tickets" value={summary?.totalOpen ?? 0} icon={Clock} accent="slate" />
+        <KpiCard label="Total Open Requests" value={summary?.totalOpen ?? 0} icon={Clock} accent="slate" />
         <KpiCard label="Tier 1 Normal" value={summary?.tier1Normal ?? 0} icon={ShieldCheck} accent="emerald" />
         <KpiCard label="Tier 2 Escalated" value={summary?.tier2Escalated ?? 0} icon={AlertTriangle} accent="amber" />
         <KpiCard label="Tier 3 Breached" value={summary?.tier3Breached ?? 0} icon={Flame} accent="rose" />
@@ -224,7 +224,7 @@ export default function ServiceTicketsSlaControlTower() {
             24/7/365 Emergency Clock Policy
           </div>
           <p className="text-slate-400 text-[11px]">
-            Applies to <strong>TOWING</strong>, <strong>INCIDENT</strong>, and High-Priority <strong>MAINTENANCE</strong>. Unacknowledged tickets escalate to Supervisor at 15m, and page Director at 30m / SLA Breach.
+            Applies to <strong>TOWING</strong>, <strong>INCIDENT</strong>, and High-Priority <strong>MAINTENANCE</strong>. Unacknowledged requests escalate to Supervisor at 15m, and page Director at 30m / SLA Breach.
           </p>
         </div>
         <div className="space-y-1">
@@ -288,7 +288,7 @@ export default function ServiceTicketsSlaControlTower() {
           <table className="w-full text-xs text-left">
             <thead className="bg-slate-950 text-slate-400 font-semibold border-b border-slate-800 uppercase tracking-wider text-[10px]">
               <tr>
-                <th className="py-3 px-4">Ticket</th>
+                <th className="py-3 px-4">Request</th>
                 <th className="py-3 px-4">Type & Clock</th>
                 <th className="py-3 px-4">Status & Priority</th>
                 <th className="py-3 px-4">Elapsed (Mins)</th>
@@ -302,7 +302,7 @@ export default function ServiceTicketsSlaControlTower() {
               {filteredItems.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-8 text-center text-slate-500 text-xs">
-                    No active tickets matching the selected SLA filter.
+                    No active requests matching the selected SLA filter.
                   </td>
                 </tr>
               ) : (

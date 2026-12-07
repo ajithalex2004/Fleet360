@@ -58,7 +58,7 @@ export function FacilitiesTemplateCard({
           <p className="text-xs text-[var(--text-muted)] mt-0.5">
             Adds 16 request types in 4 categories: hard services (HVAC, electrical, plumbing, lifts, fire safety, fabric),
             soft services, workplace and security &amp; safety. Each has location fields, an SLA per priority and a
-            ticket prefix, plus 4 FM departments. Existing settings are never overwritten.
+            request prefix, plus 4 FM departments. Existing settings are never overwritten.
           </p>
           {status && (
             <p className="text-xs mt-2 text-[var(--text-muted)]">
@@ -156,7 +156,7 @@ export function DepartmentsPanel({ refreshKey = 0 }: { refreshKey?: number }) {
         <span className="p-2 rounded-xl bg-violet-500/10 text-violet-600 dark:text-violet-300"><Users className="w-5 h-5" /></span>
         <div className="flex-1">
           <h2 id="dept-title" className="text-sm font-semibold text-[var(--text-main)]">Departments</h2>
-          <p className="text-xs text-[var(--text-muted)]">Teams tickets are forwarded to from triage. Rename, hide or add your own.</p>
+          <p className="text-xs text-[var(--text-muted)]">Teams requests are forwarded to from triage. Rename, hide or add your own.</p>
         </div>
         <button type="button" onClick={startNew} className={`${btn} bg-violet-600/15 hover:bg-violet-600/25 border border-violet-500/40 text-violet-700 dark:text-violet-200`}>
           <Plus className="w-3.5 h-3.5" /> Add

@@ -222,7 +222,7 @@ export default function ServiceTicketsHome() {
       const loadTickets = fetch(`/api/service-tickets`).then(async (res) => {
         if (!res.ok) {
           const body = await res.json().catch(() => ({}));
-          throw new Error(body?.error ?? 'Failed to load tickets');
+          throw new Error(body?.error ?? 'Failed to load requests');
         }
         const data = await res.json();
         setTickets(data.tickets ?? []);
@@ -297,10 +297,10 @@ export default function ServiceTicketsHome() {
     // Approval gate — confirm and capture an optional reason for Reject.
     let rejectReason: string | null = null;
     if (ticket.status === 'Awaiting Approval' && newStatus === 'Pending') {
-      if (!window.confirm(`Approve ${ticket.readableId ?? 'this ticket'}? It will move to Pending.`)) return;
+      if (!window.confirm(`Approve ${ticket.readableId ?? 'this request'}? It will move to Pending.`)) return;
     }
     if (ticket.status === 'Awaiting Approval' && newStatus === 'Rejected') {
-      const r = window.prompt(`Reject ${ticket.readableId ?? 'this ticket'} — reason (optional):`, '');
+      const r = window.prompt(`Reject ${ticket.readableId ?? 'this request'} — reason (optional):`, '');
       if (r === null) return; // user cancelled
       rejectReason = r.trim() || null;
     }
@@ -320,7 +320,7 @@ export default function ServiceTicketsHome() {
     const autoCreatesMR = !!typeConfigByType[ticket.ticketType]?.autoCreatesMaintenanceRequest;
     if (autoCreatesMR && newStatus === 'Acknowledged') {
       try {
-        if (!ticket.vehicleId) { alert('Cannot Acknowledge — no vehicle on this ticket.'); return; }
+        if (!ticket.vehicleId) { alert('Cannot Acknowledge — no vehicle on this request.'); return; }
         const mr = await createMaintenanceRequest({
           vehicleId: ticket.vehicleId,
           driverId:  ticket.relatedDriverId ?? ticket.requestorId,
@@ -356,7 +356,7 @@ export default function ServiceTicketsHome() {
     const targets = selection.filter(t => (t.assignedDepartment || 'OPERATIONS_TRIAGE') !== 'OPERATIONS_TRIAGE');
     const skipped = selection.length - targets.length;
     if (targets.length === 0) {
-      alert('The selected tickets are still in Operations Triage — forward them to a department first.');
+      alert('The selected requests are still in Operations Triage — forward them to a department first.');
       return;
     }
 
@@ -364,7 +364,7 @@ export default function ServiceTicketsHome() {
       setAssignModal({ mode: newStatus, tickets: targets, skippedCount: skipped });
       return;
     }
-    if (!window.confirm(`Apply "${newStatus}" to ${targets.length} tickets?${skipped ? ` ${skipped} triage ticket(s) will be skipped.` : ''}`)) return;
+    if (!window.confirm(`Apply "${newStatus}" to ${targets.length} requests?${skipped ? ` ${skipped} triage request(s) will be skipped.` : ''}`)) return;
 
     const updates = await Promise.all(targets.map(async t => {
       let mrId: string | null = null;
@@ -394,7 +394,7 @@ export default function ServiceTicketsHome() {
     const ok = updates.filter(Boolean) as ServiceTicket[];
     const byId = new Map(ok.map(u => [u.id, u]));
     setTickets(prev => prev.map(t => byId.get(t.id) ?? t));
-    alert(`${ok.length}/${targets.length} tickets updated.`);
+    alert(`${ok.length}/${targets.length} requests updated.`);
   };
   const handleBulkRef = useRef(handleBulk);
   handleBulkRef.current = handleBulk;
@@ -429,7 +429,7 @@ export default function ServiceTicketsHome() {
     setTickets((prev) => prev.map((t) => byId.get(t.id) ?? t));
     setAssignModal(null);
     if (isBulk) {
-      alert(`${ok.length}/${targets.length} tickets updated.`);
+      alert(`${ok.length}/${targets.length} requests updated.`);
     }
   };
 
@@ -448,7 +448,7 @@ export default function ServiceTicketsHome() {
     const deptOf = (t: ServiceTicket) => departments.find(d => d.key === (t.assignedDepartment || 'OPERATIONS_TRIAGE'));
     return [
       {
-        key: 'id', header: 'Ticket',
+        key: 'id', header: 'Request',
         accessor: (t) => t.readableId ?? t.id.slice(0, 12),
         render: (t) => (
           <span className="text-[11px] font-mono font-semibold text-slate-300 bg-slate-700/40 px-2 py-0.5 rounded whitespace-nowrap" title={t.id}>
@@ -555,7 +555,7 @@ export default function ServiceTicketsHome() {
   const kpis = useMemo<KpiTile[]>(() => {
     const open = tickets.filter(t => !['Resolved', 'Completed', 'Closed', 'Rejected'].includes(t.status));
     return [
-      { label: 'Open tickets', value: open.length, sub: `${tickets.length} total`, accent: 'violet', icon: Headphones },
+      { label: 'Open Requests', value: open.length, sub: `${tickets.length} total`, accent: 'violet', icon: Headphones },
       { label: 'Triage hopper', value: countByDept.OPERATIONS_TRIAGE ?? 0, sub: 'awaiting routing', accent: 'amber', icon: Inbox },
       { label: 'Awaiting approval', value: tickets.filter(t => t.status === 'Awaiting Approval').length, accent: 'sky', icon: Clock },
       { label: 'SLA breached', value: tickets.filter(t => pendingAge(t)?.tone === 'breach').length, sub: 'pending past target', accent: 'rose', icon: AlertCircle },
@@ -672,7 +672,7 @@ export default function ServiceTicketsHome() {
           ]}
         />
         <FilterSelect
-          label="Ticket type"
+          label="Request type"
           value={activeType}
           onChange={(v) => setActiveType(v as TicketType | 'ALL')}
           options={[
@@ -694,7 +694,7 @@ export default function ServiceTicketsHome() {
             className="ml-auto text-xs font-semibold text-amber-300 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 px-2.5 py-1 rounded-full flex items-center gap-2 transition-colors cursor-pointer"
           >
             <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
-            <span>{countByDept.OPERATIONS_TRIAGE} tickets pending triage</span>
+            <span>{countByDept.OPERATIONS_TRIAGE} requests pending triage</span>
           </button>
         )}
       </div>
@@ -724,15 +724,15 @@ export default function ServiceTicketsHome() {
         loading={loading}
         emptyMessage={
           activeType !== 'ALL' || activeDepartment !== 'ALL'
-            ? 'No tickets match these filters.'
+            ? 'No requests match these filters.'
             : 'No requests yet — use “New Request” to raise the first one.'
         }
         initialSort={{ key: 'created', dir: 'desc' }}
         kpis={kpis}
         bulkActions={bulkActions}
         toolbar={{
-          title: 'Field service tickets',
-          exportName: 'field-service-tickets',
+          title: 'Field Service Requests',
+          exportName: 'field-service-requests',
           actions: (
             <button onClick={() => void load()}
               className="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-white/10">
@@ -772,7 +772,7 @@ export default function ServiceTicketsHome() {
         }}
       />
 
-      {/* Forward Ticket to Department Modal */}
+      {/* Forward Request to Department Modal */}
       <ForwardTicketModal
         key={forwardingTicket?.id ?? 'none'}
         departments={departments}
@@ -782,7 +782,7 @@ export default function ServiceTicketsHome() {
         onSuccess={(updated, createdMr) => {
           setTickets(prev => prev.map(t => t.id === updated.id ? updated : t));
           if (createdMr) {
-            alert(`Ticket forwarded to Workshop & Maintenance. Created Work Order #${createdMr.workOrderNo || createdMr.id}`);
+            alert(`Request forwarded to Workshop & Maintenance. Created Work Order #${createdMr.workOrderNo || createdMr.id}`);
           }
         }}
       />
@@ -795,7 +795,7 @@ export default function ServiceTicketsHome() {
           assignModal
             ? assignModal.tickets.length === 1
               ? (assignModal.tickets[0].readableId ?? assignModal.tickets[0].title)
-              : `${assignModal.tickets.length} tickets${assignModal.skippedCount ? ` (${assignModal.skippedCount} triage skipped)` : ''}`
+              : `${assignModal.tickets.length} requests${assignModal.skippedCount ? ` (${assignModal.skippedCount} triage skipped)` : ''}`
             : ''
         }
         department={assignModal?.tickets.length === 1 ? assignModal.tickets[0].assignedDepartment : null}
@@ -851,7 +851,7 @@ function RowActions({ ticket, actions }: {
   const btn = 'text-[11px] px-2 py-1 rounded-md font-semibold whitespace-nowrap';
   return (
     <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
-      <Link href={`/service-tickets/${ticket.id}`} title="Ticket details & cost ledger"
+      <Link href={`/service-tickets/${ticket.id}`} title="Request details & cost ledger"
         className={`${btn} bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 inline-flex items-center gap-1`}>
         <ExternalLink className="w-3 h-3" /> Details
       </Link>

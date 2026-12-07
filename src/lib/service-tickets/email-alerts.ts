@@ -267,7 +267,7 @@ export async function sendRequestConfirmationEmail(
         ? [{ label: 'Target SLA', value: `${input.slaTargetHours} hour(s)` }]
         : []),
     ],
-    note: `Keep reference ${input.readableId} in the subject line if replying by email so your message threads directly onto this ticket.`,
+    note: `Keep reference ${input.readableId} in the subject line if replying by email so your message threads directly onto this request.`,
     ctaLabel: 'View Service Portal',
     ctaUrl: `${appUrl}/service-tickets`,
     footerHint: `Fleet360 Field Service Management · Reference ${input.readableId}`,
@@ -277,7 +277,7 @@ export async function sendRequestConfirmationEmail(
 }
 
 /**
- * 2. Ticket Assignment Email Alert — sent to the newly assigned technician /
+ * 2. Request Assignment Email Alert — sent to the newly assigned technician /
  *    assignee (and optionally a clean assignment notice to the requestor).
  */
 export async function sendTicketAssignmentAlertEmail(
@@ -304,14 +304,14 @@ export async function sendTicketAssignmentAlertEmail(
       ? Promise.resolve<FsmEmailDispatchOutcome>({ attempted: false, sent: false, recipients: [], reason: 'no_recipient' })
       : safeDispatch(
           techRecipients,
-          `[Fleet360 FSM] Ticket Assigned — ${input.readableId} (${input.priority})`,
+          `[Fleet360 FSM] Request Assigned — ${input.readableId} (${input.priority})`,
           renderBrandedEmail({
             badge: 'Work Order Assigned',
             accentHex: '#4f46e5',
             heading: `${input.readableId}: ${input.title}`,
-            intro: `${input.assigneeName ? `Hi ${input.assigneeName}, ` : ''}A field service ticket has been assigned to you.`,
+            intro: `${input.assigneeName ? `Hi ${input.assigneeName}, ` : ''}A field service request has been assigned to you.`,
             rows: [
-              { label: 'Ticket #', value: input.readableId },
+              { label: 'Request #', value: input.readableId },
               { label: 'Title', value: input.title },
               { label: 'Service Type', value: input.serviceTypeName },
               { label: 'Priority', value: input.priority },
@@ -321,7 +321,7 @@ export async function sendTicketAssignmentAlertEmail(
             note: input.note,
             ctaLabel: 'Open Technician App',
             ctaUrl: `${appUrl}/technician-app`,
-            footerHint: `Fleet360 Dispatch · Ticket ${input.readableId}`,
+            footerHint: `Fleet360 Dispatch · Request ${input.readableId}`,
           }),
           deps,
         );

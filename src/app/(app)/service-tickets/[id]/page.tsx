@@ -162,13 +162,13 @@ export default function ServiceTicketDetailsPage({ params }: PageProps) {
     try {
       const res = await fetch(`/api/service-tickets/${ticketId}`);
       if (!res.ok) {
-        if (res.status === 404) throw new Error('Service ticket not found');
-        throw new Error('Failed to load ticket details');
+        if (res.status === 404) throw new Error('Service request not found');
+        throw new Error('Failed to load request details');
       }
       const data = await res.json();
       setTicket(data.ticket || data);
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : 'Error loading ticket');
+      setError(e instanceof Error ? e.message : 'Error loading request');
     } finally {
       setLoading(false);
     }
@@ -182,7 +182,7 @@ export default function ServiceTicketDetailsPage({ params }: PageProps) {
     return (
       <div className="min-h-screen bg-slate-950 text-white p-6 flex flex-col items-center justify-center space-y-4">
         <RefreshCw className="w-8 h-8 animate-spin text-violet-400" />
-        <p className="text-slate-400 text-sm">Loading service ticket details & financial ledger...</p>
+        <p className="text-slate-400 text-sm">Loading service request details & financial ledger...</p>
       </div>
     );
   }
@@ -195,14 +195,14 @@ export default function ServiceTicketDetailsPage({ params }: PageProps) {
           className={BACK_BUTTON}
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Back to Tickets</span>
+          <span>Back to Requests</span>
         </Link>
         <div className="p-6 rounded-2xl bg-rose-950/30 border border-rose-500/40 text-rose-300 space-y-2">
           <div className="flex items-center gap-2 font-semibold">
             <AlertCircle className="w-5 h-5" />
-            <span>Unable to load ticket</span>
+            <span>Unable to load request</span>
           </div>
-          <p className="text-sm">{error || 'Ticket not found'}</p>
+          <p className="text-sm">{error || 'Request not found'}</p>
         </div>
       </div>
     );
@@ -222,7 +222,7 @@ export default function ServiceTicketDetailsPage({ params }: PageProps) {
             <Link
               href="/service-tickets"
               className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
-              title="Back to Tickets"
+              title="Back to Requests"
             >
               <ArrowLeft className="w-5 h-5" />
             </Link>
@@ -418,7 +418,7 @@ export default function ServiceTicketDetailsPage({ params }: PageProps) {
                 </div>
               ) : (
                 <div className="p-4 text-center text-slate-500 text-xs bg-slate-950/40 rounded-xl border border-dashed border-slate-800">
-                  No previous audit notes logged for this ticket.
+                  No previous audit notes logged for this request.
                 </div>
               )}
             </div>
@@ -434,7 +434,7 @@ export default function ServiceTicketDetailsPage({ params }: PageProps) {
 
             {/* Quick Metadata Box */}
             <div className="p-5 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-4 text-xs">
-              <h2 className="font-semibold text-sm text-white">Ticket Properties</h2>
+              <h2 className="font-semibold text-sm text-white">Request Properties</h2>
 
               <div className="space-y-2.5">
                 <div className="flex items-center justify-between p-2 rounded-lg bg-slate-950 border border-slate-800">
@@ -566,7 +566,7 @@ export default function ServiceTicketDetailsPage({ params }: PageProps) {
 
             <div className="space-y-3">
               <div>
-                <label className="block font-semibold text-slate-300 mb-1">Ticket Title</label>
+                <label className="block font-semibold text-slate-300 mb-1">Request Title</label>
                 <input
                   type="text"
                   value={editTitle}
@@ -630,7 +630,7 @@ export default function ServiceTicketDetailsPage({ params }: PageProps) {
                   className="w-full rounded-lg bg-slate-950 border border-amber-500/40 px-3 py-2 text-white placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
                 />
                 <p className="text-[10px] text-amber-200/80">
-                  Permanently logged with your user ID, role, changed fields, and UTC+4:00 timestamp in both the Ticket Audit Trail and System Audit Log.
+                  Permanently logged with your user ID, role, changed fields, and UTC+4:00 timestamp in both the Request Audit Trail and System Audit Log.
                 </p>
               </div>
             </div>

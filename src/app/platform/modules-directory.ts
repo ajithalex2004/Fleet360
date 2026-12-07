@@ -343,7 +343,7 @@ export const PLATFORM_DIRECTORY: ReadonlyArray<PlatformModuleEntry> = [
     icon: 'build_circle',
     href: '/service-tickets',
     summary:
-      'Service requests and tickets with triage, SLAs, 1-click towing recovery, replacement fleet swaps, DVIR defect grounding, and cost ledger.',
+      'Field service requests with triage, SLAs, 1-click towing recovery, replacement fleet swaps, DVIR defect grounding, and cost ledger.',
     tags: ['Triage Hopper', 'Towing Dispatch', 'Vehicle Swaps', 'Cost Ledger'],
     metrics: [
       { label: 'Acknowledge SLA', value: '< 15m' },
@@ -351,7 +351,7 @@ export const PLATFORM_DIRECTORY: ReadonlyArray<PlatformModuleEntry> = [
       { label: 'Auto-Grounding', value: 'Instant' },
     ],
     actions: [
-      { label: 'Open Service Tickets', href: '/service-tickets' },
+      { label: 'Open Service Requests', href: '/service-tickets' },
       { label: 'SLA Matrix', href: '/service-tickets/sla' },
       { label: 'CSAT Analytics', href: '/service-tickets/csat' },
     ],

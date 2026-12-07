@@ -1401,7 +1401,7 @@ export function buildExecutiveReportSheets(
   const workOrdersSheet: ExportTabularSheet = {
     name: 'Work Orders',
     headers: [
-      'Ticket ID', 'Title', 'Service Type', 'Priority', 'Status', 'Department', 'Channel',
+      'Request ID', 'Title', 'Service Type', 'Priority', 'Status', 'Department', 'Channel',
       'Customer', 'Entitlement', 'Assignee', 'Created At', 'Acknowledged At', 'Resolved At',
       'SLA Paused Mins', 'First-Time Fix', 'CSAT', 'Total Cost',
     ],
@@ -1471,7 +1471,7 @@ export function buildExecutiveReportSheets(
     name: 'AMC Profitability',
     headers: [
       'Contract #', 'Title', 'Customer', 'Type', 'Status', 'Start Date', 'End Date',
-      'Days to Expiry', 'Contract Value', 'Currency', 'Tickets Covered', 'Visits Used',
+      'Days to Expiry', 'Contract Value', 'Currency', 'Requests Covered', 'Visits Used',
       'Visits Included', 'Quota Burn %', 'Actual Cost', 'Gross Margin', 'Margin %', 'Health',
     ],
     rows: payload.contractProfitability.map((c) => [
@@ -1499,7 +1499,7 @@ export function buildExecutiveReportSheets(
   const territoryTeamSheet: ExportTabularSheet = {
     name: 'Territory & Team',
     headers: [
-      'Grouping', 'Code', 'Name', 'Sub-label', 'Total Tickets', 'Open', 'Resolved',
+      'Grouping', 'Code', 'Name', 'Sub-label', 'Total Requests', 'Open', 'Resolved',
       'Backlog >72h', 'SLA %', 'FTFR %', 'Avg MTTR (hrs)', 'Total Cost',
     ],
     rows: [...payload.territoryBreakdown, ...payload.teamBreakdown].map((g) => [
@@ -1521,8 +1521,8 @@ export function buildExecutiveReportSheets(
   const serviceTypesSheet: ExportTabularSheet = {
     name: 'Service Types',
     headers: [
-      'Service Type', 'Total Tickets', 'Open', 'Resolved', 'SLA %', 'FTFR %',
-      'Avg MTTR (hrs)', 'Total Cost', 'Avg Cost / Ticket',
+      'Service Type', 'Total Requests', 'Open', 'Resolved', 'SLA %', 'FTFR %',
+      'Avg MTTR (hrs)', 'Total Cost', 'Avg Cost / Request',
     ],
     rows: payload.serviceTypeBreakdown.map((s) => [
       s.ticketType,
@@ -1540,7 +1540,7 @@ export function buildExecutiveReportSheets(
   const costLedgerSheet: ExportTabularSheet = {
     name: 'Cost Ledger',
     headers: [
-      'Ticket ID', 'Cost Type', 'Payer', 'Estimated', 'Approved', 'Actual',
+      'Request ID', 'Cost Type', 'Payer', 'Estimated', 'Approved', 'Actual',
       'Currency', 'Recharge Status', 'Vendor', 'Invoice Ref', 'Created At',
     ],
     rows: costLines.map((c) => [

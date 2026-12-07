@@ -111,7 +111,7 @@ export function TicketEntitlementCard({
         <p className="text-[11px] text-slate-400">
           {ticket.customerId
             ? 'Click Re-Evaluate to check active AMC contracts and OEM equipment warranties for this customer.'
-            : 'No customer linked to this ticket — AMC/Warranty resolution applies to customer-linked FSM tickets.'}
+            : 'No customer linked to this request — AMC/Warranty resolution applies to customer-linked FSM requests.'}
         </p>
       )}
 

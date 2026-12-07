@@ -20,7 +20,7 @@ const HEADLINE_EMPHASIS = new Set(['Smart', 'Mobility']);
 
 const MODULES = [
   'Fleet & assets', 'Port drayage', 'PCS gate tokens', 'Leasing', 'Rent-a-car', 'Bus operations',
-  'Driver app', 'Maintenance', 'Service tickets', 'Booking portal', 'Fleet360 Exchange', 'Finance & settlement',
+  'Driver app', 'Maintenance', 'Service requests', 'Booking portal', 'Fleet360 Exchange', 'Finance & settlement',
   'Compliance', 'Incidents', 'Governed AI agents',
 ];
 

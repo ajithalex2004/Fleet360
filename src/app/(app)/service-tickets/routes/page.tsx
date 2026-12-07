@@ -431,7 +431,7 @@ export default function FsmRoutesAndIntegrationsPage() {
     <div className="space-y-6 p-4 md:p-6">
       <PageHeader
         title="Multi-Stop Route Optimizer & Enterprise Integrations"
-        subtitle="Skill & time-window VRPTW route sequencing, Finance AR auto-invoicing, IoT/BMS alert ingestion & Inbound Email-to-Ticket"
+        subtitle="Skill & time-window VRPTW route sequencing, Finance AR auto-invoicing, IoT/BMS alert ingestion & Inbound Email-to-Request"
         icon={RouteIcon}
         accent="blue"
         actions={
@@ -907,7 +907,7 @@ export default function FsmRoutesAndIntegrationsPage() {
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card p-4 text-xs">
             <div>
-              <h3 className="text-sm font-semibold">Pending Chargeable FSM Tickets → Finance AR</h3>
+              <h3 className="text-sm font-semibold">Pending Chargeable FSM Requests → Finance AR</h3>
               <p className="text-muted-foreground">
                 Automatically converts pending customer-chargeable <code>service_case_costs</code> (consumed parts, labour, towing) into UAE 5% VAT Peppol-ready <code>finance_invoices</code>.
               </p>
@@ -936,7 +936,7 @@ export default function FsmRoutesAndIntegrationsPage() {
             <table className="w-full text-left text-xs">
               <thead className="border-b border-border bg-muted/50 text-[11px] uppercase text-muted-foreground">
                 <tr>
-                  <th className="px-3 py-2.5">Ticket</th>
+                  <th className="px-3 py-2.5">Request</th>
                   <th className="px-3 py-2.5">Customer</th>
                   <th className="px-3 py-2.5">Pending Cost Lines</th>
                   <th className="px-3 py-2.5 text-right">Subtotal</th>
@@ -949,7 +949,7 @@ export default function FsmRoutesAndIntegrationsPage() {
                 {invoiceable.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="px-4 py-10 text-center text-muted-foreground">
-                      No tickets currently have pending customer-chargeable cost lines. Consume chargeable parts or log labour on a ticket to queue it here.
+                      No requests currently have pending customer-chargeable cost lines. Consume chargeable parts or log labour on a request to queue it here.
                     </td>
                   </tr>
                 ) : (
@@ -1061,7 +1061,7 @@ export default function FsmRoutesAndIntegrationsPage() {
                   className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5"
                 >
                   <option value="IOT_BMS">IoT / BMS / SCADA Alert Webhook</option>
-                  <option value="INBOUND_EMAIL">Inbound Email-to-Ticket (Resend / SendGrid)</option>
+                  <option value="INBOUND_EMAIL">Inbound Email-to-Request (Resend / SendGrid)</option>
                 </select>
               </div>
               <div>
@@ -1191,7 +1191,7 @@ export default function FsmRoutesAndIntegrationsPage() {
             <div className="rounded-xl border border-border bg-card p-4 space-y-3 text-xs">
               <h3 className="text-sm font-semibold flex items-center gap-1.5">
                 <Mail className="h-4 w-4 text-sky-500" />
-                Live Inbound Email-to-Ticket Simulator
+                Live Inbound Email-to-Request Simulator
               </h3>
               <input
                 value={emailSim.from}
@@ -1236,7 +1236,7 @@ export default function FsmRoutesAndIntegrationsPage() {
                 <th className="px-3 py-2.5">Outcome</th>
                 <th className="px-3 py-2.5">Device / Sender</th>
                 <th className="px-3 py-2.5">Alarm / Subject</th>
-                <th className="px-3 py-2.5">Linked Ticket / Invoice</th>
+                <th className="px-3 py-2.5">Linked Request / Invoice</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">

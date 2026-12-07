@@ -612,33 +612,33 @@ function buildNotificationCopy(input: {
     case 'CREATED':
       return {
         subject: `[Fleet360 FSM] New ${input.serviceTypeName} ${ref} (${input.priority})`,
-        body: `New ${input.serviceTypeName} ticket ${ref}: "${input.title}" (Priority: ${input.priority}, Status: ${input.status}${input.assignedDepartment ? `, Dept: ${input.assignedDepartment}` : ''}).`,
+        body: `New ${input.serviceTypeName} request ${ref}: "${input.title}" (Priority: ${input.priority}, Status: ${input.status}${input.assignedDepartment ? `, Dept: ${input.assignedDepartment}` : ''}).`,
       };
     case 'ASSIGNED':
       return {
-        subject: `[Fleet360 FSM] Ticket ${ref} assigned`,
-        body: `Ticket ${ref} ("${input.title}") has been assigned to ${input.assignedTo ?? 'your team'} (Priority: ${input.priority}, Status: ${input.status}).`,
+        subject: `[Fleet360 FSM] Request ${ref} assigned`,
+        body: `Request ${ref} ("${input.title}") has been assigned to ${input.assignedTo ?? 'your team'} (Priority: ${input.priority}, Status: ${input.status}).`,
       };
     case 'FORWARDED':
       return {
-        subject: `[Fleet360 FSM] Ticket ${ref} forwarded to ${input.assignedDepartment ?? 'operations'}`,
-        body: `Ticket ${ref} ("${input.title}") was forwarded to ${input.assignedDepartment ?? 'operations'}${input.assignedTo ? ` (${input.assignedTo})` : ''}.${input.note ? ` Note: ${input.note}` : ''}`,
+        subject: `[Fleet360 FSM] Request ${ref} forwarded to ${input.assignedDepartment ?? 'operations'}`,
+        body: `Request ${ref} ("${input.title}") was forwarded to ${input.assignedDepartment ?? 'operations'}${input.assignedTo ? ` (${input.assignedTo})` : ''}.${input.note ? ` Note: ${input.note}` : ''}`,
       };
     case 'REMINDER':
       return {
-        subject: `[Fleet360 FSM] Reminder: Open ticket ${ref} awaiting action`,
-        body: `Reminder: ${input.serviceTypeName} ticket ${ref} ("${input.title}") is still ${input.status} (Priority: ${input.priority}). Please review and update.`,
+        subject: `[Fleet360 FSM] Reminder: Open request ${ref} awaiting action`,
+        body: `Reminder: ${input.serviceTypeName} request ${ref} ("${input.title}") is still ${input.status} (Priority: ${input.priority}). Please review and update.`,
       };
     case 'AUTO_CLOSED':
       return {
-        subject: `[Fleet360 FSM] Ticket ${ref} automatically closed`,
-        body: `Ticket ${ref} ("${input.title}") has been automatically closed after inactivity following resolution.${input.note ? ` ${input.note}` : ''}`,
+        subject: `[Fleet360 FSM] Request ${ref} automatically closed`,
+        body: `Request ${ref} ("${input.title}") has been automatically closed after inactivity following resolution.${input.note ? ` ${input.note}` : ''}`,
       };
     case 'STATUS_CHANGED':
     default:
       return {
-        subject: `[Fleet360 FSM] Ticket ${ref} status updated to ${input.status}`,
-        body: `Ticket ${ref} ("${input.title}") is now ${input.status} (Priority: ${input.priority}).${input.note ? ` ${input.note}` : ''}`,
+        subject: `[Fleet360 FSM] Request ${ref} status updated to ${input.status}`,
+        body: `Request ${ref} ("${input.title}") is now ${input.status} (Priority: ${input.priority}).${input.note ? ` ${input.note}` : ''}`,
       };
   }
 }

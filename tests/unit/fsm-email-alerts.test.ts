@@ -238,7 +238,7 @@ describe('sendTicketAssignmentAlertEmail', () => {
     expect(sendEmailFn).toHaveBeenCalledTimes(2);
 
     const techMail = sendEmailFn.mock.calls[0][0];
-    expect(techMail.subject).toContain('Ticket Assigned');
+    expect(techMail.subject).toContain('Request Assigned');
     expect(techMail.html).toContain('https://fleet360.ae/technician-app');
     expect(techMail.html).toContain('Hi Tariq Al Mansoori');
 

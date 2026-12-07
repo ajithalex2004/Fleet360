@@ -66,7 +66,7 @@ export function AutomationTab({ typeId, scopeId, scopeLookup }: RuleTabProps) {
               <Sparkles className="w-3 h-3" /> Runtime Engine Active
             </span>
             <span className="text-xs text-[var(--text-muted)]">
-              Runs live on ticket intake/updates &amp; every 15 min via scheduler
+              Runs live on request intake/updates &amp; every 15 min via scheduler
             </span>
           </div>
           <div className="flex items-center gap-1.5">
@@ -101,7 +101,7 @@ export function AutomationTab({ typeId, scopeId, scopeLookup }: RuleTabProps) {
             <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
             <span>
               <strong>{sweepReport.dryRun ? 'Preview (no changes written)' : 'Sweep executed'}:</strong>{' '}
-              Evaluated {sweepReport.evaluatedTickets} ticket(s) —{' '}
+              Evaluated {sweepReport.evaluatedTickets} request(s) —{' '}
               <strong>{sweepReport.autoClosedCount}</strong> {sweepReport.dryRun ? 'eligible for auto-closure' : 'auto-closed'},{' '}
               <strong>{sweepReport.remindersSentCount}</strong> {sweepReport.dryRun ? 'due for reminder' : 'reminder(s) sent'}.
             </span>
@@ -112,7 +112,7 @@ export function AutomationTab({ typeId, scopeId, scopeLookup }: RuleTabProps) {
       <Section title="Lifecycle automation">
         <Toggle label="Auto status update" hint="Automatically advances status to Acknowledged/Assigned when routed, assigned, or approved (never bypasses approvals)"
           checked={rules.autoStatusUpdate} onChange={v => patch({ autoStatusUpdate: v })} />
-        <Toggle label="Auto closure" hint="Automatically closes Resolved / Completed tickets after the configured inactivity period"
+        <Toggle label="Auto closure" hint="Automatically closes Resolved / Completed requests after the configured inactivity period"
           checked={rules.autoClosure} onChange={v => patch({ autoClosure: v })} />
         <Field label="Auto-close after (h)" hint="Hours of inactivity after resolution before closing (e.g. 48 or 168)">
           <NumberInput value={rules.autoClosureAfterHours} min={1}
@@ -122,9 +122,9 @@ export function AutomationTab({ typeId, scopeId, scopeLookup }: RuleTabProps) {
       </Section>
 
       <Section title="Reminders">
-        <Toggle label="Reminder notifications" hint="Periodic nudges to assignees on open tickets via enabled notification channels"
+        <Toggle label="Reminder notifications" hint="Periodic nudges to assignees on open requests via enabled notification channels"
           checked={rules.reminderNotifications} onChange={v => patch({ reminderNotifications: v })} />
-        <Field label="Reminder interval (h)" hint="Minimum hours between automated reminders for the same ticket">
+        <Field label="Reminder interval (h)" hint="Minimum hours between automated reminders for the same request">
           <NumberInput value={rules.reminderIntervalHours} min={1}
             onChange={v => patch({ reminderIntervalHours: v })}
             placeholder="e.g. 24" />
@@ -132,7 +132,7 @@ export function AutomationTab({ typeId, scopeId, scopeLookup }: RuleTabProps) {
       </Section>
 
       <Section title="Notification channels">
-        <Toggle label="Email notifications" hint="Dispatch via Resend / SMTP on ticket create, assign, status change, reminder, and auto-close"
+        <Toggle label="Email notifications" hint="Dispatch via Resend / SMTP on request create, assign, status change, reminder, and auto-close"
           checked={rules.emailNotifications} onChange={v => patch({ emailNotifications: v })} />
         <Toggle label="WhatsApp notifications" hint="Dispatch via Twilio WhatsApp to site/customer mobile numbers when configured"
           checked={rules.whatsappNotifications} onChange={v => patch({ whatsappNotifications: v })} />
@@ -140,10 +140,10 @@ export function AutomationTab({ typeId, scopeId, scopeLookup }: RuleTabProps) {
           checked={rules.smsNotifications} onChange={v => patch({ smsNotifications: v })} />
       </Section>
 
-      <Section title="AI assist" hint="Runs on ticket intake (deterministic fast-path + Gemini Flash fallback when configured)">
-        <Toggle label="AI classification" hint="Auto-tags tickets (EN/AR/UR) and upgrades safety/emergency priorities automatically"
+      <Section title="AI assist" hint="Runs on request intake (deterministic fast-path + Gemini Flash fallback when configured)">
+        <Toggle label="AI classification" hint="Auto-tags requests (EN/AR/UR) and upgrades safety/emergency priorities automatically"
           checked={rules.aiClassification} onChange={v => patch({ aiClassification: v })} />
-        <Toggle label="AI routing" hint="Auto-routes new tickets out of Operations Triage to the best active owning department & default assignee"
+        <Toggle label="AI routing" hint="Auto-routes new requests out of Operations Triage to the best active owning department & default assignee"
           checked={rules.aiRouting} onChange={v => patch({ aiRouting: v })} />
       </Section>
 
