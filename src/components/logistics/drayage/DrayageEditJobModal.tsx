@@ -40,6 +40,7 @@ export interface EditableDrayageJob {
   cpipInspection?: boolean;
   mercInspection?: boolean;
   boxcareInspection?: boolean;
+  podRequired?: boolean;
   notes?: string | null;
   createdAt?: string;
 }
@@ -109,6 +110,7 @@ export function DrayageEditJobModal({
   const [cpipInspection, setCpipInspection] = useState(false);
   const [mercInspection, setMercInspection] = useState(false);
   const [boxcareInspection, setBoxcareInspection] = useState(false);
+  const [podRequired, setPodRequired] = useState(false);
 
   const [notes, setNotes] = useState<string>('');
   const [jobStatus, setJobStatus] = useState<string>('PENDING');
@@ -165,6 +167,7 @@ export function DrayageEditJobModal({
     setCpipInspection(Boolean(job.cpipInspection));
     setMercInspection(Boolean(job.mercInspection));
     setBoxcareInspection(Boolean(job.boxcareInspection));
+    setPodRequired(Boolean(job.podRequired));
     setNotes(job.notes || '');
     setJobStatus(job.status || 'PENDING');
     setPlacementLocation(
@@ -227,6 +230,7 @@ export function DrayageEditJobModal({
           cpipInspection,
           mercInspection,
           boxcareInspection,
+          podRequired,
           notes: notes.trim() || null,
           status: statusChanged ? jobStatus.trim() : undefined,
           placementLocation: statusChanged
@@ -655,6 +659,19 @@ export function DrayageEditJobModal({
                 />
                 <span className="font-medium text-[var(--text-main)]">Boxcare Seal Audit</span>
               </label>
+
+              <label
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-violet-500/40 cursor-pointer"
+                title="Optional L2 stage: the empty must not leave the ramp until a POD is captured"
+              >
+                <input
+                  type="checkbox"
+                  checked={podRequired}
+                  onChange={(e) => setPodRequired(e.target.checked)}
+                  className="rounded border-[var(--border-subtle)] text-violet-600"
+                />
+                <span className="font-medium text-[var(--text-main)]">POD Required (L2 Ramp Pickup)</span>
+              </label>
             </div>
 
             <div className="space-y-1 pt-1">
@@ -697,6 +714,7 @@ export function DrayageEditJobModal({
                     <option value="ACCEPTED">ACCEPTED (Driver Accepted)</option>
                     <option value="CONTAINER_PICKED">CONTAINER_PICKED (Picked at Port/WH)</option>
                     <option value="UNDER_INSPECTION">UNDER_INSPECTION (Port/Customs Check)</option>
+                    <option value="AWAITING_POD">AWAITING_POD (L2 POD at Ramp)</option>
                     <option value="EN_ROUTE_WAREHOUSE">EN_ROUTE_WAREHOUSE (In Transit to WH)</option>
                     <option value="EN_ROUTE_TERMINAL">EN_ROUTE_TERMINAL (L2 In Transit to Port)</option>
                     <option value="ARRIVED_AT_PORT">ARRIVED_AT_PORT (L2 Arrived at Port)</option>

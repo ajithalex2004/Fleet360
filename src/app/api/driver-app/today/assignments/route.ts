@@ -18,6 +18,7 @@ import { toDriverTripStatus } from '@/lib/trip-state';
 import {
   doesDrayageJobRequireInspection,
   resolveDrayageInspectionStatus,
+  resolveDrayagePodStatus,
 } from '@/lib/logistics/drayage-domain';
 
 interface TripRow {
@@ -107,6 +108,7 @@ type DrayageJobRow = {
   cpipInspection?: boolean;
   mercInspection?: boolean;
   boxcareInspection?: boolean;
+  podRequired?: boolean;
   inspectionStatus?: string | null;
   doStatus?: string | null;
   warehouseId: string | null;
@@ -379,6 +381,7 @@ export async function GET(req: NextRequest) {
               cpip_inspection AS "cpipInspection",
               merc_inspection AS "mercInspection",
               boxcare_inspection AS "boxcareInspection",
+              pod_required AS "podRequired",
               inspection_status AS "inspectionStatus",
               do_status AS "doStatus",
               warehouse_id AS "warehouseId",
@@ -675,6 +678,11 @@ export async function GET(req: NextRequest) {
           boxcareInspection: Boolean(j.boxcareInspection),
           inspectionStatus: resolvedInspectionStatus,
           requiresInspection,
+          podRequired: Boolean(j.podRequired),
+          podStatus: resolveDrayagePodStatus({
+            podRequired: Boolean(j.podRequired),
+            podSignedAt: j.podSignedAt ? String(j.podSignedAt) : null,
+          }),
           tokenNumber: resolvedToken,
           pcsTokenNumber: resolvedToken,
           pcsSlotStart: resolvedSlotStartIso,
