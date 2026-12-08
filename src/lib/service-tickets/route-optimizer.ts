@@ -734,7 +734,7 @@ export interface ParsedInboundEmail {
 }
 
 const EMAIL_EXTRACT_RE = /([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/;
-const TICKET_REF_RE = /\b(FSM-SR-[A-Z0-9]+-\d{4,8}|TKT-\d{3,10}|SR-\d{3,10})\b/i;
+const TICKET_REF_RE = /\b(FSM-SRQ-\d{4}-\d{3,8}|FSM-SR-[A-Z0-9]+-\d{4,8}|TKT-\d{3,10}|SR-\d{3,10})\b/i;
 
 function stripHtmlTags(html: string): string {
   return html

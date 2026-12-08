@@ -122,10 +122,16 @@ export async function createServiceTicket(
   if (portal && (!catalogSla || cfg.rules.vehicle.vehicleRequired)) {
     return bad(`${longLabel} cannot be requested from the Customer Portal.`, 403);
   }
-  if (portal) {
-    const allowedFsmTypes = await customerAllowedFsmTypes(tenantId, portal.customerId, tx);
+  const scopedCustomerId = portal?.customerId ?? (body.customerId ? String(body.customerId) : null);
+  if (scopedCustomerId && (portal || (catalogSla && !automatedIngestion))) {
+    const allowedFsmTypes = await customerAllowedFsmTypes(tenantId, scopedCustomerId, tx);
     if (!isFsmTypeAllowedForCustomer(ticketType, allowedFsmTypes)) {
-      return bad(`${longLabel} is not enabled for your account. Ask your administrator to grant access.`, 403);
+      return bad(
+        portal
+          ? `${longLabel} is not enabled for your account. Ask your administrator to grant access.`
+          : `${longLabel} is not enabled for this customer's assigned service categories.`,
+        403,
+      );
     }
   }
 
@@ -319,11 +325,11 @@ export async function createServiceTicket(
       customFields.automation = automationMeta;
     }
 
-    // FSM requests with a customer are numbered FSM-SR-<customer code>-YYXXXX
-    // (one yearly series per tenant); other tickets keep the type prefix.
+    // Field Service requests are numbered FSM-SRQ-YYMM-001 (one atomic monthly
+    // series per tenant); non-FSM fleet tickets keep the type prefix.
     const resolvedPrefix = (cfg.rules.ticketing.ticketPrefix?.trim()) || 'GEN';
-    const readableId = fsm
-      ? await nextServiceRequestNumber(tx, tenantId, fsm.customer.code)
+    const readableId = (fsm || catalogSla)
+      ? await nextServiceRequestNumber(tx, tenantId)
       : await nextReadableId(tenantId, ticketType, resolvedPrefix, tx);
 
     const effectiveRequestorId =
