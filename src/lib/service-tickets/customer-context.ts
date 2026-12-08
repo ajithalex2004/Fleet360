@@ -45,40 +45,61 @@ export function customerCodeOf(c: { customer_code?: string | null; id: string })
   return code || `C${c.id.replace(/-/g, '').slice(0, 6).toUpperCase()}`;
 }
 
-/** Formats FSM-SR-<customer code>-YYXXXX. */
-export function formatServiceRequestNumber(customerCode: string, year: number, seq: number): string {
+/** Formats FSM-SRQ-YYMM-001 (e.g. FSM-SRQ-2612-001; keeps counting past 999). */
+export function formatServiceRequestNumber(year: number, month: number, seq: number): string {
   const yy = String(year % 100).padStart(2, '0');
-  return `FSM-SR-${customerCode}-${yy}${String(seq).padStart(4, '0')}`;
+  const mm = String(month).padStart(2, '0');
+  return `FSM-SRQ-${yy}${mm}-${String(seq).padStart(3, '0')}`;
 }
 
 /**
- * Next number in the tenant's yearly series (one series across all customers).
+ * Resolves the Abu Dhabi / UAE wall-clock year, month (1-12), and integer
+ * monthly bucket key `YYYYMM` (stored in `service_request_counters.year`
+ * without colliding with legacy 4-digit yearly rows).
+ */
+export function requestCounterPeriod(now = new Date()): {
+  year: number;
+  month: number;
+  periodKey: number;
+} {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Dubai',
+    year: 'numeric',
+    month: '2-digit',
+  }).formatToParts(now);
+  const year = Number(parts.find((p) => p.type === 'year')?.value ?? now.getUTCFullYear());
+  const month = Number(parts.find((p) => p.type === 'month')?.value ?? now.getUTCMonth() + 1);
+  return { year, month, periodKey: year * 100 + month };
+}
+
+/**
+ * Next unique number in the tenant's monthly series (`FSM-SRQ-YYMM-001`).
  * Atomic: the counter row is upserted and incremented in one statement.
  */
 export async function nextServiceRequestNumber(
-  tx: TxClient, tenantId: string, customerCode: string, now = new Date(),
+  tx: TxClient, tenantId: string, now = new Date(),
 ): Promise<string> {
-  const year = now.getFullYear();
+  const { year, month, periodKey } = requestCounterPeriod(now);
   const [row] = await tx.$queryRawUnsafe<Array<{ last_seq: number }>>(
     `INSERT INTO service_request_counters (tenant_id, year, last_seq)
      VALUES ($1, $2, 1)
      ON CONFLICT (tenant_id, year) DO UPDATE SET last_seq = service_request_counters.last_seq + 1
      RETURNING last_seq`,
-    tenantId, year,
+    tenantId, periodKey,
   );
-  return formatServiceRequestNumber(customerCode, year, Number(row.last_seq));
+  return formatServiceRequestNumber(year, month, Number(row.last_seq));
 }
 
-/** What the next number would be, without taking it (for the form preview). */
+/** What the next monthly number would be, without taking it (for the form preview). */
 export async function peekServiceRequestNumber(
-  tx: TxClient, tenantId: string, customerCode: string, now = new Date(),
+  tx: TxClient, tenantId: string, now = new Date(),
 ): Promise<string> {
-  const year = now.getFullYear();
+  const { year, month, periodKey } = requestCounterPeriod(now);
   const [row] = await tx.$queryRawUnsafe<Array<{ last_seq: number }>>(
     `SELECT last_seq FROM service_request_counters WHERE tenant_id = $1 AND year = $2`,
-    tenantId, year,
+    tenantId, periodKey,
   ).catch(() => [] as Array<{ last_seq: number }>);
-  return formatServiceRequestNumber(customerCode, year, Number(row?.last_seq ?? 0) + 1);
+  return formatServiceRequestNumber(year, month, Number(row?.last_seq ?? 0) + 1);
 }
 
 // ── Customers ──────────────────────────────────────────────────────────────
@@ -89,25 +110,34 @@ export interface FsmCustomer {
   name: string;
   contactPerson: string | null;
   contactPhone: string | null;
+  address: string | null;
+  city: string | null;
 }
 
 interface CustomerRow {
   id: string; customer_code: string | null; name_en: string;
   contact_person: string | null; contact_person_phone: string | null;
   mobile_country_code: string | null; mobile_number: string | null;
+  address_line1: string | null; address_line2: string | null; city: string | null;
 }
 
 function toCustomer(r: CustomerRow): FsmCustomer {
   const mobile = r.mobile_number ? `${r.mobile_country_code ?? ''} ${r.mobile_number}`.trim() : null;
+  const address = [r.address_line1, r.address_line2]
+    .map((v) => (v ?? '').trim())
+    .filter(Boolean)
+    .join(', ') || null;
   return {
     id: r.id, code: customerCodeOf(r), name: r.name_en,
     contactPerson: r.contact_person, contactPhone: r.contact_person_phone ?? mobile,
+    address, city: r.city?.trim() || null,
   };
 }
 
 export async function listCustomers(tx: TxClient, tenantId: string): Promise<FsmCustomer[]> {
   const rows = await tx.$queryRawUnsafe<CustomerRow[]>(
-    `SELECT id, customer_code, name_en, contact_person, contact_person_phone, mobile_country_code, mobile_number
+    `SELECT id, customer_code, name_en, contact_person, contact_person_phone, mobile_country_code, mobile_number,
+            address_line1, address_line2, city
        FROM customers
       WHERE tenant_id = $1 AND deleted_at IS NULL AND COALESCE(status, 'ACTIVE') = 'ACTIVE'
       ORDER BY name_en`,
@@ -118,7 +148,8 @@ export async function listCustomers(tx: TxClient, tenantId: string): Promise<Fsm
 
 export async function getCustomer(tx: TxClient, tenantId: string, customerId: string): Promise<FsmCustomer> {
   const [row] = await tx.$queryRawUnsafe<CustomerRow[]>(
-    `SELECT id, customer_code, name_en, contact_person, contact_person_phone, mobile_country_code, mobile_number
+    `SELECT id, customer_code, name_en, contact_person, contact_person_phone, mobile_country_code, mobile_number,
+            address_line1, address_line2, city
        FROM customers WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`,
     customerId, tenantId,
   );

@@ -17,6 +17,7 @@ import { captureException } from '@/lib/sentry';
 import {
   CustomerContextError, getCustomer, listCustomerAssets, listCustomerSites, peekServiceRequestNumber,
 } from '@/lib/service-tickets/customer-context';
+import { customerAllowedFsmTypes } from '@/lib/customer-portal/users';
 
 export const runtime = 'nodejs';
 
@@ -30,12 +31,13 @@ export async function GET(req: NextRequest, { params }: RouteParams) {
   try {
     const data = await withTenantRls(prisma, tenantId, async (tx) => {
       const customer = await getCustomer(tx, tenantId, id);
-      const [sites, assets, nextRequestNo] = await Promise.all([
+      const [sites, assets, nextRequestNo, allowedFsmTypes] = await Promise.all([
         listCustomerSites(tx, tenantId, id),
         listCustomerAssets(tx, tenantId, id),
-        peekServiceRequestNumber(tx, tenantId, customer.code),
+        peekServiceRequestNumber(tx, tenantId),
+        customerAllowedFsmTypes(tenantId, id, tx),
       ]);
-      return { customer, sites, assets, nextRequestNo };
+      return { customer, sites, assets, nextRequestNo, allowedFsmTypes };
     });
     return NextResponse.json({ ok: true, ...data });
   } catch (err) {

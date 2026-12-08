@@ -1,14 +1,16 @@
 'use client';
 
 /**
- * New Service Request — the Field Service request form.
+ * New Service Request — the Field Service request form (shared by Web FSM
+ * and the Customer Portal web & mobile views).
  *
- *  1. Request details      Request ID (FSM-SR-<customer>-YYXXXX, assigned on
- *                          submit), request channel, created date & time.
- *  2. Customer info        Customer ID & name, entity / site (add new, pin on
- *                          the map), the site's contact person & mobile.
- *  3. Service classification  Category → type, priority & SLA from the
- *                          Service Catalog & SLA master (read-only).
+ *  1. Request details      Request ID (FSM-SRQ-YYMM-001, auto-generated per
+ *                          request), request channel, created date & time.
+ *  2. Customer info        Customer name → auto-populated Customer ID,
+ *                          auto-loaded entity / site (add new, pin on the
+ *                          map), site address, contact person & mobile.
+ *  3. Service classification  Customer-scoped Service Category → Service Type,
+ *                          priority & SLA from the Service Catalog & SLA master.
  *  4. Service details      Asset / equipment at the site (S.No / Tag ID, name,
  *                          description), subject, description, photos,
  *                          service needed at date & time, type-specific fields.
@@ -18,7 +20,7 @@
  * signed-in customer); staff pick the customer.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Wrench, X, ListTree, FileText, MapPin, Send, User, Package, Receipt, Plus, Camera, Trash2, Building2,
 } from 'lucide-react';
@@ -52,7 +54,15 @@ export interface RequestVehicleOption {
   id: string; vehicleCode: string | null; licensePlate: string | null; make: string | null; model: string | null;
 }
 
-interface Customer { id: string; code: string; name: string; contactPerson: string | null; contactPhone: string | null }
+interface Customer {
+  id: string;
+  code: string;
+  name: string;
+  contactPerson: string | null;
+  contactPhone: string | null;
+  address?: string | null;
+  city?: string | null;
+}
 interface Site {
   id: string; name: string; address: string | null; city: string | null;
   latitude: number | null; longitude: number | null; contactPerson: string | null; contactMobile: string | null;
@@ -125,10 +135,13 @@ export function NewServiceRequestForm({
   const [sites, setSites] = useState<Site[]>([]);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [nextRequestNo, setNextRequestNo] = useState<string | null>(null);
+  const [allowedFsmTypes, setAllowedFsmTypes] = useState<string[] | null>(null);
+  const [loadingContext, setLoadingContext] = useState(false);
   const [siteId, setSiteId] = useState('');
   const [assetId, setAssetId] = useState('');
   const [addingSite, setAddingSite] = useState(false);
   const [addingAsset, setAddingAsset] = useState(false);
+  const contextReqSeqRef = useRef(0);
 
   // ── Request ──
   const [channel, setChannel] = useState('CUSTOMER_PORTAL');
@@ -163,27 +176,73 @@ export function NewServiceRequestForm({
       setCustomers(data.customers ?? []);
       setChannels(data.channels ?? []);
       setEntitlements(data.entitlements ?? []);
+      if (data.nextRequestNo) setNextRequestNo(data.nextRequestNo);
     })();
   }, [api]);
 
   const loadContext = async (id: string, keep?: { siteId?: string; assetId?: string }) => {
-    setCustomer(null); setSites([]); setAssets([]); setNextRequestNo(null);
-    if (!keep) { setSiteId(''); setAssetId(''); }
-    if (!id) return;
-    const res = await fetch(api.contextUrl(id));
-    const data = await res.json().catch(() => null);
-    if (!res.ok || !data?.ok) { setErr(data?.error ?? 'Could not load the customer.'); return; }
-    setCustomer(data.customer); setSites(data.sites ?? []); setAssets(data.assets ?? []); setNextRequestNo(data.nextRequestNo);
-    if (keep?.siteId) setSiteId(keep.siteId);
-    if (keep?.assetId) setAssetId(keep.assetId);
+    const reqSeq = ++contextReqSeqRef.current;
+    setCustomer(null);
+    setSites([]);
+    setAssets([]);
+    setAllowedFsmTypes(null);
+    if (!keep) {
+      setSiteId('');
+      setAssetId('');
+    }
+    if (!id) {
+      setLoadingContext(false);
+      return;
+    }
+    setLoadingContext(true);
+    try {
+      const res = await fetch(api.contextUrl(id));
+      const data = await res.json().catch(() => null);
+      if (reqSeq !== contextReqSeqRef.current) return;
+      if (!res.ok || !data?.ok) { setErr(data?.error ?? 'Could not load the customer.'); return; }
+      const loadedSites: Site[] = data.sites ?? [];
+      setCustomer(data.customer);
+      setSites(loadedSites);
+      setAssets(data.assets ?? []);
+      if (data.nextRequestNo) setNextRequestNo(data.nextRequestNo);
+      setAllowedFsmTypes(Array.isArray(data.allowedFsmTypes) ? data.allowedFsmTypes : []);
+      if (keep?.siteId && loadedSites.some((s) => s.id === keep.siteId)) {
+        setSiteId(keep.siteId);
+      } else if (loadedSites.length > 0) {
+        setSiteId(loadedSites[0].id);
+      } else {
+        setSiteId('');
+      }
+      setAssetId(keep?.assetId ?? '');
+    } finally {
+      if (reqSeq === contextReqSeqRef.current) setLoadingContext(false);
+    }
   };
   // Reload only when the customer changes (loadContext reads the stable api config and setters).
   useEffect(() => { void loadContext(customerId); }, [customerId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ── Types: category first, then a type within it ──
+  const activeCustomer = useMemo(
+    () => customer ?? customers.find((c) => c.id === customerId) ?? null,
+    [customer, customers, customerId],
+  );
+
+  // ── Types: customer-scoped Service Category first, then Service Type within it ──
+  const allTypesAreFsm = useMemo(
+    () => enabledTypes.length > 0 && enabledTypes.every((t) => !!typeConfigByType[t]?.catalogSla),
+    [enabledTypes, typeConfigByType],
+  );
+  const waitingForCustomer = !fixedCustomerId && !customerId && allTypesAreFsm;
+
+  const customerScopedTypes = useMemo(() => {
+    if (waitingForCustomer) return [] as TicketType[];
+    if (!customerId || !allowedFsmTypes || allowedFsmTypes.length === 0) return enabledTypes;
+    const allowed = new Set(allowedFsmTypes);
+    return enabledTypes.filter((t) => allowed.has(t));
+  }, [enabledTypes, customerId, allowedFsmTypes, waitingForCustomer]);
+
   const typeGroups = useMemo(() => {
     const groups = new Map<string, TicketType[]>();
-    for (const t of enabledTypes) {
+    for (const t of customerScopedTypes) {
       const c = typeConfigByType[t];
       if (!c) continue;
       const g = c.categoryName || 'Other';
@@ -191,20 +250,26 @@ export function NewServiceRequestForm({
     }
     const isFsm = (types: TicketType[]) => (typeConfigByType[types[0]]?.categoryKey ?? '').startsWith('FSM_');
     return [...groups.entries()].sort((a, b) => Number(isFsm(b[1])) - Number(isFsm(a[1])));
-  }, [enabledTypes, typeConfigByType]);
+  }, [customerScopedTypes, typeConfigByType]);
+
   const categoryTypes = useMemo(() => typeGroups.find(([g]) => g === category)?.[1] ?? [], [typeGroups, category]);
   useEffect(() => {
-    if (typeGroups.length && !typeGroups.some(([g]) => g === category)) setCategory(typeGroups[0][0]);
+    if (typeGroups.length === 0) {
+      if (category !== '') setCategory('');
+      return;
+    }
+    if (!typeGroups.some(([g]) => g === category)) setCategory(typeGroups[0][0]);
   }, [typeGroups, category]);
   useEffect(() => {
     if (categoryTypes.length && !categoryTypes.includes(ticketType)) setTicketType(categoryTypes[0]);
   }, [categoryTypes, ticketType]);
   useEffect(() => { setCustomFields({}); }, [ticketType]);
 
-  const tc = typeConfigByType[ticketType];
-  const formFields: FormFieldDef[] = useMemo(() => formFieldsByType[ticketType] ?? [], [formFieldsByType, ticketType]);
+  const hasSelectedType = categoryTypes.includes(ticketType);
+  const tc = hasSelectedType ? typeConfigByType[ticketType] : undefined;
+  const formFields: FormFieldDef[] = useMemo(() => (hasSelectedType ? (formFieldsByType[ticketType] ?? []) : []), [formFieldsByType, ticketType, hasSelectedType]);
   const catalogSla = tc?.catalogSla ?? null;
-  const isFsmType = !!catalogSla;
+  const isFsmType = !!catalogSla || allTypesAreFsm;
   const priority: TicketPriority = tc?.defaultPriority ?? 'Medium';
   const resolutionHours = catalogSla?.resolutionHours ?? tc?.slaByPriority?.[priority] ?? tc?.defaultSlaHours ?? null;
   const willAwaitApproval = !!tc?.approvalRequired && !(tc.approvalEmergencyBypass && (priority === 'High' || priority === 'Critical'));
@@ -213,6 +278,18 @@ export function NewServiceRequestForm({
   const site = sites.find((s) => s.id === siteId) ?? null;
   const siteAssets = useMemo(() => assets.filter((a) => !siteId || !a.customerSiteId || a.customerSiteId === siteId), [assets, siteId]);
   const asset = assets.find((a) => a.id === assetId) ?? null;
+
+  const customerFallbackAddress = [activeCustomer?.address, activeCustomer?.city]
+    .map((v) => (v ?? '').trim())
+    .filter(Boolean)
+    .join(', ');
+  const resolvedSiteAddress = site
+    ? ([site.address, site.city].map((v) => (v ?? '').trim()).filter(Boolean).join(', ')
+      || (site.latitude != null ? `${site.latitude.toFixed(5)}, ${site.longitude?.toFixed(5)}` : '')
+      || customerFallbackAddress)
+    : customerFallbackAddress;
+  const resolvedContactPerson = site?.contactPerson?.trim() || activeCustomer?.contactPerson?.trim() || '';
+  const resolvedContactMobile = site?.contactMobile?.trim() || activeCustomer?.contactPhone?.trim() || '';
 
   // The type's "Building / site" field follows the chosen entity / site.
   useEffect(() => {
@@ -226,6 +303,11 @@ export function NewServiceRequestForm({
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setErr(null);
     if (isFsmType && !customerId) { setErr('Select the customer.'); return; }
+    if (customerId && loadingContext) { setErr('Please wait while customer details finish loading.'); return; }
+    if (customerScopedTypes.length === 0 || !hasSelectedType) {
+      setErr('No service categories are assigned to this customer.');
+      return;
+    }
     if (isFsmType && !siteId) { setErr('Select the entity / site where the service is needed.'); return; }
     if (!title.trim()) { setErr('Request subject is required.'); return; }
     if (tc?.vehicleRequired && !vehicleId) { setErr(`${longLabel} requires a vehicle.`); return; }
@@ -297,8 +379,8 @@ export function NewServiceRequestForm({
 
         {/* 1. Request details */}
         <FormSection title="Request details" icon={FileText} columns={3}>
-          <FormField label="Request ID" hint="Assigned when the request is submitted">
-            <TextInput readOnly value={nextRequestNo ?? (customerId ? 'Loading…' : 'Select a customer')} className="font-mono" />
+          <FormField label="Request ID" hint="Auto-generated unique ID (FSM-SRQ-YYMM-001) locked on submit">
+            <TextInput readOnly value={nextRequestNo ?? 'Generating…'} className="font-mono" aria-label="Request ID" />
           </FormField>
           <FormField label="Request channel">
             <SelectInput value={channel} onChange={(e) => setChannel(e.target.value)}>
@@ -312,59 +394,107 @@ export function NewServiceRequestForm({
           </FormField>
         </FormSection>
 
-        {/* 2. Customer info */}
+        {/* 2. Customer info — Customer name first, Customer ID second */}
         <FormSection title="Customer info" icon={User} columns={2}>
-          <FormField label="Customer ID">
-            <TextInput readOnly value={customer?.code ?? ''} placeholder="—" className="font-mono" />
-          </FormField>
           <FormField label="Customer name" required={isFsmType}>
             <SelectInput value={customerId} disabled={!!fixedCustomerId} onChange={(e) => setCustomerId(e.target.value)} aria-label="Customer">
               <option value="">— Select a customer —</option>
               {customers.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.code})</option>)}
-              {fixedCustomerId && customer && !customers.some((c) => c.id === customer.id) && (
-                <option value={customer.id}>{customer.name} ({customer.code})</option>
+              {fixedCustomerId && activeCustomer && !customers.some((c) => c.id === activeCustomer.id) && (
+                <option value={activeCustomer.id}>{activeCustomer.name} ({activeCustomer.code})</option>
               )}
             </SelectInput>
           </FormField>
+          <FormField label="Customer ID">
+            <TextInput readOnly value={activeCustomer?.code ?? ''} placeholder="—" className="font-mono" aria-label="Customer ID" />
+          </FormField>
           <FormField label="Entity / site" required={isFsmType}
-            hint={customerId && sites.length === 0 ? 'No entities / sites yet — add one.' : undefined}>
+            hint={customerId && !loadingContext && sites.length === 0 ? 'No entities / sites yet — add one.' : undefined}>
             <div className="flex gap-2">
-              <SelectInput value={siteId} disabled={!customerId} onChange={(e) => { setSiteId(e.target.value); setAssetId(''); }} aria-label="Entity / site">
-                <option value="">— Select entity / site —</option>
+              <SelectInput value={siteId} disabled={!customerId || loadingContext} onChange={(e) => { setSiteId(e.target.value); setAssetId(''); }} aria-label="Entity / site">
+                <option value="">{loadingContext ? 'Loading entities / sites…' : '— Select entity / site —'}</option>
                 {sites.map((s) => <option key={s.id} value={s.id}>{s.name}{s.city ? ` · ${s.city}` : ''}</option>)}
               </SelectInput>
               {api.canAddSite && <SecondaryButton icon={Plus} disabled={!customerId} onClick={() => setAddingSite(true)} title="Add entity / site">Add</SecondaryButton>}
             </div>
           </FormField>
           <FormField label="Site address">
-            <TextInput readOnly value={site ? [site.address, site.city].filter(Boolean).join(', ') || (site.latitude != null ? `${site.latitude.toFixed(5)}, ${site.longitude?.toFixed(5)}` : '') : ''} placeholder="—" />
+            <TextInput readOnly value={resolvedSiteAddress} placeholder="—" aria-label="Site address" />
           </FormField>
           <FormField label="Contact person">
-            <TextInput readOnly value={site?.contactPerson ?? customer?.contactPerson ?? ''} placeholder="—" />
+            <TextInput readOnly value={resolvedContactPerson} placeholder="—" aria-label="Contact person" />
           </FormField>
           <FormField label="Mobile number">
-            <TextInput readOnly value={site?.contactMobile ?? customer?.contactPhone ?? ''} placeholder="—" />
+            <TextInput readOnly value={resolvedContactMobile} placeholder="—" aria-label="Mobile number" />
           </FormField>
         </FormSection>
 
-        {/* 3. Service classification */}
+        {/* 3. Service classification — Customer-scoped Service Category → Service Type */}
         <FormSection title="Service classification" icon={ListTree} columns={2}>
-          <FormField label="Service category" required>
-            <SelectInput value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Service category">
-              {typeGroups.map(([group, types]) => <option key={group} value={group}>{group} ({types.length})</option>)}
+          <FormField
+            label="Service category"
+            required
+            hint={
+              waitingForCustomer
+                ? 'Select a customer above to load their assigned service categories.'
+                : loadingContext
+                ? 'Loading service categories for this customer…'
+                : customerId && allowedFsmTypes && allowedFsmTypes.length > 0
+                ? `Showing ${typeGroups.length} ${typeGroups.length === 1 ? 'category' : 'categories'} assigned to ${activeCustomer?.name ?? 'this customer'}`
+                : undefined
+            }
+          >
+            <SelectInput
+              value={category}
+              disabled={waitingForCustomer || loadingContext || typeGroups.length === 0}
+              onChange={(e) => {
+                const nextCategory = e.target.value;
+                setCategory(nextCategory);
+                const nextTypes = typeGroups.find(([g]) => g === nextCategory)?.[1] ?? [];
+                if (nextTypes.length > 0 && !nextTypes.includes(ticketType)) {
+                  setTicketType(nextTypes[0]);
+                }
+              }}
+              aria-label="Service category"
+            >
+              {waitingForCustomer && <option value="">— Select a customer first —</option>}
+              {!waitingForCustomer && loadingContext && <option value="">Loading categories…</option>}
+              {!waitingForCustomer && !loadingContext && typeGroups.length === 0 && (
+                <option value="">— No service categories assigned —</option>
+              )}
+              {typeGroups.map(([group, types]) => (
+                <option key={group} value={group}>{group} ({types.length})</option>
+              ))}
             </SelectInput>
           </FormField>
           <FormField label="Service type" required hint={tc?.description || undefined}>
-            <SelectInput value={ticketType} onChange={(e) => setTicketType(e.target.value as TicketType)} aria-label="Service type">
+            <SelectInput
+              value={hasSelectedType ? ticketType : ''}
+              disabled={waitingForCustomer || loadingContext || categoryTypes.length === 0}
+              onChange={(e) => setTicketType(e.target.value as TicketType)}
+              aria-label="Service type"
+            >
+              {waitingForCustomer && <option value="">— Select a customer first —</option>}
+              {!waitingForCustomer && loadingContext && <option value="">Loading service types…</option>}
+              {!waitingForCustomer && !loadingContext && categoryTypes.length === 0 && (
+                <option value="">— No service types available —</option>
+              )}
               {categoryTypes.map((t) => <option key={t} value={t}>{typeConfigByType[t]!.name}</option>)}
             </SelectInput>
           </FormField>
+          {!waitingForCustomer && !loadingContext && customerId && typeGroups.length === 0 && (
+            <div className="md:col-span-full">
+              <FormAlert tone="warning">
+                No enabled service categories are assigned to <strong>{activeCustomer?.name ?? 'this customer'}</strong>. Assign service categories in <strong>Customer Management → Customer Portal Access</strong>.
+              </FormAlert>
+            </div>
+          )}
           <div className="md:col-span-full grid grid-cols-2 md:grid-cols-4 gap-2" aria-label="Priority and SLA">
-            <ReadOnlyValue label="Priority" value={priorityLabel(priority)}
-              tone={priority === 'Critical' ? 'rose' : priority === 'High' ? 'amber' : priority === 'Medium' ? 'blue' : 'emerald'} />
+            <ReadOnlyValue label="Priority" value={hasSelectedType ? priorityLabel(priority) : '—'}
+              tone={!hasSelectedType ? 'default' : priority === 'Critical' ? 'rose' : priority === 'High' ? 'amber' : priority === 'Medium' ? 'blue' : 'emerald'} />
             <ReadOnlyValue label="SLA response" value={catalogSla ? formatSlaHours(catalogSla.responseHours) : '—'} />
             <ReadOnlyValue label="SLA on-site arrival" value={catalogSla ? formatSlaHours(catalogSla.onSiteHours) : '—'} />
-            <ReadOnlyValue label="SLA resolution" value={formatSlaHours(resolutionHours)} />
+            <ReadOnlyValue label="SLA resolution" value={hasSelectedType ? formatSlaHours(resolutionHours) : '—'} />
           </div>
           {willAwaitApproval && (
             <div className="md:col-span-full"><FormAlert tone="warning">This request will start in <strong>Awaiting Approval</strong>.</FormAlert></div>
