@@ -28,7 +28,8 @@ import {
   FormPanel, FormSection, FormField, FormAlert, FormFooter, ReadOnlyValue, CheckboxField,
   TextInput, SelectInput, TextAreaInput, PrimaryButton, SecondaryButton,
 } from '@/components/ui/form-kit';
-import LocationPickerModal, { type PickedLocation } from '@/components/logistics/LocationPickerModal';
+import Link from 'next/link';
+import GoogleMapPickerModal, { type PickedLocation } from '@/components/logistics/GoogleMapPickerModal';
 import { formatSlaHours, priorityLabel } from '@/lib/service-tickets/priority-tiers';
 import type { FormFieldDef, ServiceTicket, TicketPriority, TicketType } from '@/types/service-tickets';
 
@@ -395,7 +396,21 @@ export function NewServiceRequestForm({
         </FormSection>
 
         {/* 2. Customer info — Customer name first, Customer ID second */}
-        <FormSection title="Customer info" icon={User} columns={2}>
+        <FormSection
+          title="Customer info"
+          icon={User}
+          columns={2}
+          aside={
+            api.customersUrl ? (
+              <Link
+                href="/service-tickets/sites"
+                className="text-[11px] font-semibold text-blue-500 hover:underline inline-flex items-center gap-1"
+              >
+                <MapPin className="w-3 h-3" /> Entities / Sites Master
+              </Link>
+            ) : undefined
+          }
+        >
           <FormField label="Customer name" required={isFsmType}>
             <SelectInput value={customerId} disabled={!!fixedCustomerId} onChange={(e) => setCustomerId(e.target.value)} aria-label="Customer">
               <option value="">— Select a customer —</option>
@@ -651,8 +666,9 @@ function AddSiteDialog({ url, onClose, onSaved }: { url: string; onClose: () => 
       <FormFooter secondary={<SecondaryButton onClick={onClose}>Cancel</SecondaryButton>}>
         <PrimaryButton icon={Plus} busy={busy} onClick={() => void save()}>Add entity / site</PrimaryButton>
       </FormFooter>
-      <LocationPickerModal open={picking} title="Tag the entity / site on the map"
-        initial={f.latitude ? { lat: Number(f.latitude), lng: Number(f.longitude) } : null}
+      <GoogleMapPickerModal open={picking} title="Tag the entity / site on Google Maps"
+        initial={f.latitude ? { lat: Number(f.latitude), lng: Number(f.longitude), label: f.address || f.name || undefined } : null}
+        initialSearchQuery={!f.latitude ? ([f.address, f.city, f.name].filter(Boolean).join(', ') || undefined) : undefined}
         onClose={() => setPicking(false)}
         onPick={(loc: PickedLocation) => {
           setPicking(false);

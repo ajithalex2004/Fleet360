@@ -4333,6 +4333,15 @@
    ]
   },
   {
+   "area": "customers",
+   "list": "/api/customers/sites",
+   "detail": "/api/customers/sites/{id}",
+   "writes": [
+    "DELETE",
+    "PATCH"
+   ]
+  },
+  {
    "area": "drivers",
    "list": "/api/drivers",
    "detail": "/api/drivers/{id}",
@@ -4848,6 +4857,15 @@
    "writes": [
     "DELETE",
     "POST"
+   ]
+  },
+  {
+   "area": "service-tickets",
+   "list": "/api/service-tickets/sites",
+   "detail": "/api/service-tickets/sites/{id}",
+   "writes": [
+    "DELETE",
+    "PATCH"
    ]
   },
   {

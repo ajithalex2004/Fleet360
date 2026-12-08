@@ -224,22 +224,180 @@ const coord = (v: unknown, lim: number): number | null => {
   return n;
 };
 
+export interface CustomerSiteMaster extends CustomerSite {
+  customerName: string;
+  customerCode: string;
+  isActive: boolean;
+  assetCount: number;
+  requestCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface SiteMasterRow extends SiteRow {
+  customer_name: string | null;
+  customer_code: string | null;
+  is_active: boolean;
+  asset_count: number | string | null;
+  request_count: number | string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+function toSiteMaster(r: SiteMasterRow): CustomerSiteMaster {
+  return {
+    ...toSite(r),
+    customerName: r.customer_name ?? 'Unknown Customer',
+    customerCode: customerCodeOf({ id: r.customer_id, customer_code: r.customer_code }),
+    isActive: Boolean(r.is_active),
+    assetCount: Number(r.asset_count ?? 0),
+    requestCount: Number(r.request_count ?? 0),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+export async function listAllCustomerSites(
+  tx: TxClient,
+  tenantId: string,
+  opts?: { customerId?: string | null; includeInactive?: boolean },
+): Promise<CustomerSiteMaster[]> {
+  const customerFilter = opts?.customerId?.trim() || null;
+  const includeInactive = Boolean(opts?.includeInactive);
+  const rows = await tx.$queryRawUnsafe<SiteMasterRow[]>(
+    `SELECT s.id::text, s.customer_id, s.name, s.code, s.address, s.city,
+            s.latitude, s.longitude, s.contact_person, s.contact_mobile, s.contact_email,
+            s.is_active, s.created_at::text, s.updated_at::text,
+            c.name_en AS customer_name, c.customer_code AS customer_code,
+            COALESCE(a.cnt, 0)::int AS asset_count,
+            COALESCE(t.cnt, 0)::int AS request_count
+       FROM customer_sites s
+       JOIN customers c
+         ON c.id = s.customer_id
+        AND c.tenant_id = s.tenant_id
+        AND c.deleted_at IS NULL
+       LEFT JOIN (
+         SELECT customer_site_id, COUNT(*)::int AS cnt
+           FROM asset_registry
+          WHERE tenant_id = $1
+            AND customer_site_id IS NOT NULL
+            AND COALESCE(is_active, TRUE)
+          GROUP BY customer_site_id
+       ) a ON a.customer_site_id = s.id
+       LEFT JOIN (
+         SELECT customer_site_id, COUNT(*)::int AS cnt
+           FROM service_tickets
+          WHERE tenant_id = $1
+            AND customer_site_id IS NOT NULL
+          GROUP BY customer_site_id
+       ) t ON t.customer_site_id = s.id
+      WHERE s.tenant_id = $1
+        AND s.deleted_at IS NULL
+        AND ($2::text IS NULL OR s.customer_id = $2)
+        AND ($3::boolean OR s.is_active)
+      ORDER BY c.name_en, s.name`,
+    tenantId,
+    customerFilter,
+    includeInactive,
+  );
+  return rows.map(toSiteMaster);
+}
+
 export async function createCustomerSite(
   tx: TxClient, tenantId: string, customerId: string, input: Record<string, unknown>,
 ): Promise<CustomerSite> {
   await getCustomer(tx, tenantId, customerId);
   const name = text(input.name, 120);
   if (!name) throw new CustomerContextError('Entity / site name is required.');
+  const isActive = input.isActive === undefined ? true : Boolean(input.isActive);
   const [row] = await tx.$queryRawUnsafe<SiteRow[]>(
     `INSERT INTO customer_sites
-       (tenant_id, customer_id, name, code, address, city, latitude, longitude, contact_person, contact_mobile, contact_email)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       (tenant_id, customer_id, name, code, address, city, latitude, longitude, contact_person, contact_mobile, contact_email, is_active)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
      RETURNING ${SITE_COLS}`,
     tenantId, customerId, name, text(input.code, 40), text(input.address, 300), text(input.city, 80),
     coord(input.latitude, 90), coord(input.longitude, 180),
     text(input.contactPerson, 120), text(input.contactMobile, 40), text(input.contactEmail, 120),
+    isActive,
   );
   return toSite(row);
+}
+
+export async function updateCustomerSite(
+  tx: TxClient, tenantId: string, siteId: string, input: Record<string, unknown>,
+): Promise<CustomerSiteMaster> {
+  const existing = await getCustomerSite(tx, tenantId, siteId);
+  const nextCustomerId = input.customerId !== undefined && String(input.customerId).trim()
+    ? String(input.customerId).trim()
+    : existing.customerId;
+  if (nextCustomerId !== existing.customerId) {
+    await getCustomer(tx, tenantId, nextCustomerId);
+  }
+
+  const nextName = input.name !== undefined ? text(input.name, 120) : existing.name;
+  if (!nextName) throw new CustomerContextError('Entity / site name is required.');
+
+  const nextCode = input.code !== undefined ? text(input.code, 40) : existing.code;
+  const nextAddress = input.address !== undefined ? text(input.address, 300) : existing.address;
+  const nextCity = input.city !== undefined ? text(input.city, 80) : existing.city;
+  const nextLat = input.latitude !== undefined ? coord(input.latitude, 90) : existing.latitude;
+  const nextLng = input.longitude !== undefined ? coord(input.longitude, 180) : existing.longitude;
+  const nextPerson = input.contactPerson !== undefined ? text(input.contactPerson, 120) : existing.contactPerson;
+  const nextMobile = input.contactMobile !== undefined ? text(input.contactMobile, 40) : existing.contactMobile;
+  const nextEmail = input.contactEmail !== undefined ? text(input.contactEmail, 120) : existing.contactEmail;
+
+  const setActiveSql = typeof input.isActive === 'boolean' ? `, is_active = $13` : '';
+  const params: unknown[] = [
+    siteId, tenantId, nextCustomerId, nextName, nextCode, nextAddress, nextCity,
+    nextLat, nextLng, nextPerson, nextMobile, nextEmail,
+  ];
+  if (typeof input.isActive === 'boolean') params.push(input.isActive);
+
+  const updated = await tx.$queryRawUnsafe<Array<{ id: string }>>(
+    `UPDATE customer_sites
+        SET customer_id = $3,
+            name = $4,
+            code = $5,
+            address = $6,
+            city = $7,
+            latitude = $8,
+            longitude = $9,
+            contact_person = $10,
+            contact_mobile = $11,
+            contact_email = $12
+            ${setActiveSql},
+            updated_at = NOW()
+      WHERE id::text = $1
+        AND tenant_id = $2
+        AND deleted_at IS NULL
+      RETURNING id::text`,
+    ...params,
+  );
+  if (!updated[0]) throw new CustomerContextError('Entity / site not found.', 404);
+
+  const all = await listAllCustomerSites(tx, tenantId, { customerId: nextCustomerId, includeInactive: true });
+  const hydrated = all.find((s) => s.id === siteId);
+  if (!hydrated) throw new CustomerContextError('Entity / site not found.', 404);
+  return hydrated;
+}
+
+export async function deleteCustomerSite(
+  tx: TxClient, tenantId: string, siteId: string,
+): Promise<{ id: string; name: string }> {
+  const [row] = await tx.$queryRawUnsafe<Array<{ id: string; name: string }>>(
+    `UPDATE customer_sites
+        SET deleted_at = NOW(),
+            is_active = FALSE,
+            updated_at = NOW()
+      WHERE id::text = $1
+        AND tenant_id = $2
+        AND deleted_at IS NULL
+      RETURNING id::text, name`,
+    siteId,
+    tenantId,
+  );
+  if (!row) throw new CustomerContextError('Entity / site not found.', 404);
+  return row;
 }
 
 // ── Equipment (asset register rows tagged to a customer site) ─────────────

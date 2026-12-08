@@ -2,7 +2,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import PhoneInput from '@/components/ui/PhoneInput';
 import PhoneCell from '@/components/ui/PhoneCell';
-import { Building2, Plus } from 'lucide-react';
+import Link from 'next/link';
+import { Building2, MapPin, Plus } from 'lucide-react';
 import { PageHeader } from '@/components/ui/page-theme';
 import { SearchableSelect } from '@/components/ui/SearchableSelect';
 
@@ -212,10 +213,18 @@ export default function CustomerPage() {
         icon={Building2}
         accent="cyan"
         actions={
-          <button onClick={openNew}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 px-4 py-2 text-sm font-semibold text-white hover:opacity-90 transition-all shadow-lg shadow-cyan-500/30">
-            <Plus className="w-4 h-4" /> New customer
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href="/customer-mgmt/sites"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-cyan-500/30 bg-[var(--bg-surface)] px-3.5 py-2 text-sm font-semibold text-cyan-500 hover:bg-cyan-500/10 transition-all shadow-sm"
+            >
+              <MapPin className="w-4 h-4" /> Entities / Sites
+            </Link>
+            <button onClick={openNew}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 px-4 py-2 text-sm font-semibold text-white hover:opacity-90 transition-all shadow-lg shadow-cyan-500/30">
+              <Plus className="w-4 h-4" /> New customer
+            </button>
+          </div>
         }
       />
 
