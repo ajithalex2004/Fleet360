@@ -454,6 +454,7 @@ export async function POST(req: NextRequest) {
               body.mercInspection !== undefined ? Boolean(body.mercInspection) : undefined,
             boxcareInspection:
               body.boxcareInspection !== undefined ? Boolean(body.boxcareInspection) : undefined,
+            podRequired: body.podRequired !== undefined ? Boolean(body.podRequired) : undefined,
             notes: body.notes !== undefined ? (body.notes ? String(body.notes) : null) : undefined,
             actor: dispatcherActor,
           });
@@ -1028,6 +1029,13 @@ export async function POST(req: NextRequest) {
               Boolean(item.mercInspection),
               Boolean(item.boxcareInspection),
             );
+            if (item.podRequired) {
+              await tx.$executeRawUnsafe(
+                `UPDATE logistics_drayage_containers SET pod_required = TRUE WHERE id = $1 AND tenant_id = $2`,
+                id,
+                tenantId,
+              );
+            }
             createdIds.push(id);
           }
           return { ok: true, createdCount: createdIds.length, ids: createdIds };

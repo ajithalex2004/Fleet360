@@ -205,6 +205,8 @@ interface DrayageAssignment {
   boxcareInspection?: boolean;
   inspectionStatus?: string | null;
   requiresInspection?: boolean;
+  podRequired?: boolean;
+  podStatus?: 'NOT_REQUIRED' | 'PENDING' | 'CAPTURED' | string;
   assignedDriverId?: string | null;
   assignedDriverName?: string | null;
   assignedVehiclePlate: string | null;
@@ -289,6 +291,11 @@ function doesDriverJobRequireInspection(job: DrayageAssignment | null | undefine
   );
   const inspUpper = String(job.inspectionStatus || '').toUpperCase();
   return hasAnyFlag || ['HOLD_PENDING', 'INSPECTION_BOOKED', 'REJECTED'].includes(inspUpper);
+}
+
+/** Optional L2 POD stage: only containers flagged "POD Required" stop at the ramp for a POD. */
+function doesDriverJobRequirePod(job: DrayageAssignment | null | undefined): boolean {
+  return Boolean(job?.podRequired);
 }
 
 // Terminal statuses where the driver's leg is finished and the job moves to History
@@ -404,10 +411,27 @@ function getNextStep(job: DrayageAssignment): NextStepMeta | null {
           color: '#2563eb',
         };
       case 'CONTAINER_PICKED':
+        if (doesDriverJobRequirePod(job)) {
+          return {
+            nextStatus: 'AWAITING_POD',
+            label: 'Awaiting POD',
+            description: 'POD required for this container — collect the signed POD at the ramp before departing',
+            color: '#7c3aed',
+          };
+        }
         return {
           nextStatus: 'EN_ROUTE_TERMINAL',
           label: 'En Route to Terminal',
           description: 'Start transit back to the port terminal',
+          color: '#0891b2',
+        };
+      case 'AWAITING_POD':
+        return {
+          nextStatus: 'EN_ROUTE_TERMINAL',
+          label: 'En Route to Terminal',
+          description: doesDriverJobRequirePod(job)
+            ? 'Capture the signed POD (sign-on-glass or upload), then start transit to the port terminal'
+            : 'Start transit back to the port terminal',
           color: '#0891b2',
         };
       case 'EN_ROUTE_TERMINAL':
@@ -534,6 +558,8 @@ function getStatusBadgeStyle(status: string): { bg: string; text: string; label:
       return { bg: 'bg-cyan-100 border-cyan-300', text: 'text-cyan-800', label: s.replace(/_/g, ' ') };
     case 'UNDER_INSPECTION':
       return { bg: 'bg-purple-100 border-purple-300', text: 'text-purple-800', label: 'UNDER INSPECTION' };
+    case 'AWAITING_POD':
+      return { bg: 'bg-violet-100 border-violet-300', text: 'text-violet-800', label: 'AWAITING POD' };
     case 'EN_ROUTE_WAREHOUSE':
     case 'EN_ROUTE_TERMINAL':
     case 'IN_TRANSIT':
@@ -745,6 +771,8 @@ export default function DriverTodayPage() {
     targetStatus: string;
     label: string;
     requireEtcModal?: boolean;
+    /** POD-flagged L2 departure: the POD cannot be skipped. */
+    podMandatory?: boolean;
   } | null>(null);
   const [sigReceiverName, setSigReceiverName] = useState('');
   const [sigReceiverRole, setSigReceiverRole] = useState('');
@@ -780,6 +808,7 @@ export default function DriverTodayPage() {
         targetStatus: string;
         label: string;
         requireEtcModal?: boolean;
+        podMandatory?: boolean;
       } | null = null,
     ) => {
       isDrawingSigRef.current = false;
@@ -1054,7 +1083,7 @@ export default function DriverTodayPage() {
       let fallbackLat = tLat;
       let fallbackLng = tLng;
       if (isL2Job) {
-        if (['ACCEPTED', 'CONTAINER_PICKED', 'TRAILER_ATTACHED'].includes(st)) {
+        if (['ACCEPTED', 'CONTAINER_PICKED', 'TRAILER_ATTACHED', 'AWAITING_POD'].includes(st)) {
           fallbackLat = wLat;
           fallbackLng = wLng;
         } else if (['EN_ROUTE_TERMINAL', 'IN_TRANSIT'].includes(st)) {
@@ -2030,6 +2059,22 @@ export default function DriverTodayPage() {
     // Path B: Direct completion / READY_FOR_PICKUP without a signed POD (!job.podPhotoUrl)
     const isPathBReadyForPickupWithoutPod =
       upper === 'READY_FOR_PICKUP' && !job.podPhotoUrl && !hasPodEvidence;
+
+    // Path C: L2 POD-flagged container leaving the ramp (Awaiting POD → En Route to Terminal) without a POD
+    const isPathCL2PodDeparture =
+      isL2Job &&
+      doesDriverJobRequirePod(job) &&
+      ['AWAITING_POD', 'CONTAINER_PICKED'].includes(currentUpper) &&
+      ['EN_ROUTE_TERMINAL', 'IN_TRANSIT'].includes(upper);
+    if (isPathCL2PodDeparture && !hasPodEvidence) {
+      openSignatureModalFresh({
+        targetStatus,
+        label,
+        requireEtcModal: false,
+        podMandatory: true,
+      });
+      return;
+    }
 
     if (!isL2Job && (isPathARampToYardShunt || isPathBReadyForPickupWithoutPod) && !hasPodEvidence) {
       openSignatureModalFresh({
@@ -3377,7 +3422,7 @@ export default function DriverTodayPage() {
                   ✍️ Confirm &amp; Save ePOD (Record Lifecycle Event)
                 </button>
 
-                {pendingActionAfterSign && (
+                {pendingActionAfterSign && !pendingActionAfterSign.podMandatory && (
                   <button
                     type="button"
                     onClick={() => void handleSkipSignatureAndProceed()}

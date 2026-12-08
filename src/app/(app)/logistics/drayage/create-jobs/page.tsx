@@ -75,6 +75,7 @@ interface ContainerItem {
   cpipInspection: boolean;
   mercInspection: boolean;
   boxcareInspection: boolean;
+  podRequired: boolean;
 }
 
 interface ExtractionSummary {
@@ -112,6 +113,7 @@ function createEmptyContainerRow(
     cpipInspection: false,
     mercInspection: false,
     boxcareInspection: false,
+    podRequired: false,
   };
 }
 
@@ -614,6 +616,7 @@ export default function DrayageCreateJobsPage() {
           cpipInspection: Boolean(c.cpipInspection),
           mercInspection: Boolean(c.mercInspection),
           boxcareInspection: Boolean(c.boxcareInspection),
+          podRequired: false,
         };
       });
 
@@ -767,6 +770,7 @@ export default function DrayageCreateJobsPage() {
               cpipInspection: Boolean(c.cpipInspection),
               mercInspection: Boolean(c.mercInspection),
               boxcareInspection: Boolean(c.boxcareInspection),
+              podRequired: Boolean(c.podRequired),
             };
           }),
         }),
@@ -1564,6 +1568,18 @@ export default function DrayageCreateJobsPage() {
                         className="rounded border-[var(--border-subtle)] text-blue-600 focus:ring-0 cursor-pointer"
                       />
                       <span className="font-medium text-[var(--text-main)]">Boxcare Seal Audit</span>
+                    </label>
+                    <label
+                      className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-violet-500/40 hover:border-violet-500/70 cursor-pointer transition-colors"
+                      title="Optional L2 stage: the empty must not leave the ramp until a POD is captured"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={c.podRequired}
+                        onChange={(e) => updateContainer(c.id, { podRequired: e.target.checked })}
+                        className="rounded border-[var(--border-subtle)] text-violet-600 focus:ring-0 cursor-pointer"
+                      />
+                      <span className="font-medium text-[var(--text-main)]">POD Required (L2 Ramp Pickup)</span>
                     </label>
                   </div>
                 </div>

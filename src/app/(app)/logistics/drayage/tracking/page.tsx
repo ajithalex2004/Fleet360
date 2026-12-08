@@ -122,6 +122,8 @@ interface DrayageJob {
   cpipInspection?: boolean;
   mercInspection?: boolean;
   boxcareInspection?: boolean;
+  podRequired?: boolean;
+  podStatus?: 'NOT_REQUIRED' | 'PENDING' | 'CAPTURED' | string;
   inspectionStatus?: string | null;
   currentLat?: number | null;
   currentLng?: number | null;
@@ -243,16 +245,21 @@ interface DispatchMessage {
 function getOperationalStageIndex(status: string, trailerDetached?: boolean, isL2?: boolean): number {
   const s = (status || '').toUpperCase();
   if (isL2) {
+    // Mirrors DRAYAGE_L2_STAGE in drayage-domain: 1 Picked → 2 Awaiting POD (optional) → 3 En Route
+    // → 4 At Port → 5 Under Inspection (optional) → 6 Dropped
     if (['EMPTY_DEPOSITED', 'CONTAINER_DROPPED', 'CONTAINER_DELIVERED', 'COMPLETED', 'STREET_TURNED'].includes(s)) {
-      return 5;
+      return 6;
     }
     if (s === 'UNDER_INSPECTION') {
-      return 4;
+      return 5;
     }
     if (['AT_PORT', 'ARRIVED_AT_PORT', 'EMPTY_AT_PORT'].includes(s)) {
-      return 3;
+      return 4;
     }
     if (['IN_TRANSIT', 'EN_ROUTE_TERMINAL', 'EN_ROUTE_WAREHOUSE'].includes(s)) {
+      return 3;
+    }
+    if (s === 'AWAITING_POD') {
       return 2;
     }
     if (['LOADED', 'CONTAINER_PICKED', 'TRAILER_ATTACHED'].includes(s)) {
@@ -687,6 +694,7 @@ export default function DrayageJobTrackingPage() {
       'ARRIVED_AT_PORT',
       'AT_PORT',
       'UNDER_INSPECTION',
+      'AWAITING_POD',
       'EN_ROUTE_WAREHOUSE',
       'EN_ROUTE_TERMINAL',
       'IN_TRANSIT',
@@ -2336,7 +2344,7 @@ export default function DrayageJobTrackingPage() {
                         activeJob.trailerDetached,
                         isL2Job,
                       );
-                  const totalStages = isL2Job ? 5 : isReassignFlow ? 3 : 6;
+                  const totalStages = isL2Job ? 6 : isReassignFlow ? 3 : 6;
                   const chosenPlacementIsYard =
                     statusUpper === 'PLACED_AT_YARD' ||
                     statusUpper.includes('TO RAMP') ||
@@ -2354,6 +2362,14 @@ export default function DrayageJobTrackingPage() {
                     ['HOLD_PENDING', 'INSPECTION_BOOKED', 'REJECTED'].includes(
                       String(activeJob.inspectionStatus || '').toUpperCase(),
                     );
+                  const requiresPod = isL2Job && Boolean(activeJob.podRequired);
+                  const podCaptured = Boolean(activeJob.podSignedAt);
+                  const podBlocksDeparture = requiresPod && !podCaptured;
+                  const hadAwaitingPodLog = statusLogs.some(
+                    (l) =>
+                      (l.jobId === activeJob.id || l.jobCode === activeJob.jobCode) &&
+                      String(l.status || '').toUpperCase() === 'AWAITING_POD',
+                  );
                   const hadUnderInspectionLog = statusLogs.some(
                     (l) =>
                       (l.jobId === activeJob.id || l.jobCode === activeJob.jobCode) &&
@@ -2368,6 +2384,8 @@ export default function DrayageJobTrackingPage() {
                     isBypassedStage?: boolean;
                     isOptionalInspection?: boolean;
                     isGreenChannelNext?: boolean;
+                    optionalHint?: string;
+                    lockedReason?: string;
                     onClick: () => void;
                   }> = isL2Job
                     ? [
@@ -2380,33 +2398,55 @@ export default function DrayageJobTrackingPage() {
                         {
                           key: 'l2-2',
                           stageNum: 2,
-                          label: '2. En Route to Terminal',
-                          onClick: () => handleUpdateStatus('EN_ROUTE_TERMINAL'),
+                          label:
+                            !requiresPod && currentStage >= 3 && !hadAwaitingPodLog
+                              ? '2. Awaiting POD (Bypassed)'
+                              : !requiresPod && currentStage <= 1
+                              ? '2. Awaiting POD (Optional)'
+                              : requiresPod && podCaptured
+                              ? '2. Awaiting POD (✓ Captured)'
+                              : '2. Awaiting POD',
+                          isBypassedStage: !requiresPod && currentStage >= 3 && !hadAwaitingPodLog,
+                          isOptionalInspection: !requiresPod && currentStage === 1,
+                          optionalHint:
+                            'POD not required for this container — click ONLY if the ramp is holding the empty for a POD',
+                          onClick: () => handleUpdateStatus('AWAITING_POD'),
                         },
                         {
                           key: 'l2-3',
                           stageNum: 3,
-                          label: '3. Arrived at Port',
-                          onClick: () => handleUpdateStatus('ARRIVED_AT_PORT'),
+                          label: '3. En Route to Terminal',
+                          isGreenChannelNext: !requiresPod && currentStage === 1,
+                          lockedReason:
+                            podBlocksDeparture && currentStage <= 2
+                              ? 'POD required — capture the POD (driver ePOD / consignee portal) before departing the ramp, or untick "POD Required" in Edit Job'
+                              : undefined,
+                          onClick: () => handleUpdateStatus('EN_ROUTE_TERMINAL'),
                         },
                         {
                           key: 'l2-4',
                           stageNum: 4,
-                          label:
-                            !requiresInspection && currentStage >= 5 && !hadUnderInspectionLog
-                              ? '4. Under Inspection (Bypassed)'
-                              : !requiresInspection && currentStage <= 3
-                              ? '4. Under Inspection (Optional)'
-                              : '4. Under Inspection',
-                          isBypassedStage: !requiresInspection && currentStage >= 5 && !hadUnderInspectionLog,
-                          isOptionalInspection: !requiresInspection && currentStage === 3,
-                          onClick: () => handleUpdateStatus('UNDER_INSPECTION'),
+                          label: '4. Arrived at Port',
+                          onClick: () => handleUpdateStatus('ARRIVED_AT_PORT'),
                         },
                         {
                           key: 'l2-5',
                           stageNum: 5,
-                          label: '5. Container Dropped (Complete)',
-                          isGreenChannelNext: !requiresInspection && currentStage === 3,
+                          label:
+                            !requiresInspection && currentStage >= 6 && !hadUnderInspectionLog
+                              ? '5. Under Inspection (Bypassed)'
+                              : !requiresInspection && currentStage <= 4
+                              ? '5. Under Inspection (Optional)'
+                              : '5. Under Inspection',
+                          isBypassedStage: !requiresInspection && currentStage >= 6 && !hadUnderInspectionLog,
+                          isOptionalInspection: !requiresInspection && currentStage === 4,
+                          onClick: () => handleUpdateStatus('UNDER_INSPECTION'),
+                        },
+                        {
+                          key: 'l2-6',
+                          stageNum: 6,
+                          label: '6. Container Dropped (Complete)',
+                          isGreenChannelNext: !requiresInspection && currentStage === 4,
                           onClick: () => handleUpdateStatus('CONTAINER_DROPPED', undefined, true),
                         },
                       ]
@@ -2514,10 +2554,11 @@ export default function DrayageJobTrackingPage() {
                         },
                       ];
 
+                  const isAtPodBypassPoint = isL2Job && !requiresPod && currentStage === 1;
                   const isAtGreenChannelBypassPoint =
                     !isReassignFlow &&
                     !requiresInspection &&
-                    ((!isL2Job && currentStage === 2) || (isL2Job && currentStage === 3));
+                    ((!isL2Job && currentStage === 2) || (isL2Job && currentStage === 4));
 
                   return (
                     <div className="pt-2">
@@ -2531,6 +2572,10 @@ export default function DrayageJobTrackingPage() {
                         <span className="text-[10px] text-[var(--text-muted)]">
                           {currentStage >= totalStages
                             ? 'Workflow completed'
+                            : isAtPodBypassPoint
+                            ? `Current Stage: ${currentStage}/${totalStages} · POD not required — Stage ${currentStage + 2} unlocked`
+                            : podBlocksDeparture && currentStage === 2
+                            ? `Current Stage: ${currentStage}/${totalStages} · POD pending — capture the POD to unlock Stage 3`
                             : isAtGreenChannelBypassPoint
                             ? `Current Stage: ${currentStage}/${totalStages} · Green Channel (No Inspection Flags) — Stage ${currentStage + 2} unlocked`
                             : `Current Stage: ${currentStage}/${totalStages} · Only Stage ${currentStage + 1} is enabled`}
@@ -2546,9 +2591,10 @@ export default function DrayageJobTrackingPage() {
                           const isNext =
                             (st.stageNum === currentStage + 1 && !isOptionalInspect) ||
                             Boolean(st.isGreenChannelNext);
-                          const isClickable = isNext || isOptionalInspect;
+                          const isLocked = Boolean(st.lockedReason);
+                          const isClickable = (isNext || isOptionalInspect) && !isLocked;
                           const isFuture =
-                            (!isClickable && st.stageNum > currentStage) || isUnchosen;
+                            (!isClickable && st.stageNum > currentStage) || isUnchosen || isLocked;
 
                           let btnClass =
                             'px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all inline-flex items-center gap-1.5 ';
@@ -2561,7 +2607,7 @@ export default function DrayageJobTrackingPage() {
                           } else if (isCurrent) {
                             btnClass +=
                               'bg-blue-700 text-white border-blue-800 shadow-sm cursor-default';
-                          } else if (isNext) {
+                          } else if (isNext && !isLocked) {
                             btnClass +=
                               'bg-amber-100 hover:bg-amber-200 text-amber-900 border-amber-300 dark:bg-amber-400/20 dark:hover:bg-amber-400/30 dark:text-amber-200 dark:border-amber-400/50 shadow-sm cursor-pointer';
                           } else if (isOptionalInspect) {
@@ -2572,18 +2618,25 @@ export default function DrayageJobTrackingPage() {
                               'bg-[var(--bg-main)] border-[var(--border-subtle)] text-[var(--text-muted)] opacity-35 cursor-not-allowed';
                           }
 
-                          const tooltip = isUnchosen
+                          const tooltip = st.lockedReason
+                            ? st.lockedReason
+                            : isUnchosen
                             ? 'Alternate placement branch (not selected for this container)'
                             : isBypassed
-                            ? 'Bypassed (Green Channel — no regulatory inspection flags were enabled)'
+                            ? st.key === 'l2-2'
+                              ? 'Bypassed (POD not required for this container)'
+                              : 'Bypassed (Green Channel — no regulatory inspection flags were enabled)'
                             : isPast
                             ? 'Completed stage (locked — cannot revert to a previous status)'
                             : isCurrent
                             ? 'Current active stage'
                             : st.isGreenChannelNext
-                            ? 'Green Channel (no inspection flags) — click to advance directly past Under Inspection'
+                            ? st.key === 'l2-3'
+                              ? 'POD not required — click to advance directly past Awaiting POD'
+                              : 'Green Channel (no inspection flags) — click to advance directly past Under Inspection'
                             : isOptionalInspect
-                            ? 'No regulatory inspection flags set — click ONLY if randomly held for gate inspection'
+                            ? st.optionalHint ||
+                              'No regulatory inspection flags set — click ONLY if randomly held for gate inspection'
                             : isNext
                             ? 'Click to advance to the immediate next stage'
                             : `Locked: Complete Stage ${currentStage + 1} first`;

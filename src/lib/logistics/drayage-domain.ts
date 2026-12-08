@@ -177,6 +177,8 @@ export interface DrayageContainer {
   cpipInspection: boolean;
   mercInspection: boolean;
   boxcareInspection: boolean;
+  /** Optional L2 POD stage: when true, the empty must not leave the ramp until a POD is captured. Default false. */
+  podRequired: boolean;
   linkedTrailerPlate: string | null;
   demurrage: DrayageDemurrageInfo;
   pcsTokenNumber?: string | null;
@@ -243,6 +245,10 @@ export interface DrayageJob {
   cpipInspection: boolean;
   mercInspection: boolean;
   boxcareInspection: boolean;
+  /** Optional L2 POD stage flag (copied from the container / L1 job). Default false. */
+  podRequired: boolean;
+  /** Resolved POD stage state: NOT_REQUIRED (no flag), PENDING (flagged, not captured), CAPTURED. */
+  podStatus?: DrayagePodStatus;
   currentLat: number | null;
   currentLng: number | null;
   notes: string | null;
@@ -762,6 +768,8 @@ const MAJOR_OPERATIONAL_MILESTONE_STATUSES = new Set([
   'INSPECTION_CLEARED',
   'INSPECTION_REPORTED',
   'INSPECTION_SKIPPED',
+  'AWAITING_POD',
+  'POD_SKIPPED',
   'PHOTO_UPLOADED',
   'EN_ROUTE_WAREHOUSE',
   'EN_ROUTE_TERMINAL',
@@ -1038,7 +1046,7 @@ export function resolveOperationalMilestoneLocation(args: {
   let stageLng = tLng;
 
   if (isL2) {
-    if (['ACCEPTED', 'CONTAINER_PICKED', 'TRAILER_ATTACHED'].includes(cleanStatus)) {
+    if (['ACCEPTED', 'CONTAINER_PICKED', 'TRAILER_ATTACHED', 'AWAITING_POD'].includes(cleanStatus)) {
       stageFacility = warehouseName;
       stageLat = wLat;
       stageLng = wLng;
@@ -2106,6 +2114,11 @@ export async function getDrayageWorkspaceData(db: DrayageDbClient, tenantId: str
     cpipInspection: Boolean(r.cpip_inspection),
     mercInspection: Boolean(r.merc_inspection),
     boxcareInspection: Boolean(r.boxcare_inspection),
+    podRequired: Boolean(r.pod_required),
+    podStatus: resolveDrayagePodStatus({
+      podRequired: Boolean(r.pod_required),
+      podSignedAt: r.pod_signed_at ? String(r.pod_signed_at) : null,
+    }),
     currentLat: r.current_lat != null ? Number(r.current_lat) : null,
     currentLng: r.current_lng != null ? Number(r.current_lng) : null,
     notes: r.notes ? String(r.notes) : null,
@@ -2214,6 +2227,7 @@ export async function getDrayageWorkspaceData(db: DrayageDbClient, tenantId: str
       cpipInspection: Boolean(r.cpip_inspection),
       mercInspection: Boolean(r.merc_inspection),
       boxcareInspection: Boolean(r.boxcare_inspection),
+      podRequired: Boolean(r.pod_required),
       linkedTrailerPlate: r.linked_trailer_plate ? String(r.linked_trailer_plate) : null,
       demurrage,
       pcsTokenNumber: r.pcs_token_number ? String(r.pcs_token_number) : null,
@@ -2604,6 +2618,7 @@ export async function getDrayageWorkspaceData(db: DrayageDbClient, tenantId: str
     'CONTAINER_PICKED',
     'TRAILER_ATTACHED',
     'UNDER_INSPECTION',
+    'AWAITING_POD',
     'EN_ROUTE_WAREHOUSE',
     'EN_ROUTE_TERMINAL',
     'IN_TRANSIT',
@@ -3185,6 +3200,10 @@ export async function getDrayageWorkspaceData(db: DrayageDbClient, tenantId: str
                 rateAmountAed: 950,
                 driverAllowanceAed: 120,
                 notes: `Auto-generated L2 Empty Container Return from ${l1InMem.jobCode}`,
+                podPhotoUrl: null,
+                podSignatureName: null,
+                podSignedAt: null,
+                podStatus: resolveDrayagePodStatus({ podRequired: l1InMem.podRequired, podSignedAt: null }),
                 createdAt: new Date().toISOString(),
                 updatedAt: new Date().toISOString(),
               });
@@ -3870,6 +3889,7 @@ export interface CreateDrayageJobBatchInput {
     cpipInspection?: boolean;
     mercInspection?: boolean;
     boxcareInspection?: boolean;
+    podRequired?: boolean;
   }>;
 }
 
@@ -4068,6 +4088,21 @@ export async function createDrayageJobsBatch(db: DrayageDbClient, input: CreateD
       input.notes ?? null,
     );
 
+    // Optional L2 POD stage flag (separate write keeps the positional INSERTs above untouched)
+    const itemPodRequired = Boolean(item.podRequired);
+    await db.$executeRawUnsafe(
+      `UPDATE logistics_drayage_containers SET pod_required = $3 WHERE id = $1 AND tenant_id = $2`,
+      containerId,
+      input.tenantId,
+      itemPodRequired,
+    );
+    await db.$executeRawUnsafe(
+      `UPDATE logistics_drayage_jobs SET pod_required = $3 WHERE id = $1 AND tenant_id = $2`,
+      jobId,
+      input.tenantId,
+      itemPodRequired,
+    );
+
     createdJobs.push(jobCode);
   }
 
@@ -4100,6 +4135,7 @@ export interface UpdateDrayageJobInput {
   cpipInspection?: boolean;
   mercInspection?: boolean;
   boxcareInspection?: boolean;
+  podRequired?: boolean;
   notes?: string | null;
   actor?: string;
 }
@@ -4426,6 +4462,38 @@ export async function updateDrayageJobDetails(
       nextBoxcareInspection,
       nextHasInspectionHold ? nextInspectionStatus : 'CLEARED',
     ).catch(() => {});
+  }
+
+  // 3b. Optional L2 POD stage flag: applies to this job, its paired L1/L2 job and the container
+  if (input.podRequired !== undefined) {
+    const nextPodRequired = Boolean(input.podRequired);
+    if (nextPodRequired !== Boolean(job.pod_required)) {
+      changes.push(`POD Required: ${nextPodRequired ? 'Yes' : 'No'}`);
+    }
+    await db.$executeRawUnsafe(
+      `UPDATE logistics_drayage_jobs
+          SET pod_required = $3,
+              updated_at = NOW()
+        WHERE tenant_id = $1
+          AND (id = $2 OR parent_job_id = $2 OR ($4::text IS NOT NULL AND id = $4::text))`,
+      input.tenantId,
+      input.jobId,
+      nextPodRequired,
+      parentJobId,
+    );
+    if (containerId || nextContainerNumber) {
+      await db.$executeRawUnsafe(
+        `UPDATE logistics_drayage_containers
+            SET pod_required = $4,
+                updated_at = NOW()
+          WHERE tenant_id = $1
+            AND ((id = $2 AND $2 IS NOT NULL) OR UPPER(container_number) = UPPER($3))`,
+        input.tenantId,
+        containerId,
+        nextContainerNumber,
+        nextPodRequired,
+      );
+    }
   }
 
   // 4. Sync trailer linked_container_number if container number changed
@@ -4863,7 +4931,7 @@ export function resolveDrayageInspectionStatus(input: DrayageInspectionStateInpu
       const isL2 = phaseStr === 'L2' || codeStr.includes('-L2');
       const detached = Boolean(input.trailerDetached ?? input.trailer_detached);
       const stage = getDrayageOperationalStageIndex(statusStr, detached, isL2);
-      const postInspectionStage = isL2 ? 5 : 4;
+      const postInspectionStage = isL2 ? DRAYAGE_L2_STAGE.DROPPED : 4;
       if (stage >= postInspectionStage) {
         return 'CLEARED';
       }
@@ -4894,6 +4962,37 @@ export function doesDrayageJobRequireInspection(input: DrayageInspectionStateInp
   return hasAnyDrayageInspectionFlag(input) || ['HOLD_PENDING', 'INSPECTION_BOOKED', 'REJECTED'].includes(resolved);
 }
 
+/** L2 (empty return) operational stage numbers. Stages 2 and 5 are optional (flag-driven). */
+export const DRAYAGE_L2_STAGE = {
+  PENDING: 0,
+  CONTAINER_PICKED: 1,
+  AWAITING_POD: 2,
+  EN_ROUTE_TERMINAL: 3,
+  AT_PORT: 4,
+  UNDER_INSPECTION: 5,
+  DROPPED: 6,
+} as const;
+
+export type DrayagePodStatus = 'NOT_REQUIRED' | 'PENDING' | 'CAPTURED';
+
+export interface DrayagePodStateInput {
+  podRequired?: boolean | null;
+  pod_required?: unknown;
+  podSignedAt?: string | null;
+  pod_signed_at?: unknown;
+}
+
+/** POD is opt-in: only containers/jobs explicitly flagged `pod_required` get the L2 Awaiting POD stage. */
+export function isDrayagePodRequired(input: DrayagePodStateInput | null | undefined): boolean {
+  if (!input) return false;
+  return Boolean(input.podRequired || input.pod_required);
+}
+
+export function resolveDrayagePodStatus(input: DrayagePodStateInput | null | undefined): DrayagePodStatus {
+  if (!isDrayagePodRequired(input)) return 'NOT_REQUIRED';
+  return input?.podSignedAt || input?.pod_signed_at ? 'CAPTURED' : 'PENDING';
+}
+
 export function getDrayageOperationalStageIndex(
   status: string,
   trailerDetached?: boolean,
@@ -4901,17 +5000,22 @@ export function getDrayageOperationalStageIndex(
 ): number {
   const s = (status || '').toUpperCase();
   if (isL2) {
+    // L2 stages: 1 Container Picked (ramp) → 2 Awaiting POD (optional) → 3 En Route Terminal
+    //            → 4 Arrived at Port → 5 Under Inspection (optional) → 6 Container Dropped
     if (['EMPTY_DEPOSITED', 'CONTAINER_DROPPED', 'CONTAINER_DELIVERED', 'COMPLETED', 'STREET_TURNED'].includes(s)) {
-      return 5;
+      return DRAYAGE_L2_STAGE.DROPPED;
     }
     if (s === 'UNDER_INSPECTION') {
-      return 4;
+      return DRAYAGE_L2_STAGE.UNDER_INSPECTION;
     }
     if (['AT_PORT', 'ARRIVED_AT_PORT', 'EMPTY_AT_PORT'].includes(s)) {
-      return 3;
+      return DRAYAGE_L2_STAGE.AT_PORT;
     }
     if (['IN_TRANSIT', 'EN_ROUTE_TERMINAL', 'EN_ROUTE_WAREHOUSE'].includes(s)) {
-      return 2;
+      return DRAYAGE_L2_STAGE.EN_ROUTE_TERMINAL;
+    }
+    if (s === 'AWAITING_POD') {
+      return DRAYAGE_L2_STAGE.AWAITING_POD;
     }
     if (['LOADED', 'CONTAINER_PICKED', 'TRAILER_ATTACHED'].includes(s)) {
       return 1;
@@ -4996,7 +5100,7 @@ export async function updateDrayageJobExecutionStatus(
         WHERE job_id = $1 AND tenant_id = $2
           AND status NOT IN (
             'CONTAINER_DETACHED', 'TRAILER_DETACHED', 'REASSIGN_TRAILER_DETACHED',
-            'READY_FOR_PICKUP', 'PHOTO_UPLOADED', 'INSPECTION_SKIPPED',
+            'READY_FOR_PICKUP', 'PHOTO_UPLOADED', 'INSPECTION_SKIPPED', 'POD_SKIPPED',
             'INSPECTION_REPORTED', 'TRAILER_ATTACHED', 'ACCEPTED',
             'RE-ASSIGNED', 'ASSIGNED', 'L2_ACTIVATED', 'ETC_EXTENDED',
             'GPS_BREADCRUMB', 'EPOD_SIGNED', 'POD_SIGNED', 'EPOD_CAPTURED',
@@ -5045,7 +5149,32 @@ export async function updateDrayageJobExecutionStatus(
   const isGreenChannelInspectionBypass =
     !jobRequiresInspection &&
     ((!isL2Job && currentStage === 2 && targetStage === 4) ||
-      (isL2Job && currentStage === 3 && targetStage === 5));
+      (isL2Job &&
+        currentStage === DRAYAGE_L2_STAGE.AT_PORT &&
+        targetStage === DRAYAGE_L2_STAGE.DROPPED));
+  // POD stage (L2 only, optional): flagged → must capture a POD before leaving the ramp;
+  // not flagged → Container Picked may jump straight to En Route Terminal.
+  const jobRequiresPod = isL2Job && isDrayagePodRequired(job);
+  const podCaptured = Boolean(job.pod_signed_at);
+  const isNoPodBypass =
+    isL2Job &&
+    !jobRequiresPod &&
+    currentStage === DRAYAGE_L2_STAGE.CONTAINER_PICKED &&
+    targetStage === DRAYAGE_L2_STAGE.EN_ROUTE_TERMINAL;
+
+  if (
+    jobRequiresPod &&
+    !podCaptured &&
+    !args.operatorOverride &&
+    currentStage <= DRAYAGE_L2_STAGE.AWAITING_POD &&
+    targetStage > DRAYAGE_L2_STAGE.AWAITING_POD &&
+    args.status !== currentStatus &&
+    !isReassignTransition
+  ) {
+    throw new Error(
+      `POD required: container ${String(job.container_number || '')} is flagged for Proof of Delivery. Capture the POD at the ramp (Awaiting POD) before moving to ${args.status}.`,
+    );
+  }
 
   if (args.status !== currentStatus && !isReassignTransition && !args.operatorOverride) {
     if (currentStage >= 1 && targetStage >= 1) {
@@ -5055,7 +5184,12 @@ export async function updateDrayageJobExecutionStatus(
         );
       }
       const isDispatchConsole = !args.actor || args.actor === 'Dispatch Console';
-      if (isDispatchConsole && targetStage > currentStage + 1 && !isGreenChannelInspectionBypass) {
+      if (
+        isDispatchConsole &&
+        targetStage > currentStage + 1 &&
+        !isGreenChannelInspectionBypass &&
+        !isNoPodBypass
+      ) {
         throw new Error(
           `Sequential stage progression required: cannot skip from Stage ${currentStage} (${currentStatus}) directly to Stage ${targetStage} (${args.status}).`,
         );
@@ -5220,7 +5354,7 @@ export async function updateDrayageJobExecutionStatus(
   }
 
   const isExitingInspectionStage =
-    currentStatusUpper === 'UNDER_INSPECTION' && targetStage >= (isL2Job ? 5 : 4);
+    currentStatusUpper === 'UNDER_INSPECTION' && targetStage >= (isL2Job ? DRAYAGE_L2_STAGE.DROPPED : 4);
 
   await db.$executeRawUnsafe(
     `UPDATE logistics_drayage_jobs
@@ -5406,6 +5540,25 @@ export async function updateDrayageJobExecutionStatus(
       args.jobId,
       String(job.job_code),
       skipDetails,
+      logActor,
+    );
+  }
+
+  if (isNoPodBypass && currentStatusUpper !== 'AWAITING_POD') {
+    const podSkipDetails = [
+      capturedLocation ? `[LOC:${capturedLocation}]` : '',
+      'POD not required for this container; Awaiting POD bypassed',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    await db.$executeRawUnsafe(
+      `INSERT INTO logistics_drayage_status_logs (id, tenant_id, job_id, job_code, status, notes, actor)
+       VALUES ($1, $2, $3, $4, 'POD_SKIPPED', $5, $6)`,
+      `log-${crypto.randomUUID().slice(0, 12)}`,
+      args.tenantId,
+      args.jobId,
+      String(job.job_code),
+      podSkipDetails,
       logActor,
     );
   }
@@ -6689,6 +6842,20 @@ export async function activateL2EmptyReturnJob(
     targetReturnTerminalName !== String(l1.terminal_name)
       ? `Auto-generated L2 Empty Container Return from ${l1.job_code} (Return Terminal Redirected: ${l1.terminal_name} → ${targetReturnTerminalName})`
       : `Auto-generated L2 Empty Container Return from ${l1.job_code}`,
+  );
+
+  // Optional L2 POD stage: inherit the flag from the L1 job or its container (default: not required)
+  await db.$executeRawUnsafe(
+    `UPDATE logistics_drayage_jobs
+        SET pod_required = $3::boolean OR COALESCE(
+              (SELECT c.pod_required FROM logistics_drayage_containers c
+                WHERE c.tenant_id = $2 AND c.id = $4::text LIMIT 1),
+              false)
+      WHERE id = $1 AND tenant_id = $2`,
+    l2Id,
+    args.tenantId,
+    Boolean(l1.pod_required),
+    l1.container_id ? String(l1.container_id) : null,
   );
 
   await db
