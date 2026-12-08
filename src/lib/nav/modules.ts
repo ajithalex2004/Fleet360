@@ -509,6 +509,7 @@ export const MODULES: ModuleDef[] = [
       { label: 'Technicians & Teams', href: '/service-tickets/technicians', icon: Users },
       { label: 'Inventory & Van Stock', href: '/service-tickets/inventory', icon: Package },
       { label: 'AMC & Warranties', href: '/service-tickets/contracts', icon: ShieldCheck },
+      { label: 'Entities / Sites', href: '/service-tickets/sites', icon: MapPin },
       { label: 'Service Catalog & SLA', href: '/service-tickets/catalog', icon: ListTree },
       { label: 'SLA Matrix', href: '/service-tickets/sla', icon: Clock },
       { label: 'SLA Calendars & Webhooks', href: '/service-tickets/sla/config', icon: Bell },
@@ -725,6 +726,7 @@ export const MODULES: ModuleDef[] = [
     icon: Building2,
     subPages: [
       { label: 'Customers',       href: '/customer-mgmt',           icon: Users },
+      { label: 'Entities / Sites', href: '/customer-mgmt/sites',    icon: MapPin },
       { label: 'Hierarchy setup', href: '/customer-mgmt/hierarchy', icon: Network },
       { label: 'Customer Portal access', href: '/customer-mgmt/portal-access', icon: KeyRound },
       { label: 'Transport Services catalogue', href: '/customer-mgmt/transport-catalog', icon: Truck },

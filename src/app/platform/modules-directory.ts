@@ -512,6 +512,7 @@ export const PLATFORM_DIRECTORY: ReadonlyArray<PlatformModuleEntry> = [
     metrics: [{ label: 'Structure', value: '3-Tier' }],
     actions: [
       { label: 'Open Customer CRM', href: '/customer-mgmt' },
+      { label: 'Entities / Sites', href: '/customer-mgmt/sites' },
       { label: 'Portal Access', href: '/customer-mgmt/portal-access' },
       { label: 'Transport Catalogue', href: '/customer-mgmt/transport-catalog' },
     ],

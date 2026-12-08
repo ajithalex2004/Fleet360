@@ -37,7 +37,7 @@ Do not edit by hand: run `UPDATE_AUTHZ_MATRIX=1 npx vitest run tests/unit/authz-
 | `customer` | 3 | self | self |
 | `customer-hierarchy` | 2 | module `customer-mgmt` | module `customer-mgmt` |
 | `customer-portal` | 17 | external | external |
-| `customers` | 4 | module `customer-mgmt` | module `customer-mgmt` |
+| `customers` | 6 | module `customer-mgmt` | module `customer-mgmt` |
 | `customers/portal-access` | 1 | module `customer-mgmt` | tenant-admin |
 | `customers/portal-users` | 1 | module `customer-mgmt` | tenant-admin |
 | `customers/rental-links` | 1 | module `customer-mgmt` | tenant-admin |
@@ -97,7 +97,7 @@ Do not edit by hand: run `UPDATE_AUTHZ_MATRIX=1 npx vitest run tests/unit/authz-
 | `search` | 1 | self | self |
 | `service` | 0 | module `maintenance` | module `maintenance` |
 | `service-requests` | 2 | module `service-tickets` | module `service-tickets` |
-| `service-tickets` | 66 | module `service-tickets` | module `service-tickets` |
+| `service-tickets` | 68 | module `service-tickets` | module `service-tickets` |
 | `service-tickets/catalog` | 1 | module `service-tickets` | tenant-admin |
 | `service-tickets/email-ingest` | 1 | external | external |
 | `service-tickets/iot-ingest` | 1 | external | external |
