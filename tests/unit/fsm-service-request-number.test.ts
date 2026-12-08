@@ -55,8 +55,9 @@ describe('FSM service request numbers (FSM-SRQ-YYMM-001)', () => {
     expect(await nextServiceRequestNumber(tx as never, 'tenant-1', now)).toBe('FSM-SRQ-2612-002');
   });
 
-  it('uses the customer code, cleaned, or falls back to part of the customer id', () => {
-    expect(customerCodeOf({ id: 'x', customer_code: ' c-0012 ' })).toBe('C0012');
+  it('preserves hyphen separators in customer_code and falls back to part of the customer id when unset', () => {
+    expect(customerCodeOf({ id: 'x', customer_code: ' EXL-CORP-BRJ-27001 ' })).toBe('EXL-CORP-BRJ-27001');
+    expect(customerCodeOf({ id: 'x', customer_code: ' c-0012 ' })).toBe('C-0012');
     expect(customerCodeOf({ id: '3f2a9c1e-77aa-4bcd-9e0f-112233445566', customer_code: null })).toBe('C3F2A9C');
   });
 
