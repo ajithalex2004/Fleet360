@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import { VehicleRef } from '@/components/ui/EntityRef';
 import {
   X,
@@ -15,12 +16,11 @@ import {
   CheckCircle2,
   Building2,
 } from 'lucide-react';
-import {
-  TICKET_DEPARTMENTS,
-  type TicketDepartment,
-  type TicketDepartmentDef,
-  type TicketPriority,
-  type ServiceTicket,
+import type {
+  TicketDepartment,
+  TicketDepartmentDef,
+  TicketPriority,
+  ServiceTicket,
 } from '@/types/service-tickets';
 
 interface ForwardTicketModalProps {
@@ -86,20 +86,16 @@ const TONE_BADGES: Record<string, { bg: string; text: string; border: string }> 
   gold: { bg: 'bg-yellow-500/20', text: 'text-yellow-300', border: 'border-yellow-500/40' },
 };
 
-/** Sensible default target: an FM team for Facilities tickets, else Workshop. */
+/** Sensible default target: first configured tenant department. */
 function defaultTarget(ticket: ServiceTicket | null, departments: TicketDepartmentDef[]): TicketDepartment {
   const current = ticket?.assignedDepartment || 'OPERATIONS_TRIAGE';
-  if (current !== 'OPERATIONS_TRIAGE') return current;
+  if (current !== 'OPERATIONS_TRIAGE' && departments.some((d) => d.key === current)) return current;
   const keys = departments.map((d) => d.key);
-  if (ticket?.ticketType?.startsWith('FM_')) {
-    const fm = keys.find((k) => k.startsWith('FM_'));
-    if (fm) return fm;
-  }
-  return keys.includes('WORKSHOP_MAINTENANCE') ? 'WORKSHOP_MAINTENANCE' : (keys.find((k) => k !== 'OPERATIONS_TRIAGE') ?? 'OPERATIONS_TRIAGE');
+  return keys.find((k) => k !== 'OPERATIONS_TRIAGE') ?? keys[0] ?? '';
 }
 
 export function ForwardTicketModal({
-  departments = TICKET_DEPARTMENTS,
+  departments = [],
   ticket,
   isOpen,
   onClose,
@@ -202,7 +198,8 @@ export function ForwardTicketModal({
                 badgeFor(currentDept).border
               }`}
             >
-              {departments.find((d) => d.key === currentDept)?.label || currentDept}
+              {departments.find((d) => d.key === currentDept)?.label ||
+                (currentDept === 'OPERATIONS_TRIAGE' ? 'Pending Triage' : currentDept)}
             </span>
           </div>
         </div>
@@ -218,9 +215,30 @@ export function ForwardTicketModal({
 
           {/* Department Selection */}
           <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-2">
-              Target Department <span className="text-rose-400">*</span>
-            </label>
+            <div className="flex items-center justify-between mb-2">
+              <label className="block text-xs font-semibold text-slate-300">
+                Target Department <span className="text-rose-400">*</span>
+              </label>
+              <Link
+                href="/admin/departments"
+                className="text-[11px] font-medium text-violet-400 hover:underline"
+              >
+                Manage departments
+              </Link>
+            </div>
+            {departments.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-white/15 bg-slate-800/40 p-4 text-xs text-slate-300">
+                No departments configured for this tenant yet. Add your company departments under{' '}
+                <Link href="/admin/departments" className="text-violet-400 underline font-semibold">
+                  Admin › Departments
+                </Link>{' '}
+                or{' '}
+                <Link href="/admin/hierarchy" className="text-violet-400 underline font-semibold">
+                  Admin › Region, Department &amp; Section
+                </Link>
+                .
+              </div>
+            ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {departments.map((dept) => {
                 const Icon = DEPT_ICONS[dept.key] ?? Building2;
@@ -268,6 +286,7 @@ export function ForwardTicketModal({
                 );
               })}
             </div>
+            )}
           </div>
 
           {/* Priority & Assignee Grid */}
@@ -328,7 +347,7 @@ export function ForwardTicketModal({
             </button>
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || departments.length === 0 || !selectedDept}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-violet-600 to-purple-600 hover:from-violet-500 hover:to-purple-500 text-xs font-bold text-white shadow-lg shadow-violet-500/20 disabled:opacity-50 transition-all"
             >
               <Send className="w-3.5 h-3.5" />

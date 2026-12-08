@@ -20,7 +20,7 @@ import Link from 'next/link';
 import { Headphones, Plus, AlertCircle, Clock, ChevronRight, Star, Send, Inbox, ExternalLink, ListTree, Users, Calendar, Smartphone, ShieldCheck, BarChart3, FileSpreadsheet, ClipboardCheck, MapPin } from 'lucide-react';
 import { PageHeader } from '@/components/ui/page-theme';
 import SmartDataGrid, { type SmartDataGridColumn, type KpiTile, type BulkAction } from '@/components/ui/SmartDataGrid';
-import { TICKET_DEPARTMENTS, TICKET_PRIORITIES } from '@/types/service-tickets';
+import { TICKET_PRIORITIES } from '@/types/service-tickets';
 import type { TicketType, ServiceTicket, TenantTicketTypeAccess, FormFieldDef, TicketDepartment, TicketDepartmentDef, TicketPriority } from '@/types/service-tickets';
 import type { ServiceTone } from '@/types/service-config';
 import { getServiceIcon } from '@/lib/service-tickets/icons';
@@ -145,7 +145,7 @@ export default function ServiceTicketsHome() {
   const [typeConfigByType, setTypeConfigByType] = useState<TypeConfigByType>({});
   /** Names of deleted types, so older tickets keep a readable label. */
   const [archivedTypeNames, setArchivedTypeNames] = useState<Record<string, string>>({});
-  const [departments, setDepartments] = useState<TicketDepartmentDef[]>(TICKET_DEPARTMENTS);
+  const [departments, setDepartments] = useState<TicketDepartmentDef[]>([]);
   const [vehicles, setVehicles]       = useState<VehiclePickerOption[]>([]);
   const [tickets, setTickets]         = useState<ServiceTicket[]>([]);
   const [loading, setLoading]         = useState(true);
@@ -203,7 +203,7 @@ export default function ServiceTicketsHome() {
         setFormFieldsByType(data.formFields ?? {});
         setTypeConfigByType(data.typeConfig ?? {});
         setArchivedTypeNames(data.archivedTypeNames ?? {});
-        if (Array.isArray(data.departments) && data.departments.length > 0) setDepartments(data.departments);
+        if (Array.isArray(data.departments)) setDepartments(data.departments);
       });
       const loadVehicles = fetch(`/api/vehicles`).then(async (res) => {
         if (!res.ok) return;
@@ -674,6 +674,10 @@ export default function ServiceTicketsHome() {
           onChange={(v) => setActiveDepartment(v as TicketDepartment | 'ALL')}
           options={[
             { value: 'ALL', label: `All departments (${countByDept.ALL ?? 0})` },
+            ...(((countByDept.OPERATIONS_TRIAGE ?? 0) > 0 || activeDepartment === 'OPERATIONS_TRIAGE') &&
+            !departments.some((d) => d.key === 'OPERATIONS_TRIAGE')
+              ? [{ value: 'OPERATIONS_TRIAGE', label: `Pending triage (${countByDept.OPERATIONS_TRIAGE ?? 0})` }]
+              : []),
             ...departments.map((d) => ({ value: d.key, label: `${d.label} (${countByDept[d.key] ?? 0})` })),
           ]}
         />
@@ -929,5 +933,5 @@ function departmentBadge(dept: string, def?: TicketDepartmentDef) {
   if (def && (!builtIn || !def.isSystem || def.shortLabel !== builtIn.label)) {
     return { ...(builtIn ?? DEPT_TONE_STYLE[def.tone] ?? DEPT_TONE_STYLE.slate), label: def.shortLabel || def.label };
   }
-  return builtIn || DEPT_BADGE_STYLE.OPERATIONS_TRIAGE;
+  return builtIn || { ...DEPT_TONE_STYLE.slate, label: dept };
 }

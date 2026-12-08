@@ -52,7 +52,7 @@ import {
   type FsmUserScope,
   type ShiftEntryType,
 } from '@/lib/service-tickets/workforce';
-import { TICKET_DEPARTMENTS, type TicketDepartmentDef } from '@/types/service-tickets';
+import type { TicketDepartmentDef } from '@/types/service-tickets';
 
 type TabKey = 'technicians' | 'teams' | 'territories' | 'rbac';
 
@@ -82,7 +82,7 @@ export default function FsmWorkforcePage() {
   const [teams, setTeams] = useState<FsmTeam[]>([]);
   const [territories, setTerritories] = useState<FsmTerritory[]>([]);
   const [scopes, setScopes] = useState<FsmUserScope[]>([]);
-  const [departments, setDepartments] = useState<TicketDepartmentDef[]>(TICKET_DEPARTMENTS);
+  const [departments, setDepartments] = useState<TicketDepartmentDef[]>([]);
   const [tenantUsers, setTenantUsers] = useState<TenantUserOption[]>([]);
 
   const [search, setSearch] = useState('');
@@ -120,9 +120,7 @@ export default function FsmWorkforcePage() {
       setTeams(Array.isArray(tmData.teams) ? tmData.teams : []);
       setTerritories(Array.isArray(trData.territories) ? trData.territories : []);
       setScopes(Array.isArray(rbacData.scopes) ? rbacData.scopes : []);
-      if (Array.isArray(fieldsData.departments) && fieldsData.departments.length > 0) {
-        setDepartments(fieldsData.departments);
-      }
+      setDepartments(Array.isArray(fieldsData.departments) ? fieldsData.departments : []);
 
       if (usersRes && usersRes.ok) {
         const uData = await usersRes.json().catch(() => []);
@@ -159,10 +157,27 @@ export default function FsmWorkforcePage() {
     };
   }, [technicians, teams, territories]);
 
+  const deptLabelOf = useCallback(
+    (rawKey: string) => {
+      const hit = departments.find(
+        (d) => d.key === rawKey || d.label.toLowerCase() === rawKey.toLowerCase(),
+      );
+      return hit?.label ?? rawKey;
+    },
+    [departments],
+  );
+
   const filteredTechs = useMemo(() => {
     const q = search.trim().toLowerCase();
+    const selectedDept = deptFilter !== 'ALL' ? departments.find((d) => d.key === deptFilter) : null;
     return technicians.filter((t) => {
-      if (deptFilter !== 'ALL' && t.primaryDepartment !== deptFilter) return false;
+      if (deptFilter !== 'ALL') {
+        const matchesKey = t.primaryDepartment === deptFilter;
+        const matchesLabel = Boolean(
+          selectedDept && t.primaryDepartment.toLowerCase() === selectedDept.label.toLowerCase(),
+        );
+        if (!matchesKey && !matchesLabel) return false;
+      }
       if (availFilter !== 'ALL' && t.availabilityStatus !== availFilter) return false;
       if (!q) return true;
       return (
@@ -173,7 +188,7 @@ export default function FsmWorkforcePage() {
         t.territories.some((tr) => tr.territoryName.toLowerCase().includes(q))
       );
     });
-  }, [technicians, search, deptFilter, availFilter]);
+  }, [technicians, search, deptFilter, availFilter, departments]);
 
   const quickAvailability = async (tech: FsmTechnician, nextStatus: AvailabilityStatus) => {
     const res = await fetch(`/api/service-tickets/technicians/${tech.id}`, {
@@ -395,7 +410,7 @@ export default function FsmWorkforcePage() {
                           )}
                         </div>
                         <p className="text-xs text-[var(--text-muted)]">
-                          {tech.email}{tech.mobile ? ` · ${tech.mobile}` : ''} · {tech.primaryDepartment}
+                          {tech.email}{tech.mobile ? ` · ${tech.mobile}` : ''} · {deptLabelOf(tech.primaryDepartment)}
                         </p>
                       </div>
 
@@ -531,7 +546,7 @@ export default function FsmWorkforcePage() {
                         <span className="text-[10px] font-mono text-[var(--text-faint)]">{tm.code}</span>
                       </div>
                       <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                        {tm.departmentKey}{tm.territoryName ? ` · ${tm.territoryName}` : ''}
+                        {deptLabelOf(tm.departmentKey)}{tm.territoryName ? ` · ${tm.territoryName}` : ''}
                       </p>
                     </div>
                     <div className="flex items-center gap-1">
@@ -751,7 +766,9 @@ function TechnicianEditorModal({
   const [email, setEmail] = useState(initial?.email ?? '');
   const [mobile, setMobile] = useState(initial?.mobile ?? '');
   const [userId, setUserId] = useState(initial?.userId ?? '');
-  const [primaryDepartment, setPrimaryDepartment] = useState(initial?.primaryDepartment ?? (departments[1]?.key || 'OPERATIONS_TRIAGE'));
+  const [primaryDepartment, setPrimaryDepartment] = useState(
+    initial?.primaryDepartment ?? (departments[0]?.key || 'GENERAL'),
+  );
   const [employmentType, setEmploymentType] = useState<EmploymentType>(initial?.employmentType ?? 'INTERNAL');
   const [hourlyCostRate, setHourlyCostRate] = useState(String(initial?.hourlyCostRate ?? 0));
   const [hourlyBillableRate, setHourlyBillableRate] = useState(String(initial?.hourlyBillableRate ?? 0));
@@ -874,10 +891,25 @@ function TechnicianEditorModal({
               className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-sm text-[var(--text-main)]" />
           </label>
           <label className="space-y-1">
-            <span className="font-semibold uppercase text-[var(--text-muted)]">Primary Department</span>
+            <span className="flex items-center justify-between gap-2">
+              <span className="font-semibold uppercase text-[var(--text-muted)]">Primary Department</span>
+              <Link
+                href="/admin/departments"
+                className="text-[11px] font-medium text-violet-600 dark:text-violet-300 hover:underline"
+              >
+                Manage
+              </Link>
+            </span>
             <select value={primaryDepartment} onChange={(e) => setPrimaryDepartment(e.target.value)}
               className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-sm text-[var(--text-main)]">
-              {departments.map((d) => <option key={d.key} value={d.key}>{d.label}</option>)}
+              {initial?.primaryDepartment && !departments.some((d) => d.key === initial.primaryDepartment) && (
+                <option value={initial.primaryDepartment}>{initial.primaryDepartment} (current)</option>
+              )}
+              {departments.length === 0 ? (
+                <option value="GENERAL">General (configure in Admin › Departments)</option>
+              ) : (
+                departments.map((d) => <option key={d.key} value={d.key}>{d.label}</option>)
+              )}
             </select>
           </label>
           <label className="space-y-1">
@@ -1168,7 +1200,9 @@ function TeamEditorModal({
 }) {
   const [name, setName] = useState(initial?.name ?? '');
   const [code, setCode] = useState(initial?.code ?? '');
-  const [departmentKey, setDepartmentKey] = useState(initial?.departmentKey ?? (departments[1]?.key || 'OPERATIONS_TRIAGE'));
+  const [departmentKey, setDepartmentKey] = useState(
+    initial?.departmentKey ?? (departments[0]?.key || 'GENERAL'),
+  );
   const [territoryId, setTerritoryId] = useState(initial?.territoryId ?? '');
   const [leadTechnicianId, setLeadTechnicianId] = useState(initial?.leadTechnicianId ?? '');
   const [memberIds, setMemberIds] = useState<string[]>(initial?.members.map((m) => m.technicianId) ?? []);
@@ -1227,10 +1261,25 @@ function TeamEditorModal({
               className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-sm font-mono uppercase text-[var(--text-main)] disabled:opacity-60" />
           </label>
           <label className="space-y-1">
-            <span className="font-semibold uppercase text-[var(--text-muted)]">Department</span>
+            <span className="flex items-center justify-between gap-2">
+              <span className="font-semibold uppercase text-[var(--text-muted)]">Department</span>
+              <Link
+                href="/admin/departments"
+                className="text-[11px] font-medium text-violet-600 dark:text-violet-300 hover:underline"
+              >
+                Manage
+              </Link>
+            </span>
             <select value={departmentKey} onChange={(e) => setDepartmentKey(e.target.value)}
               className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-sm text-[var(--text-main)]">
-              {departments.map((d) => <option key={d.key} value={d.key}>{d.label}</option>)}
+              {initial?.departmentKey && !departments.some((d) => d.key === initial.departmentKey) && (
+                <option value={initial.departmentKey}>{initial.departmentKey} (current)</option>
+              )}
+              {departments.length === 0 ? (
+                <option value="GENERAL">General (configure in Admin › Departments)</option>
+              ) : (
+                departments.map((d) => <option key={d.key} value={d.key}>{d.label}</option>)
+              )}
             </select>
           </label>
           <label className="space-y-1">
