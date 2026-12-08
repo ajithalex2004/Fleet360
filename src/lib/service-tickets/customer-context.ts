@@ -39,9 +39,12 @@ export function isEntitlementType(v: unknown): v is EntitlementType {
   return ENTITLEMENT_TYPES.some((e) => e.value === v);
 }
 
-/** The customer's code for request numbers; falls back to part of its id. */
+/**
+ * The customer's display code (preserving hyphen/separator characters such as
+ * `EXL-CORP-BRJ-27001`); falls back to part of its id when unset.
+ */
 export function customerCodeOf(c: { customer_code?: string | null; id: string }): string {
-  const code = (c.customer_code ?? '').trim().toUpperCase().replace(/[^A-Z0-9]+/g, '');
+  const code = (c.customer_code ?? '').trim().toUpperCase().replace(/[^A-Z0-9._/-]+/g, '');
   return code || `C${c.id.replace(/-/g, '').slice(0, 6).toUpperCase()}`;
 }
 
