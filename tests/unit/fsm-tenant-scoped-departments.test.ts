@@ -103,5 +103,8 @@ describe('FSM Tenant-Scoped Departments (Admin › Departments + Hierarchy)', ()
 
     const forwardModal = read('src/app/(app)/service-tickets/components/forward-ticket-modal.tsx');
     expect(forwardModal).not.toContain('TICKET_DEPARTMENTS');
+
+    const dispatchPage = read('src/app/(app)/service-tickets/dispatch/page.tsx');
+    expect(dispatchPage).not.toContain('[{t.priority}]');
   });
 });
