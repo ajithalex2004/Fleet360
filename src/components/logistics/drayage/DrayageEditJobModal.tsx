@@ -659,10 +659,17 @@ export function DrayageEditJobModal({
                 />
                 <span className="font-medium text-[var(--text-main)]">Boxcare Seal Audit</span>
               </label>
+            </div>
 
+            {/* Proof of Delivery — separate from the regulatory inspection flags */}
+            <div className="space-y-1.5 pt-1">
+              <div className="text-[11px] font-semibold text-[var(--text-muted)] flex items-center gap-1.5">
+                <FileText className="w-3 h-3 text-violet-400" />
+                <span>Proof of Delivery (L2 Ramp Pickup)</span>
+              </div>
               <label
                 className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-violet-500/40 cursor-pointer"
-                title="Optional L2 stage: the empty must not leave the ramp until a POD is captured"
+                title="The empty must not leave the ramp on L2 until a POD is captured"
               >
                 <input
                   type="checkbox"
@@ -670,7 +677,7 @@ export function DrayageEditJobModal({
                   onChange={(e) => setPodRequired(e.target.checked)}
                   className="rounded border-[var(--border-subtle)] text-violet-600"
                 />
-                <span className="font-medium text-[var(--text-main)]">POD Required (L2 Ramp Pickup)</span>
+                <span className="font-medium text-[var(--text-main)]">POD Required</span>
               </label>
             </div>
 
