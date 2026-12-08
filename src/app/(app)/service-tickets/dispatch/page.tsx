@@ -933,7 +933,7 @@ function ScheduleVisitModal({
               <option value="">Select open work order…</option>
               {board.unscheduledTickets.map((t) => (
                 <option key={t.id} value={t.id}>
-                  [{t.priority}] {t.readableId ?? t.id.slice(0, 8)} — {t.title}
+                  {t.readableId ?? t.id.slice(0, 8)} — {t.title}
                 </option>
               ))}
             </select>
