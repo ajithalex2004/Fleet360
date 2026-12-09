@@ -21,8 +21,7 @@ import {
   Clock,
   FileText,
   Fingerprint,
-  Lock,
-  LogOut,
+  Lock,
   MapPin,
   MessageSquare,
   Navigation,
@@ -32,6 +31,7 @@ import {
   X,
 } from 'lucide-react';
 import { getApiEndpoint } from '@/lib/api-endpoint';
+import { MobileSettingsMenu } from '@/components/mobile/MobileSettingsMenu';
 import { useMobileI18n } from '@/contexts/MobileLanguageContext';
 import { translateDriverText } from '@/lib/i18n/driver-app-i18n';
 import {
@@ -3514,6 +3514,13 @@ export default function DriverTodayPage() {
       {/* Blue Header Matching LogiXL-Connect DashboardScreen */}
       <header className="bg-blue-600 text-white px-5 pt-5 pb-4 shadow-md">
         <div className="max-w-lg mx-auto flex items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+          {/* eslint-disable-next-line @next/next/no-img-element -- static export (APK) has no image optimizer */}
+          <img
+            src="/logo-fleet360.png"
+            alt="Fleet360"
+            className="h-12 w-12 shrink-0 rounded-xl bg-white object-contain p-0.5 shadow"
+          />
           <div>
             <h1 className="text-xl font-extrabold tracking-tight">{tr("My Jobs")}</h1>
             <p className="text-xs text-blue-100 mt-0.5 font-medium">
@@ -3525,6 +3532,7 @@ export default function DriverTodayPage() {
                 <span>{tr("Vehicle:")} {vehiclePlate}</span>
               </div>
             )}
+          </div>
           </div>
 
           <div className="flex items-center gap-2">
@@ -3557,14 +3565,13 @@ export default function DriverTodayPage() {
             >
               <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
             </button>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs flex items-center gap-1.5 shadow transition active:scale-95"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>{tr('Logout')}</span>
-            </button>
+            {/* Settings: My Profile, Change Password, Logout */}
+            <MobileSettingsMenu
+              onLogout={handleLogout}
+              language={language}
+              extraProfileRows={[{ label: tr('Vehicle'), value: vehiclePlate }]}
+              buttonClassName="flex h-9 w-9 items-center justify-center rounded-xl bg-white/15 hover:bg-white/25 text-white shadow transition active:scale-95"
+            />
           </div>
         </div>
       </header>

@@ -86,6 +86,7 @@ import {
 import { SignaturePad } from '@/app/(app)/service-tickets/components/signature-pad';
 import type { FsmStockBalance, FsmWorkOrderPart } from '@/lib/service-tickets/inventory';
 import { clearClientSession, requestServerLogout } from '@/lib/client-session';
+import { MobileSettingsMenu } from '@/components/mobile/MobileSettingsMenu';
 import {
   detectBiometricCapability,
   disableDeviceBiometric,
@@ -348,6 +349,18 @@ export default function StandaloneTechnicianMobileApp() {
       window.removeEventListener('offline', onDown);
     };
   }, []);
+
+  // Sign out (Settings menu and the Profile tab's button)
+  const handleTechLogout = () => {
+    try {
+      const w = window as unknown as { Fleet360Android?: { stopBackgroundService?: () => void } };
+      w.Fleet360Android?.stopBackgroundService?.();
+    } catch {}
+    resetAutoPushSessionCache();
+    requestServerLogout();
+    clearClientSession();
+    window.location.assign('/login?next=%2Ftechnician-app&logout=true');
+  };
 
   const changeLang = (next: TechAppLang) => {
     setLang(next);
@@ -1505,9 +1518,12 @@ export default function StandaloneTechnicianMobileApp() {
         <header className="sticky top-0 z-30 backdrop-blur-md bg-white/90 dark:bg-slate-900/90 border-b border-slate-200 dark:border-slate-800 px-4 py-3">
           <div className="max-w-lg mx-auto flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-600 to-teal-600 flex items-center justify-center text-white shadow-sm shrink-0">
-                <Wrench className="w-4 h-4" />
-              </div>
+              {/* eslint-disable-next-line @next/next/no-img-element -- also loaded inside the technician APK WebView */}
+              <img
+                src="/logo-fleet360.png"
+                alt="Fleet360"
+                className="w-10 h-10 rounded-xl bg-white object-contain p-0.5 shadow-sm ring-1 ring-black/5 shrink-0"
+              />
               <div className="min-w-0">
                 <h1 className="text-sm font-bold leading-tight truncate">{t.appTitle}</h1>
                 <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
@@ -1552,6 +1568,14 @@ export default function StandaloneTechnicianMobileApp() {
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               </button>
+
+              {/* Settings: My Profile (opens the Profile tab), Change Password, Logout */}
+              <MobileSettingsMenu
+                onLogout={handleTechLogout}
+                onOpenProfile={() => setTab('profile')}
+                language={lang}
+                buttonClassName="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700"
+              />
             </div>
           </div>
         </header>
@@ -2565,16 +2589,7 @@ export default function StandaloneTechnicianMobileApp() {
                     )}
                     <button
                       type="button"
-                      onClick={() => {
-                        try {
-                          const w = window as unknown as { Fleet360Android?: { stopBackgroundService?: () => void } };
-                          w.Fleet360Android?.stopBackgroundService?.();
-                        } catch {}
-                        resetAutoPushSessionCache();
-                        requestServerLogout();
-                        clearClientSession();
-                        window.location.assign('/login?next=%2Ftechnician-app&logout=true');
-                      }}
+                      onClick={handleTechLogout}
                       className="px-3 py-2 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400 text-xs font-semibold inline-flex items-center gap-1.5"
                     >
                       <LogOut className="w-3.5 h-3.5" />

@@ -228,6 +228,12 @@ export async function POST(req: NextRequest) {
       const validOdo =
         odoNum !== null && !Number.isNaN(odoNum) && odoNum > 0 ? odoNum : null;
 
+      // The odometer can only move forward: reject a reading below the vehicle's last recorded value
+      const currentOdo = vehicle.odometerReading != null ? Number(vehicle.odometerReading) : null;
+      if (validOdo !== null && currentOdo !== null && validOdo < currentOdo) {
+        return { kind: 'odometer-too-low' as const, currentOdo };
+      }
+
       const rawLat = body.latitude != null ? Number(body.latitude) : (body.lat != null ? Number(body.lat) : NaN);
       const rawLng = body.longitude != null ? Number(body.longitude) : (body.lng != null ? Number(body.lng) : NaN);
       const isDummyDubai =
@@ -394,6 +400,16 @@ export async function POST(req: NextRequest) {
           error: `No vehicle found matching "${vehicleIdentifier}". Please check your Plate Number or Vehicle Code.`,
         },
         { status: 404 },
+      );
+    }
+    if (outcome.kind === 'odometer-too-low') {
+      return NextResponse.json(
+        {
+          error: `Odometer cannot be less than the last recorded reading: ${outcome.currentOdo.toLocaleString('en-US')} km`,
+          code: 'ODOMETER_BELOW_CURRENT',
+          currentOdometer: outcome.currentOdo,
+        },
+        { status: 400 },
       );
     }
     if (outcome.kind === 'no-driver') {

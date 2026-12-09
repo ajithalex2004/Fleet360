@@ -17,7 +17,7 @@ export const runtime = 'nodejs';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { withTenantRls } from '@/lib/rls';
+import { withPlatformAdmin, withTenantRls } from '@/lib/rls';
 import { getBranding } from '@/lib/branding';
 import { bearerToken } from '@/lib/secure-compare';
 import { isSessionRevokedInPostgres } from '@/lib/auth/durable-session-revocation';
@@ -119,6 +119,15 @@ export async function GET(request: NextRequest) {
     { skipSessionRevocationGuard: true },
   );
 
+  // The signed-in user's own profile (mobile apps' "My Profile"). The User table is global
+  // (no RLS), read the same way /api/admin/change-password reads it. Best-effort.
+  const profileUser = await withPlatformAdmin(prisma, (tx) =>
+    tx.user.findUnique({
+      where: { id: userId },
+      select: { firstName: true, lastName: true, email: true, username: true, employeeId: true },
+    }),
+  ).catch(() => null);
+
   return NextResponse.json(
     {
       userId,
@@ -133,6 +142,7 @@ export async function GET(request: NextRequest) {
       enabledModules, // [] means "no restriction" for SUPER_ADMIN; non-empty = explicit whitelist
       impersonatedBy: impersonatedBy || null,
       branding,
+      user: profileUser,
     },
     {
       headers: {

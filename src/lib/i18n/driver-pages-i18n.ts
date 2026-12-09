@@ -316,6 +316,8 @@ export const DRIVER_PAGES_TRANSLATIONS: Record<string, { ar: string; hi: string 
   "Show password": { ar: "إظهار كلمة المرور", hi: "पासवर्ड दिखाएँ" },
   "Reset": { ar: "إعادة ضبط", hi: "रीसेट" },
   "Back": { ar: "رجوع", hi: "वापस" },
+  "Odometer cannot be less than the last recorded reading:": { ar: "لا يمكن أن تكون قراءة العداد أقل من آخر قراءة مسجلة:", hi: "ओडोमीटर पिछली दर्ज रीडिंग से कम नहीं हो सकता:" },
+  "Enter the current odometer reading from the vehicle dashboard to continue.": { ar: "أدخل قراءة العداد الحالية من لوحة عدادات المركبة للمتابعة.", hi: "आगे बढ़ने के लिए वाहन के डैशबोर्ड से मौजूदा ओडोमीटर रीडिंग दर्ज करें।" },
 };
 
 /** Messages with a dynamic part ($1, $2…). */
