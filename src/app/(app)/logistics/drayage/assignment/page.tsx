@@ -5193,7 +5193,16 @@ export default function DrayageAssignmentPage() {
                     </div>
                     <div>
                       {assigningJob.inspectionStatus === 'HOLD_PENDING' && (
-                        <span>Container {assigningJob.containerNumber} has an active inspection hold. Driver must report to port inspection bay. </span>
+                        <span>
+                          <strong>
+                            Inspection Hold
+                            {getActiveJobInspectionLabels(assigningJob).length > 0
+                              ? ` (${getActiveJobInspectionLabels(assigningJob).join(' + ')})`
+                              : ''}
+                            :
+                          </strong>{' '}
+                          you can assign. The container goes for inspection after it&apos;s picked up from the terminal.{' '}
+                        </span>
                       )}
                       {assigningJob.doStatus === 'EXPIRED' && (
                         <span>Electronic DO is expired. Revalidate eDO in Containers desk to ensure gate clearance.</span>
