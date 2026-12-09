@@ -4262,14 +4262,14 @@ export default function DrayageAssignmentPage() {
                   title="Rows highlighted in Amber indicate MT Reassign to Yard"
                 >
                   <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
-                  <span>MT Reassign to Yard</span>
+                  <span>MT Reassign</span>
                 </span>
                 <span
                   className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[10px] font-bold bg-purple-500/15 text-purple-400 border border-purple-500/40"
                   title="Rows highlighted in Purple indicate FCL Reassign to Yard"
                 >
                   <span className="w-2 h-2 rounded-full bg-purple-400 shrink-0" />
-                  <span>FCL Reassign to Yard</span>
+                  <span>FCL Reassign</span>
                 </span>
               </div>
               {completedJobsCount > 0 && (

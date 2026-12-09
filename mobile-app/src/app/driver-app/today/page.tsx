@@ -759,7 +759,7 @@ export default function DriverTodayPage() {
   const [viewMode, setViewMode] = useState<'active' | 'history'>('active');
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  // 3-minute cool-down after every status update (guards against accidental double taps)
+  // 1-minute cool-down after every status update (guards against accidental double taps)
   const statusLock = useDriverStatusActionLock();
   // Jobs screens follow the language chosen in the driver app's language bar
   const { language } = useMobileI18n();
@@ -868,6 +868,8 @@ export default function DriverTodayPage() {
   const [chatInput, setChatInput] = useState('');
   const [sendingChat, setSendingChat] = useState(false);
   const [broadcastMessages, setBroadcastMessages] = useState<DrayageChatMessage[]>([]);
+  // Company setting: may drivers reject a newly assigned job? (off by default; Reject shows disabled)
+  const [driverJobRejectEnabled, setDriverJobRejectEnabled] = useState(false);
   const [dismissedBroadcastIds, setDismissedBroadcastIds] = useState<string[]>([]);
   const [showNotificationsPanel, setShowNotificationsPanel] = useState(false);
   const seenMsgIdsRef = useRef<Set<string>>(new Set());
@@ -1455,6 +1457,7 @@ export default function DriverTodayPage() {
             : [];
           setJobs(fetched);
           setBroadcastMessages(fetchedBroadcasts);
+          setDriverJobRejectEnabled(Boolean(data.driverJobRejectEnabled));
 
           // 1. Detect newly assigned or reassigned jobs and trigger immediate mobile OS notification
           const androidBridge =
@@ -2036,6 +2039,37 @@ export default function DriverTodayPage() {
     } catch {
       statusLock.clearLock(job.id);
       showToast(tr("Network error while updating status."));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // Driver declines a newly assigned job (only when the company allows it)
+  const handleRejectJob = async (job: DrayageAssignment) => {
+    if (!driverJobRejectEnabled) {
+      showToast(tr('Rejecting jobs is turned off for your company'));
+      return;
+    }
+    const reason = window.prompt(tr('Reason for rejecting this job (optional)'), '');
+    if (reason === null) return; // cancelled
+    setSubmitting(true);
+    try {
+      const res = await fetch(getApiEndpoint(`/api/driver/jobs/${job.id}/status`), {
+        method: 'POST',
+        credentials: 'include',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ action: 'REJECT', reason: reason.trim() || undefined, driverName }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data?.error || tr('Could not reject the job'));
+        return;
+      }
+      showToast(tr('Job rejected and returned to dispatch'));
+      setSelectedJobId(null);
+      await fetchDriverJobs(true);
+    } catch {
+      showToast(tr('Could not reject the job'));
     } finally {
       setSubmitting(false);
     }
@@ -2764,6 +2798,27 @@ export default function DriverTodayPage() {
                 ) : (
                   /* Single Prominent Next Action Button (+ Path B Direct Ramp Completion when at PLACED_AT_RAMP) */
                   <div className="space-y-2.5">
+                    {nextStep.nextStatus === 'ACCEPTED' ? (
+                      <div className="grid grid-cols-2 gap-2.5" data-testid="driver-detail-accept-reject">
+                        <button
+                          type="button"
+                          disabled={statusActionDisabled}
+                          onClick={() => handleActionWithEpodCheck(selectedJob, 'ACCEPTED', nextStep.label)}
+                          className="py-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-base shadow-md transition active:scale-95 disabled:opacity-50"
+                        >
+                          {submitting ? tr('Updating…') : `✓ ${tr('Accept')}`}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={submitting || !driverJobRejectEnabled}
+                          onClick={() => void handleRejectJob(selectedJob)}
+                          title={driverJobRejectEnabled ? undefined : tr('Rejecting jobs is turned off for your company')}
+                          className="py-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-base shadow-md transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed disabled:active:scale-100"
+                        >
+                          ✕ {tr('Reject')}
+                        </button>
+                      </div>
+                    ) : (
                     <button
                       type="button"
                       disabled={statusActionDisabled}
@@ -2779,6 +2834,7 @@ export default function DriverTodayPage() {
                         ? `⏳ ${tr(nextStep.label)} (${formatStatusLockRemaining(statusLockLeftMs)})`
                         : tr(nextStep.label)}
                     </button>
+                    )}
 
                     {nextStep.canManualInspectOverride && (
                       <button
@@ -3899,9 +3955,32 @@ export default function DriverTodayPage() {
                   </div>
                 </div>
 
-                {/* Single Next Action Call-To-Action Button.
-                    A new job is accepted right here (one tap) and then opened, so the driver
-                    isn't asked to accept again on the job detail screen. */}
+                {/* Newly assigned job: Accept (green) + Reject (red; disabled unless the company allows it).
+                    Accepting happens right here (one tap) and then opens the job. */}
+                {!isInactiveL1 && nextStep?.nextStatus === 'ACCEPTED' ? (
+                  <div className="grid grid-cols-2 gap-2.5" data-testid="driver-accept-reject">
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => {
+                        setSelectedJobId(job.id);
+                        handleActionWithEpodCheck(job, 'ACCEPTED', nextStep.label);
+                      }}
+                      className="py-3 rounded-xl font-extrabold text-sm shadow transition flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white active:scale-95 disabled:opacity-50"
+                    >
+                      ✓ {tr('Accept')}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={submitting || !driverJobRejectEnabled}
+                      onClick={() => void handleRejectJob(job)}
+                      title={driverJobRejectEnabled ? undefined : tr('Rejecting jobs is turned off for your company')}
+                      className="py-3 rounded-xl font-extrabold text-sm shadow transition flex items-center justify-center gap-1.5 bg-rose-600 hover:bg-rose-500 text-white active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed disabled:active:scale-100"
+                    >
+                      ✕ {tr('Reject')}
+                    </button>
+                  </div>
+                ) : (
                 <button
                   type="button"
                   disabled={submitting && nextStep?.nextStatus === 'ACCEPTED'}
@@ -3931,6 +4010,7 @@ export default function DriverTodayPage() {
                       : tr('View Completed Job Details →')}
                   </span>
                 </button>
+                )}
               </div>
             );
           })
