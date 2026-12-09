@@ -21,7 +21,7 @@ import {
   Clock,
   FileText,
   Fingerprint,
-  Lock,
+  Lock,
   MapPin,
   MessageSquare,
   Navigation,
@@ -2076,16 +2076,10 @@ export default function DriverTodayPage() {
   };
 
   /**
-   * Post-Ramp ePOD Interception (Sign-on-Glass OR Signed POD Upload):
-   * - Initial placement at Ramp (PLACED_AT_RAMP / REASSIGN_PLACED_AT_RAMP) opens the ETC modal directly.
-   * - Path A (Ramp-to-Yard Shunt after MT_Reassign to Yard / FCL_Reassign to Yard):
-   *   Once the tractor is assigned (RE-ASSIGNED with placementLocation === 'RAMP') and couples at the ramp
-   *   (TRAILER_ATTACHED) to move the container to the yard (REASSIGN_PLACED_AT_YARD), intercept and require ePOD
-   *   before allowing the transition to proceed.
-   * - Path B (Direct Completion from Ramp — No Yard Shunt):
-   *   If the container stays at the ramp until READY_FOR_PICKUP (without moving to the yard) or transitions to
-   *   READY_FOR_PICKUP without a signed POD (!job.podPhotoUrl), intercept at READY_FOR_PICKUP so no job ever
-   *   completes its warehouse leg without a signed POD.
+   * Status action guard:
+   * - Placement at Ramp (PLACED_AT_RAMP / REASSIGN_PLACED_AT_RAMP) opens the ETC modal directly.
+   * - POD (Sign-on-Glass OR Signed POD Upload) is only for POD-flagged containers on the L2 leg,
+   *   at the ramp pickup. L1 legs never ask for a POD.
    */
   const handleActionWithEpodCheck = (
     job: DrayageAssignment,
@@ -2103,7 +2097,6 @@ export default function DriverTodayPage() {
     }
     const upper = targetStatus.toUpperCase();
     const currentUpper = (job.status || '').toUpperCase();
-    const placementUpper = (job.placementLocation || '').toUpperCase();
     const isL2Job = job.jobPhase === 'L2' || Boolean(job.jobCode && job.jobCode.includes('-L2'));
     const isRampTarget = upper === 'PLACED_AT_RAMP' || upper === 'REASSIGN_PLACED_AT_RAMP';
 
@@ -2120,36 +2113,20 @@ export default function DriverTodayPage() {
         job.podSignatureName,
     );
 
-    // Path A: Tractor coupled at Ramp (TRAILER_ATTACHED with placementLocation === 'RAMP') moving container to Yard (REASSIGN_PLACED_AT_YARD)
-    const isPathARampToYardShunt =
-      upper === 'REASSIGN_PLACED_AT_YARD' ||
-      (currentUpper === 'TRAILER_ATTACHED' && placementUpper === 'RAMP');
-
-    // Path B: Direct completion / READY_FOR_PICKUP without a signed POD (!job.podPhotoUrl)
-    const isPathBReadyForPickupWithoutPod =
-      upper === 'READY_FOR_PICKUP' && !job.podPhotoUrl && !hasPodEvidence;
-
-    // Path C: L2 POD-flagged container leaving the ramp (Awaiting POD → En Route to Terminal) without a POD
-    const isPathCL2PodDeparture =
+    // POD only applies to POD-flagged containers on the L2 leg: a flagged L2 cannot leave the
+    // ramp (Awaiting POD / Container Picked → En Route to Terminal) without a POD.
+    // L1 legs (Placed @ Ramp, shunts, Ready for Pickup) never ask for a POD.
+    const isL2PodDeparture =
       isL2Job &&
       doesDriverJobRequirePod(job) &&
       ['AWAITING_POD', 'CONTAINER_PICKED'].includes(currentUpper) &&
       ['EN_ROUTE_TERMINAL', 'IN_TRANSIT'].includes(upper);
-    if (isPathCL2PodDeparture && !hasPodEvidence) {
+    if (isL2PodDeparture && !hasPodEvidence) {
       openSignatureModalFresh({
         targetStatus,
         label,
         requireEtcModal: false,
         podMandatory: true,
-      });
-      return;
-    }
-
-    if (!isL2Job && (isPathARampToYardShunt || isPathBReadyForPickupWithoutPod) && !hasPodEvidence) {
-      openSignatureModalFresh({
-        targetStatus,
-        label,
-        requireEtcModal: false,
       });
       return;
     }
@@ -2711,15 +2688,11 @@ export default function DriverTodayPage() {
                   </div>
                 )}
 
-                {/* Post-Ramp ePOD Signing & Signed POD Upload Section (MT_Reassign to Yard / FCL_Reassign to Yard / Direct Completion) */}
-                {!isL2Selected &&
-                  ((['PLACED_AT_RAMP', 'REASSIGN_PLACED_AT_RAMP', 'REASSIGN_PLACED_AT_YARD', 'READY_FOR_PICKUP'].includes(
-                    (selectedJob.status || '').toUpperCase(),
-                  ) ||
-                    (['TRAILER_ATTACHED', 'RE-ASSIGNED'].includes(
-                      (selectedJob.status || '').toUpperCase(),
-                    ) &&
-                      (selectedJob.placementLocation || '').toUpperCase() === 'RAMP')) ||
+                {/* POD Sign-on-Glass / Signed POD Upload: only for POD-flagged containers on the L2 leg,
+                    at the ramp pickup (Container Picked / Awaiting POD). L1 legs never show POD. */}
+                {isL2Selected &&
+                  doesDriverJobRequirePod(selectedJob) &&
+                  (['CONTAINER_PICKED', 'AWAITING_POD'].includes((selectedJob.status || '').toUpperCase()) ||
                     isEpodSigned) && (
                     <div className="pt-1 border-t border-slate-100">
                       {isEpodSigned ? (
@@ -2869,7 +2842,7 @@ export default function DriverTodayPage() {
                           }
                           className="w-full py-3 px-3 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-300 text-blue-800 font-extrabold text-xs shadow-sm transition active:scale-95 disabled:opacity-50"
                         >
-                          {tr('✓ Direct Completion from Ramp (Ready for Pickup + ePOD)')}
+                          {tr('✓ Direct Completion from Ramp (Ready for Pickup)')}
                         </button>
                       )}
                   </div>
