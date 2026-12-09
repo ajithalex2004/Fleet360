@@ -335,10 +335,10 @@ const UI_STRINGS: Record<MobileLanguage, Record<string, string>> = {
     step2Badge: 'Step 2 · Prime Mover Assignment',
     vehiclePromptTitle: 'Enter Vehicle ID & Odometer',
     vehiclePromptSubtitle: 'Confirm your vehicle and dashboard odometer reading to view your assigned jobs.',
-    assignedVehicleLabel: 'Select Vehicle',
+    assignedVehicleLabel: 'Enter Vehicle ID/Plate No.',
     assignedToProfile: '★ Assigned to Profile',
     noVehicleAssigned: 'No Vehicle Assigned',
-    blankVehicleOption: '— Blank / Enter Vehicle ID or Plate Manually —',
+    blankVehicleOption: '— Select Vehicle —',
     customVehicleLabel: 'Enter Vehicle ID / License Plate *',
     customVehiclePlaceholder: 'Enter Vehicle ID or Plate (e.g. DXB-41087, PM-001)',
     startingOdometerLabel: 'Starting Odometer (km) *',
@@ -374,10 +374,10 @@ const UI_STRINGS: Record<MobileLanguage, Record<string, string>> = {
     step2Badge: 'الخطوة ٢ · تعيين المركبة',
     vehiclePromptTitle: 'أدخل رقم المركبة وقراءة العداد',
     vehiclePromptSubtitle: 'تحقق من مركبتك وقراءة العداد لعرض مهامك المخصصة.',
-    assignedVehicleLabel: 'اختر المركبة',
+    assignedVehicleLabel: 'أدخل رقم المركبة / رقم اللوحة',
     assignedToProfile: '★ مخصصة لحسابك',
     noVehicleAssigned: 'غير مخصصة لمركبة',
-    blankVehicleOption: '— فارغ / إدخال رقم المركبة أو اللوحة يدوياً —',
+    blankVehicleOption: '— اختر المركبة —',
     customVehicleLabel: 'أدخل رقم المركبة أو رقم اللوحة *',
     customVehiclePlaceholder: 'مثال: DXB-41087 أو PM-001',
     startingOdometerLabel: 'عداد المسافات الأولي (كم) *',
@@ -413,10 +413,10 @@ const UI_STRINGS: Record<MobileLanguage, Record<string, string>> = {
     step2Badge: 'चरण 2 · वाहन असाइनमेंट',
     vehiclePromptTitle: 'वाहन आईडी और ओडोमीटर दर्ज करें',
     vehiclePromptSubtitle: 'अपने जॉब्स देखने के लिए अपने वाहन और डैशबोर्ड ओडोमीटर की पुष्टि करें।',
-    assignedVehicleLabel: 'वाहन चुनें',
+    assignedVehicleLabel: 'वाहन आईडी / प्लेट नंबर दर्ज करें',
     assignedToProfile: '★ प्रोफ़ाइल को सौंपा गया',
     noVehicleAssigned: 'कोई वाहन असाइन नहीं है',
-    blankVehicleOption: '— खाली / वाहन आईडी या प्लेट मैन्युअल दर्ज करें —',
+    blankVehicleOption: '— वाहन चुनें —',
     customVehicleLabel: 'वाहन आईडी या लाइसेंस प्लेट दर्ज करें *',
     customVehiclePlaceholder: 'वाहन आईडी या प्लेट दर्ज करें (उदा. DXB-41087, PM-001)',
     startingOdometerLabel: 'प्रारंभिक ओडोमीटर (किमी) *',
@@ -438,7 +438,7 @@ const UI_STRINGS: Record<MobileLanguage, Record<string, string>> = {
 
 export default function DriverAppLauncher() {
   const router = useRouter();
-  const { language, setLanguage } = useMobileI18n();
+  const { language } = useMobileI18n();
   const txt = UI_STRINGS[language] || UI_STRINGS.en;
   const [showServerModal, setShowServerModal] = useState(false);
   const [serverUrlInput, setServerUrlInput] = useState('');
@@ -985,8 +985,8 @@ export default function DriverAppLauncher() {
       const assignedVehicle = assignedVehicles[0] || null;
 
       if (assignedVehicle) {
-        // Driver has an assigned vehicle: ONLY show the assigned vehicle in the Vehicle ID column
-        setFleetVehicles(assignedVehicles);
+        // Driver has an assigned vehicle: pre-select it, but keep the other vehicles selectable
+        setFleetVehicles([...assignedVehicles, ...vehicles.filter((v) => !assignedVehicles.includes(v))]);
         setHasAssignedVehicleOnProfile(true);
         setSelectedVehicle(assignedVehicle);
         setCustomVehicleQuery(assignedVehicle.licensePlate || assignedVehicle.vehicleCode || '');
@@ -1560,42 +1560,7 @@ export default function DriverAppLauncher() {
           )}
         </div>
 
-        {/* 3-Language Switcher (English / العربية / हिन्दी) */}
-        <div className="mt-3 flex items-center justify-center gap-1 rounded-xl bg-white dark:bg-slate-900/90 p-1 border-2 border-slate-300 dark:border-white/10 max-w-[270px] mx-auto shadow-sm">
-          <button
-            type="button"
-            onClick={() => setLanguage('en')}
-            className={`flex-1 rounded-lg py-1.5 text-xs font-bold transition ${
-              language === 'en'
-                ? 'bg-violet-600 text-white shadow'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
-            }`}
-          >
-            English
-          </button>
-          <button
-            type="button"
-            onClick={() => setLanguage('ar')}
-            className={`flex-1 rounded-lg py-1.5 text-xs font-bold transition ${
-              language === 'ar'
-                ? 'bg-violet-600 text-white shadow'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
-            }`}
-          >
-            العربية
-          </button>
-          <button
-            type="button"
-            onClick={() => setLanguage('hi')}
-            className={`flex-1 rounded-lg py-1.5 text-xs font-bold transition ${
-              language === 'hi'
-                ? 'bg-violet-600 text-white shadow'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
-            }`}
-          >
-            हिन्दी
-          </button>
-        </div>
+        {/* Language switcher now lives in the shared DriverLanguageBar (driver layout), shown on every page */}
       </div>
 
       {/* Alerts */}
@@ -1622,9 +1587,6 @@ export default function DriverAppLauncher() {
                 )}
               </div>
               <h2 className="text-lg font-black text-slate-950 dark:text-white">{txt.vehiclePromptTitle}</h2>
-              <p className="text-xs font-semibold text-slate-600 dark:text-slate-400 mt-0.5">
-                {txt.vehiclePromptSubtitle}
-              </p>
             </div>
 
             <form onSubmit={handleConfirmVehicleAndOdometer} className="space-y-4">
@@ -1634,20 +1596,20 @@ export default function DriverAppLauncher() {
                   <span className="flex items-center gap-1.5">
                     <Car className="h-4 w-4 text-violet-600 dark:text-violet-400" /> {txt.assignedVehicleLabel}
                   </span>
-                  {hasAssignedVehicleOnProfile && selectedVehicle ? (
+                  {selectedVehicle?.isAssignedToMe ? (
                     <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-black">
                       {txt.assignedToProfile}
                     </span>
-                  ) : (
+                  ) : !hasAssignedVehicleOnProfile ? (
                     <span className="text-[10px] text-amber-600 dark:text-amber-400 font-black uppercase">
                       {txt.noVehicleAssigned}
                     </span>
-                  )}
+                  ) : null}
                 </label>
 
                 <select
                   value={selectedVehicle?.id || ''}
-                  disabled={hasAssignedVehicleOnProfile && fleetVehicles.length === 1}
+                  required={fleetVehicles.length > 0}
                   onChange={(e) => {
                     const val = e.target.value;
                     if (!val) {
@@ -1665,7 +1627,7 @@ export default function DriverAppLauncher() {
                   }}
                   className="w-full rounded-xl border-2 border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-slate-950 px-3.5 py-3 text-sm font-bold text-slate-950 dark:text-white focus:border-violet-600 focus:outline-none disabled:opacity-100 disabled:cursor-default"
                 >
-                  {!hasAssignedVehicleOnProfile && (
+                  {(!hasAssignedVehicleOnProfile || !selectedVehicle) && (
                     <option value="">{txt.blankVehicleOption}</option>
                   )}
                   {fleetVehicles.map((v) => (
@@ -1676,120 +1638,23 @@ export default function DriverAppLauncher() {
                 </select>
               </div>
 
-              {/* Enter Vehicle ID / License Plate Column (Locked to assigned plate when driver has an assigned vehicle) */}
-              <div>
-                <label className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-300 mb-1.5 flex items-center justify-between">
-                  <span>{txt.customVehicleLabel}</span>
-                  {(selectedVehicle || matchedVehicleFromInput) && (
-                    <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
-                      ✓ {(selectedVehicle || matchedVehicleFromInput)?.make} {(selectedVehicle || matchedVehicleFromInput)?.model}
-                    </span>
-                  )}
-                </label>
-                <input
-                  type="text"
-                  list="logistics-vehicles-datalist"
-                  required
-                  readOnly={hasAssignedVehicleOnProfile && Boolean(selectedVehicle)}
-                  placeholder={txt.customVehiclePlaceholder}
-                  value={
-                    hasAssignedVehicleOnProfile && selectedVehicle
-                      ? selectedVehicle.licensePlate || selectedVehicle.vehicleCode || ''
-                      : customVehicleQuery
-                  }
-                  onChange={(e) => {
-                    if (hasAssignedVehicleOnProfile && selectedVehicle) return;
-                    const nextVal = e.target.value;
-                    setCustomVehicleQuery(nextVal);
-                    const q = nextVal.trim().toLowerCase();
-                    const compactQ = q.replace(/[^a-z0-9]/g, '');
-                    const match = fleetVehicles.find((v) => {
-                      const plate = (v.licensePlate || '').toLowerCase();
-                      const code = (v.vehicleCode || '').toLowerCase();
-                      return plate === q || code === q || (compactQ.length >= 4 && plate.replace(/[^a-z0-9]/g, '') === compactQ);
-                    });
-                    if (match) {
-                      setSelectedVehicle(match);
-                      if (match.odometerReading) {
-                        setOdometerInput(String(match.odometerReading));
-                      }
-                    } else {
-                      setSelectedVehicle(null);
-                    }
-                  }}
-                  dir="ltr"
-                  className="w-full rounded-xl border-2 border-violet-400 dark:border-violet-500/50 bg-slate-50 dark:bg-slate-950 px-4 py-3 font-mono text-base font-black uppercase text-slate-950 dark:text-white placeholder-slate-400 focus:border-violet-600 focus:outline-none text-left read-only:cursor-default"
-                />
-                <datalist id="logistics-vehicles-datalist">
-                  {fleetVehicles.map((v) => {
-                    const primary = v.licensePlate || v.vehicleCode || '';
-                    return (
-                      <option
-                        key={v.id}
-                        value={primary}
-                        label={`${v.vehicleCode || 'LOGISTICS'} — ${v.make || ''} ${v.model || ''}`}
-                      />
-                    );
-                  })}
-                </datalist>
-                {!hasAssignedVehicleOnProfile && !selectedVehicle && fleetVehicles.length > 0 && (
-                  <div className="mt-2.5 rounded-xl border border-slate-300 dark:border-white/10 bg-slate-50 dark:bg-slate-950/90 p-2.5">
-                    <div className="mb-1.5 flex items-center justify-between">
-                      <span className="text-[10px] font-black uppercase tracking-wider text-violet-600 dark:text-violet-400">
-                        Logistics Vehicles ({fleetVehicles.length}) — Tap to Select:
-                      </span>
-                    </div>
-                    <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
-                      {fleetVehicles
-                        .filter((v) => {
-                          const q = customVehicleQuery.trim().toLowerCase();
-                          if (!q) return true;
-                          const plate = (v.licensePlate || '').toLowerCase();
-                          const code = (v.vehicleCode || '').toLowerCase();
-                          const model = `${v.make || ''} ${v.model || ''}`.toLowerCase();
-                          return plate.includes(q) || code.includes(q) || model.includes(q);
-                        })
-                        .map((v) => {
-                          const plateLabel = v.licensePlate || v.vehicleCode || '';
-                          const codeLabel = v.vehicleCode || 'LOGISTICS';
-                          const isMatched =
-                            customVehicleQuery.trim().toUpperCase() === plateLabel.toUpperCase() ||
-                            customVehicleQuery.trim().toUpperCase() === codeLabel.toUpperCase();
-                          return (
-                            <button
-                              key={v.id}
-                              type="button"
-                              onClick={() => {
-                                setSelectedVehicle(v);
-                                setCustomVehicleQuery(plateLabel);
-                                if (v.odometerReading) {
-                                  setOdometerInput(String(v.odometerReading));
-                                }
-                              }}
-                              className={`w-full flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-left transition ${
-                                isMatched
-                                  ? 'border-violet-500 bg-violet-600/20 text-white'
-                                  : 'border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900/90 text-slate-800 dark:text-slate-200 hover:border-violet-500'
-                              }`}
-                            >
-                              <div>
-                                <span className="font-mono text-xs font-black text-slate-950 dark:text-white">
-                                  {plateLabel}
-                                </span>
-                                <span className="ml-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                                  {v.make} {v.model}
-                                </span>
-                              </div>
-                              <span className="rounded bg-violet-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-violet-600 dark:text-violet-300">
-                                {codeLabel}
-                              </span>
-                            </button>
-                          );
-                        })}
-                    </div>
-                  </div>
-                )}
-              </div>
+              {/* Fallback only: no vehicle list could be loaded, so let the driver type the Vehicle ID / Plate */}
+              {fleetVehicles.length === 0 && (
+                <div>
+                  <label className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-300 mb-1.5 block">
+                    {txt.customVehicleLabel}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder={txt.customVehiclePlaceholder}
+                    value={customVehicleQuery}
+                    onChange={(e) => setCustomVehicleQuery(e.target.value)}
+                    dir="ltr"
+                    className="w-full rounded-xl border-2 border-violet-400 dark:border-violet-500/50 bg-slate-50 dark:bg-slate-950 px-4 py-3 font-mono text-base font-black uppercase text-slate-950 dark:text-white placeholder-slate-400 focus:border-violet-600 focus:outline-none text-left"
+                  />
+                </div>
+              )}
 
               {/* Vehicle Summary Card (Only shown when a vehicle is selected or matched) */}
               {(selectedVehicle || matchedVehicleFromInput) && (

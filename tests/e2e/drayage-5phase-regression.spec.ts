@@ -9,7 +9,7 @@ import { hashPassword } from '../test-utils';
  * Covers the complete work-order sequence:
  *   Phase 1: System Setup, Unified Identity Link (User.id <-> Driver.id FK) & Master Data
  *   Phase 2: Order Intake, Dispatch Planning & ETC/Customs Readiness
- *   Phase 3: Mobile Driver App Execution, Exclusive Assigned Vehicle Lock & OTA Manifest
+ *   Phase 3: Mobile Driver App Execution, Assigned Vehicle Pre-selection & OTA Manifest
  *   Phase 4: Customer Portal Tracking, Waiting Time / Demurrage & Commercial Billing
  *   Phase 5: Outcome Analytics, Full-Stack Observability SLOs & Shift Closure
  */
@@ -426,7 +426,7 @@ test.describe.serial('Fleet360 5-Phase Drayage & Driver App Regression Suite (21
     await expect(page.locator('body')).toContainText(/Drayage|Container|Dispatch/i);
   });
 
-  test('Phase 3 (Checks 10-15): Mobile Driver App, Exclusive Assigned Vehicle Lock & OTA Manifest', async ({
+  test('Phase 3 (Checks 10-15): Mobile Driver App, Assigned Vehicle Pre-selection & OTA Manifest', async ({
     page,
     request,
   }) => {
@@ -448,7 +448,8 @@ test.describe.serial('Fleet360 5-Phase Drayage & Driver App Regression Suite (21
     const driverSetCookies = driverLoginRes.headersArray().filter((h) => h.name.toLowerCase() === 'set-cookie');
     const driverCookieHeader = driverSetCookies.map((c) => c.value.split(';')[0]).join('; ');
 
-    // Check 12: Exclusive Assigned Vehicle Resolution via Unified Identity FK (DXB-18312 / TRX-005)
+    // Check 12: Assigned Vehicle Resolution via Unified Identity FK (DXB-18312 / TRX-005).
+    // The assigned vehicle is listed first (pre-selected); other vehicles follow so the driver can still switch.
     const vehListRes = await request.get(`${BASE_URL}/api/driver-app/auth/vehicle-login?list=true`, {
       headers: {
         Cookie: driverCookieHeader,
@@ -460,11 +461,12 @@ test.describe.serial('Fleet360 5-Phase Drayage & Driver App Regression Suite (21
     expect(vehListData.driver).toBeDefined();
     expect((vehListData.driver.name || '').toUpperCase()).toContain('ATINERBIR');
     expect(Array.isArray(vehListData.vehicles)).toBeTruthy();
-    expect(vehListData.vehicles.length).toBe(1);
+    expect(vehListData.vehicles.length).toBeGreaterThanOrEqual(1);
+    expect(vehListData.vehicles[0].isAssignedToMe).toBe(true);
     expect(vehListData.vehicles[0].licensePlate).toContain('18312');
     assignedVehicleId = vehListData.vehicles[0].id;
 
-    // Check 13: Driver App Mobile UI Renders OTA Status Pill & Exclusive Vehicle Step
+    // Check 13: Driver App Mobile UI Renders OTA Status Pill & Vehicle Step
     await page.context().addCookies(
       driverCookieHeader
         .split('; ')
