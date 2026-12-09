@@ -45,7 +45,6 @@ import {
   checkAndApplyDriverOtaLiveUpdate,
   enqueueOfflineGpsSample,
   drainOfflineGpsSamples,
-  LOCAL_OTA_BUNDLE_VERSION,
   type TelemetryWatcherHandle,
   type OtaSyncStatus,
 } from '@/lib/driver-native-bridge';
@@ -489,7 +488,7 @@ export default function DriverAppLauncher() {
     heading: number | null;
     updatedAt: number;
   } | null>(null);
-  const [otaStatus, setOtaStatus] = useState<OtaSyncStatus | null>(null);
+  const [, setOtaStatus] = useState<OtaSyncStatus | null>(null);
   const [telemetryMode, setTelemetryMode] = useState<'NATIVE_FOREGROUND_SERVICE' | 'WAKE_LOCK_WEB_WATCH' | null>(null);
 
   // Activate GPS ONLY after the driver has logged in (never on the unauthenticated login screen)
