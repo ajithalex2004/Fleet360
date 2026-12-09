@@ -358,6 +358,8 @@ export interface DrayageAutomationConfig {
   bogieWindowHours: number;
   bogieMaxPayloadKg: number;
   criticalRiskWindowHours: number;
+  /** Driver app: show a working "Reject" next to "Accept" on newly assigned jobs. Off by default. */
+  driverJobRejectEnabled: boolean;
   updatedAt?: string;
   updatedBy?: string;
 }
@@ -374,6 +376,7 @@ export const DEFAULT_DRAYAGE_AUTOMATION_CONFIG: DrayageAutomationConfig = {
   bogieWindowHours: 2.0,
   bogieMaxPayloadKg: 36000,
   criticalRiskWindowHours: 24,
+  driverJobRejectEnabled: false,
 };
 
 export interface StreetTurnMatch {
@@ -6381,6 +6384,10 @@ export async function getTenantAutomationConfig(
     bogieWindowHours,
     bogieMaxPayloadKg,
     criticalRiskWindowHours,
+    driverJobRejectEnabled:
+      typeof parsed.driverJobRejectEnabled === 'boolean'
+        ? parsed.driverJobRejectEnabled
+        : DEFAULT_DRAYAGE_AUTOMATION_CONFIG.driverJobRejectEnabled,
     updatedAt: logRows[0]?.created_at ? new Date(String(logRows[0].created_at)).toISOString() : undefined,
     updatedBy: logRows[0]?.actor ? String(logRows[0].actor) : undefined,
   };
@@ -6448,6 +6455,10 @@ export async function saveTenantAutomationConfig(
       120,
       Math.max(4, Math.round(Number(args.config.criticalRiskWindowHours ?? current.criticalRiskWindowHours))),
     ),
+    driverJobRejectEnabled:
+      typeof args.config.driverJobRejectEnabled === 'boolean'
+        ? args.config.driverJobRejectEnabled
+        : current.driverJobRejectEnabled,
     updatedAt: new Date().toISOString(),
     updatedBy: args.actor || 'Super Admin',
   };
@@ -11109,4 +11120,72 @@ export async function mergeReassignIntoL2(
     nextL1JobCode,
     chainRef,
   };
+}
+
+
+// =============================================================================
+// DRIVER REJECT: a driver declines a newly assigned job (only if the company allows it)
+// =============================================================================
+
+const DRIVER_REJECTABLE_STATUSES = new Set(['ASSIGNED']);
+
+/**
+ * The driver declines a job they haven't started (status ASSIGNED). Allowed only when the company's
+ * drayage settings have driverJobRejectEnabled = true. The job goes back to PENDING with no truck,
+ * driver or trailer, so dispatch can reassign it; the reason is logged and posted to the job chat.
+ */
+export async function rejectDrayageJobByDriver(
+  db: DrayageDbClient,
+  args: { tenantId: string; jobId: string; reason?: string | null; actor?: string },
+) {
+  await ensureDrayageSchema(db);
+  const config = await getTenantAutomationConfig(db, args.tenantId);
+  if (!config.driverJobRejectEnabled) {
+    throw new Error('Rejecting jobs is turned off for your company. Please accept the job or contact dispatch.');
+  }
+  const rows = await db.$queryRawUnsafe<Array<Record<string, unknown>>>(
+    `SELECT * FROM logistics_drayage_jobs WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+    args.jobId,
+    args.tenantId,
+  );
+  const job = rows[0];
+  if (!job) throw new Error('Drayage job not found');
+  const status = String(job.status || '').trim().toUpperCase();
+  if (!DRIVER_REJECTABLE_STATUSES.has(status)) {
+    throw new Error(`Only a newly assigned job can be rejected (current status: ${String(job.status)}).`);
+  }
+  const reason = String(args.reason || '').trim().slice(0, 300);
+  const actor = args.actor || String(job.assigned_driver_name || 'Driver');
+  await db.$executeRawUnsafe(
+    `UPDATE logistics_drayage_jobs
+        SET status = 'PENDING',
+            assigned_vehicle_id = NULL,
+            assigned_vehicle_plate = NULL,
+            assigned_driver_id = NULL,
+            assigned_driver_name = NULL,
+            updated_at = NOW()
+      WHERE id = $1 AND tenant_id = $2`,
+    args.jobId,
+    args.tenantId,
+  );
+  const note = `Rejected by ${actor}${reason ? `: ${reason}` : ''}. Job returned to the queue for reassignment.`;
+  await db.$executeRawUnsafe(
+    `INSERT INTO logistics_drayage_status_logs (id, tenant_id, job_id, job_code, status, notes, actor)
+     VALUES ($1, $2, $3, $4, 'DRIVER_REJECTED', $5, $6)`,
+    `log-${crypto.randomUUID().slice(0, 12)}`,
+    args.tenantId,
+    args.jobId,
+    String(job.job_code),
+    note,
+    actor,
+  );
+  await sendDispatchChatMessage(db, {
+    tenantId: args.tenantId,
+    jobId: args.jobId,
+    senderRole: 'DRIVER',
+    senderName: actor,
+    message: `❌ Job rejected${reason ? `: ${reason}` : ''}`,
+    isUrgent: true,
+  }).catch(() => {});
+  return { ok: true, jobId: args.jobId, jobCode: String(job.job_code), status: 'PENDING' };
 }

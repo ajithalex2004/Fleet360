@@ -8,8 +8,8 @@ import {
 import { DRIVER_JOBS_TRANSLATIONS, translateDriverJobsText } from '@/lib/i18n/driver-jobs-i18n';
 
 describe('driver app — 3-minute status action lock', () => {
-  it('locks for exactly 3 minutes', () => {
-    expect(DRIVER_STATUS_ACTION_LOCK_MS).toBe(180_000);
+  it('locks for exactly 1 minute', () => {
+    expect(DRIVER_STATUS_ACTION_LOCK_MS).toBe(60_000);
   });
 
   it('reports the remaining time per job and nothing once expired', () => {

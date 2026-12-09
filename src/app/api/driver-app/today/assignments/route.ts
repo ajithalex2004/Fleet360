@@ -19,6 +19,7 @@ import {
   doesDrayageJobRequireInspection,
   resolveDrayageInspectionStatus,
   resolveDrayagePodStatus,
+  getTenantAutomationConfig,
 } from '@/lib/logistics/drayage-domain';
 
 interface TripRow {
@@ -716,9 +717,17 @@ export async function GET(req: NextRequest) {
       console.warn('[today/assignments] Drayage query skipped or failed:', drayageErr);
     }
 
+    // Company setting: may drivers reject a newly assigned job? (off by default)
+    let driverJobRejectEnabled = false;
+    try {
+      driverJobRejectEnabled = Boolean((await getTenantAutomationConfig(tx, ctx.tenantId)).driverJobRejectEnabled);
+    } catch {
+      driverJobRejectEnabled = false;
+    }
+
     if (trips.length === 0) {
       return NextResponse.json(
-        { trips: [], drayageJobs, broadcastMessages, generatedAt: new Date().toISOString() },
+        { trips: [], drayageJobs, broadcastMessages, driverJobRejectEnabled, generatedAt: new Date().toISOString() },
         { headers: { 'Cache-Control': privateCacheControl(5, 5) } },
       );
     }
@@ -770,7 +779,7 @@ export async function GET(req: NextRequest) {
     });
 
     return NextResponse.json(
-      { trips: result, drayageJobs, broadcastMessages, generatedAt: new Date().toISOString() },
+      { trips: result, drayageJobs, broadcastMessages, driverJobRejectEnabled, generatedAt: new Date().toISOString() },
       { headers: { 'Cache-Control': privateCacheControl(5, 5) } },
     );
   });

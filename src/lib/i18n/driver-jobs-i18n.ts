@@ -163,6 +163,21 @@ export const DRIVER_JOBS_TRANSLATIONS: Record<string, Translation> = {
   Navigate: { ar: 'الملاحة', hi: 'नेविगेट' },
   'Next Action:': { ar: 'الإجراء التالي:', hi: 'अगला कदम:' },
   '✓ Accept Job →': { ar: '✓ قبول المهمة ←', hi: '✓ जॉब स्वीकार करें →' },
+  Accept: { ar: 'قبول', hi: 'स्वीकार करें' },
+  Reject: { ar: 'رفض', hi: 'अस्वीकार करें' },
+  'Rejecting jobs is turned off for your company': {
+    ar: 'رفض المهام غير مفعّل لشركتك',
+    hi: 'आपकी कंपनी के लिए जॉब अस्वीकार करना बंद है',
+  },
+  'Reason for rejecting this job (optional)': {
+    ar: 'سبب رفض هذه المهمة (اختياري)',
+    hi: 'इस जॉब को अस्वीकार करने का कारण (वैकल्पिक)',
+  },
+  'Job rejected and returned to dispatch': {
+    ar: 'تم رفض المهمة وإعادتها إلى المُرسِل',
+    hi: 'जॉब अस्वीकार किया गया और डिस्पैच को लौटाया गया',
+  },
+  'Could not reject the job': { ar: 'تعذّر رفض المهمة', hi: 'जॉब अस्वीकार नहीं हो सका' },
   'View Completed Job Details →': { ar: 'عرض تفاصيل المهمة المكتملة ←', hi: 'पूर्ण जॉब का विवरण देखें →' },
   '🔒 Inactive — Complete L2 Job First': { ar: '🔒 غير نشط — أكمل مهمة L2 أولاً', hi: '🔒 निष्क्रिय — पहले L2 जॉब पूरा करें' },
   '🔒 Inactive until L2 Job is completed — Complete your assigned L2 Empty Return job first to activate this L1 job.': {

@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-export const DRIVER_STATUS_ACTION_LOCK_MS = 3 * 60 * 1000;
+export const DRIVER_STATUS_ACTION_LOCK_MS = 1 * 60 * 1000;
 const STORAGE_KEY = 'fleet360_driver_status_locks';
 
 export type StatusLockMap = Record<string, number>;

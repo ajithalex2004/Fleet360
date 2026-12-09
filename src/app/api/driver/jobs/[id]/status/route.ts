@@ -10,6 +10,7 @@ import {
   recordDrayageDriverLocationPing,
   recordDrayageDriverLogout,
   submitJobPodEvidence,
+  rejectDrayageJobByDriver,
   sendDispatchChatMessage,
   acknowledgeDrayageAlert,
   clearPortInspection,
@@ -440,6 +441,28 @@ export async function POST(
         rampBayNumber,
         ...podRes,
       });
+    }
+
+    // 3a. Driver declines a newly assigned job (only when the company allows it)
+    if (action === 'REJECT') {
+      try {
+        const rejectRes = await withTenantRls(prisma, tenantId, async (tx) => {
+          const driverActor = await resolveDriverActorLabel(tx, tenantId, jobId, body.driverName);
+          return rejectDrayageJobByDriver(tx, {
+            tenantId,
+            jobId,
+            reason: body.reason ? String(body.reason) : null,
+            actor: driverActor,
+          });
+        });
+        emitDrayageEvent(tenantId, { type: 'status_updated', action: 'driver_reject', jobId });
+        return NextResponse.json({ success: true, ...rejectRes });
+      } catch (err) {
+        return NextResponse.json(
+          { success: false, error: err instanceof Error ? err.message : 'Could not reject the job' },
+          { status: 409 },
+        );
+      }
     }
 
     // 3b. Driver Expense Receipt & Voice Note Submission (auto-synced to Driver Payments Approval screen)

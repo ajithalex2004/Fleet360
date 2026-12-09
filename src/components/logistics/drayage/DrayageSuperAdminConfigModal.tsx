@@ -901,6 +901,63 @@ export function DrayageSuperAdminConfigModal({
               </div>
             </div>
           </div>
+
+          {/* Section 5: Driver App */}
+          <div
+            style={{
+              padding: '1rem 1.1rem',
+              borderRadius: '12px',
+              background: '#f8fafc',
+              border: '1px solid #e2e8f0',
+            }}
+          >
+            <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#0f172a', marginBottom: '0.3rem' }}>
+              5. Driver App: Reject Newly Assigned Jobs
+            </div>
+            <div style={{ fontSize: '0.74rem', color: '#475569', marginBottom: '0.6rem' }}>
+              Drivers always see <b>Accept</b> and <b>Reject</b> on a newly assigned job. When off, Reject is shown
+              disabled and only Accept works. When on, a rejected job goes back to the queue (Pending, unassigned) with
+              the driver&apos;s reason in its history and chat.
+            </div>
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
+              <button
+                type="button"
+                data-testid="cfg-driver-reject-off"
+                onClick={() => setDraft((prev) => ({ ...prev, driverJobRejectEnabled: false }))}
+                style={{
+                  flex: 1,
+                  padding: '7px 10px',
+                  borderRadius: '8px',
+                  fontSize: '0.74rem',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  background: !draft.driverJobRejectEnabled ? '#0f172a' : '#ffffff',
+                  color: !draft.driverJobRejectEnabled ? '#ffffff' : '#334155',
+                  border: !draft.driverJobRejectEnabled ? '1px solid #0f172a' : '1px solid #cbd5e1',
+                }}
+              >
+                Accept Only (Reject Disabled)
+              </button>
+              <button
+                type="button"
+                data-testid="cfg-driver-reject-on"
+                onClick={() => setDraft((prev) => ({ ...prev, driverJobRejectEnabled: true }))}
+                style={{
+                  flex: 1,
+                  padding: '7px 10px',
+                  borderRadius: '8px',
+                  fontSize: '0.74rem',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  background: draft.driverJobRejectEnabled ? '#dc2626' : '#ffffff',
+                  color: draft.driverJobRejectEnabled ? '#ffffff' : '#334155',
+                  border: draft.driverJobRejectEnabled ? '1px solid #dc2626' : '1px solid #cbd5e1',
+                }}
+              >
+                Allow Drivers to Reject
+              </button>
+            </div>
+          </div>
         </div>
 
         {/* Footer */}
