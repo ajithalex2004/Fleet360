@@ -1,3 +1,4 @@
+import { useDriverTr } from '@/lib/i18n/use-driver-tr';
 /**
  * src/app/(driver)/driver-app/trip-history/page.tsx
  *
@@ -52,6 +53,7 @@ function formatMinor(minor: number, currency: string): string {
 }
 
 export default function TripHistoryPage() {
+  const tr = useDriverTr();
   const [trips, setTrips] = useState<TripSummary[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>('');
@@ -69,7 +71,7 @@ export default function TripHistoryPage() {
         if (cancelled) return;
         setTrips(data.trips);
       } catch (e) {
-        if (!cancelled) setErr(e instanceof Error ? e.message : 'load failed');
+        if (!cancelled) setErr(e instanceof Error ? e.message : tr("load failed"));
       }
     })();
     return () => { cancelled = true; };
@@ -81,8 +83,8 @@ export default function TripHistoryPage() {
         <div className="flex items-center gap-2">
           <BackButton />
           <div className="flex-1 min-w-0">
-            <div className="text-[11px] uppercase tracking-wider text-slate-400">Past</div>
-            <div className="text-xl font-bold text-white truncate">Trip History</div>
+            <div className="text-[11px] uppercase tracking-wider text-slate-400">{tr("Past")}</div>
+            <div className="text-xl font-bold text-white truncate">{tr("Trip History")}</div>
           </div>
         </div>
       </header>
@@ -106,20 +108,20 @@ export default function TripHistoryPage() {
                   : 'border border-white/10 bg-slate-900 text-slate-300 hover:bg-slate-800'
               }`}
             >
-              {s || 'All'}
+              {s || tr("All")}
             </button>
           ))}
         </div>
 
         {trips === null && (
           <div className="rounded-xl border border-white/10 bg-slate-900 p-4 text-sm text-slate-400">
-            Loading…
+            {tr("Loading…")}
           </div>
         )}
 
         {trips !== null && trips.length === 0 && (
           <div className="rounded-xl border border-white/10 bg-slate-900 p-4 text-sm text-slate-400">
-            No trips in your history. Trip roster sync is on the roadmap — for now, the admin app&apos;s trip scheduler is the source of truth.
+            {tr("No trips in your history. Trip roster sync is on the roadmap — for now, the admin app's trip scheduler is the source of truth.")}
           </div>
         )}
 
@@ -128,7 +130,7 @@ export default function TripHistoryPage() {
             <div className="flex items-start justify-between">
               <div>
                 <div className="text-xs uppercase tracking-wider text-slate-400">
-                  {t.tripNumber ?? 'Trip'}
+                  {t.tripNumber ?? tr("Trip")}
                   {t.shiftType && ` · ${t.shiftType}`}
                   {t.direction && ` · ${t.direction}`}
                 </div>
@@ -158,7 +160,7 @@ export default function TripHistoryPage() {
               )}
               {t.fuelCount > 0 && (
                 <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-amber-300">
-                  ⛽ {t.fuelCount} fuel
+                  ⛽ {t.fuelCount} {tr("fuel")}
                 </span>
               )}
               {t.expenseCount > 0 && (
@@ -167,7 +169,7 @@ export default function TripHistoryPage() {
                 </span>
               )}
               {t.dvirCount === 0 && t.fuelCount === 0 && t.expenseCount === 0 && (
-                <span className="text-[11px] text-slate-500">No data captured yet</span>
+                <span className="text-[11px] text-slate-500">{tr("No data captured yet")}</span>
               )}
             </div>
           </article>

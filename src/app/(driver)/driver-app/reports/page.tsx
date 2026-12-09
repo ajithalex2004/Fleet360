@@ -1,3 +1,4 @@
+import { useDriverTr } from '@/lib/i18n/use-driver-tr';
 /**
  * src/app/(driver)/driver-app/reports/page.tsx
  *
@@ -63,6 +64,7 @@ const STATUS_FILTERS: { id: StatusFilter; label: string }[] = [
 ];
 
 function ReportsInner() {
+  const tr = useDriverTr();
   const router = useRouter();
   const [reports, setReports] = useState<Report[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -80,14 +82,14 @@ function ReportsInner() {
       params.set('limit', '50');
       const r = await fetch(`/api/driver-app/reports?${params.toString()}`, { credentials: 'include' });
       if (!r.ok) {
-        setErr(`Failed to load (${r.status})`);
+        setErr(tr(`Failed to load (${r.status})`));
         setReports([]);
         return;
       }
       const data = await r.json();
       setReports(data.reports ?? []);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'network error');
+      setErr(e instanceof Error ? e.message : tr("network error"));
       setReports([]);
     }
   }, [kindFilter, statusFilter]);
@@ -119,15 +121,15 @@ function ReportsInner() {
         <div className="flex items-center gap-2">
           <BackButton />
           <div className="flex-1 min-w-0">
-            <div className="text-[11px] uppercase tracking-wider text-slate-400">My reports</div>
-            <div className="text-xl font-bold text-white truncate">Recent submissions</div>
+            <div className="text-[11px] uppercase tracking-wider text-slate-400">{tr("My reports")}</div>
+            <div className="text-xl font-bold text-white truncate">{tr("Recent submissions")}</div>
           </div>
           <button
             type="button"
             onClick={() => router.push('/driver-app/report')}
             className="rounded-lg bg-violet-600 px-3 py-2 text-sm font-semibold text-white hover:bg-violet-500"
           >
-            + New
+            {tr("+ New")}
           </button>
         </div>
       </header>
@@ -178,12 +180,12 @@ function ReportsInner() {
 
         {/* List */}
         {reports === null ? (
-          <div className="rounded-xl border border-white/10 bg-slate-900 p-4 text-sm text-slate-400">Loading…</div>
+          <div className="rounded-xl border border-white/10 bg-slate-900 p-4 text-sm text-slate-400">{tr("Loading…")}</div>
         ) : reports.length === 0 ? (
           <div className="rounded-xl border border-white/10 bg-slate-900 p-4 text-sm text-slate-400">
             {kindFilter === 'ALL' && statusFilter === 'ALL'
-              ? 'No reports yet. Tap "+ New" to file one.'
-              : 'No reports match these filters.'}
+              ? tr("No reports yet. Tap \"+ New\" to file one.")
+              : tr("No reports match these filters.")}
           </div>
         ) : (
           <div className="space-y-2">
@@ -217,6 +219,7 @@ function ReportCard({
   onCancel: () => void;
   cancelling: boolean;
 }) {
+  const tr = useDriverTr();
   const meta = getTypeMeta(report.kind, report.type);
   const subtypeMeta = report.subtype ? getSubtypeMeta(report.subtype) : null;
   const statusMeta = STATUS_META[report.status];
@@ -268,18 +271,18 @@ function ReportCard({
           {/* Status timeline */}
           <div className="mt-3 space-y-1 text-[11px] text-slate-400">
             {report.acknowledgedAt && (
-              <div>✓ Acknowledged {timeAgo(report.acknowledgedAt)}</div>
+              <div>{tr("✓ Acknowledged")} {timeAgo(report.acknowledgedAt)}</div>
             )}
             {report.resolvedAt && (
-              <div className="text-emerald-300">✓ Resolved {timeAgo(report.resolvedAt)}</div>
+              <div className="text-emerald-300">{tr("✓ Resolved")} {timeAgo(report.resolvedAt)}</div>
             )}
             {report.resolutionNotes && (
               <div className="rounded bg-emerald-500/10 px-2 py-1 text-emerald-200">
-                <span className="font-semibold">Dispatcher note: </span>{report.resolutionNotes}
+                <span className="font-semibold">{tr("Dispatcher note:")} </span>{report.resolutionNotes}
               </div>
             )}
             {report.cancelledAt && (
-              <div className="text-slate-500">✕ Cancelled {timeAgo(report.cancelledAt)}</div>
+              <div className="text-slate-500">{tr("✕ Cancelled")} {timeAgo(report.cancelledAt)}</div>
             )}
           </div>
 
@@ -291,7 +294,7 @@ function ReportCard({
               disabled={cancelling}
               className="mt-3 w-full rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm font-semibold text-rose-300 transition hover:bg-rose-500/20 disabled:opacity-50"
             >
-              {cancelling ? 'Cancelling…' : 'Cancel report'}
+              {cancelling ? tr("Cancelling…") : tr("Cancel report")}
             </button>
           )}
         </div>
@@ -311,8 +314,9 @@ function timeAgo(iso: string): string {
 }
 
 export default function ReportsPage() {
+  const tr = useDriverTr();
   return (
-    <Suspense fallback={<div className="flex min-h-screen items-center justify-center bg-slate-950 text-slate-400">Loading…</div>}>
+    <Suspense fallback={<div className="flex min-h-screen items-center justify-center bg-slate-950 text-slate-400">{tr("Loading…")}</div>}>
       <ReportsInner />
     </Suspense>
   );

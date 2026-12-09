@@ -1,3 +1,4 @@
+import { useDriverTr } from '@/lib/i18n/use-driver-tr';
 /**
  * src/app/(driver)/driver-app/fuel-entry/page.tsx
  *
@@ -31,6 +32,7 @@ interface LocationState {
 }
 
 export default function FuelEntryPage() {
+  const tr = useDriverTr();
   const router = useRouter();
   const [liters, setLiters] = useState('');
   const [costMajor, setCostMajor] = useState('');
@@ -53,7 +55,7 @@ export default function FuelEntryPage() {
 
   const captureLocation = useCallback(() => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setErr('Geolocation not available on this device.');
+      setErr(tr("Geolocation not available on this device."));
       return;
     }
     navigator.geolocation.getCurrentPosition(
@@ -105,7 +107,7 @@ export default function FuelEntryPage() {
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 5_000_000) {
-      setErr('Photo is too large (max 5 MB).');
+      setErr(tr("Photo is too large (max 5 MB)."));
       return;
     }
     const reader = new FileReader();
@@ -120,7 +122,7 @@ export default function FuelEntryPage() {
       });
       setErr(null);
     };
-    reader.onerror = () => setErr('Could not read photo.');
+    reader.onerror = () => setErr(tr("Could not read photo."));
     reader.readAsDataURL(file);
   };
 
@@ -129,11 +131,11 @@ export default function FuelEntryPage() {
     const L = Number(liters);
     const C = Number(costMajor);
     if (!Number.isFinite(L) || L <= 0) {
-      setErr('Enter a valid liter amount.');
+      setErr(tr("Enter a valid liter amount."));
       return;
     }
     if (!Number.isFinite(C) || C < 0) {
-      setErr('Enter a valid cost amount.');
+      setErr(tr("Enter a valid cost amount."));
       return;
     }
     setBusy(true);
@@ -178,7 +180,7 @@ export default function FuelEntryPage() {
       }
       setSubmittedId(entryId.current);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'submit failed');
+      setErr(e instanceof Error ? e.message : tr("submit failed"));
     } finally {
       setBusy(false);
     }
@@ -191,7 +193,7 @@ export default function FuelEntryPage() {
           <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-600 text-2xl font-bold text-white">
             ✓
           </div>
-          <h1 className="text-2xl font-bold text-white">Fuel entry saved</h1>
+          <h1 className="text-2xl font-bold text-white">{tr("Fuel entry saved")}</h1>
           <p className="mt-2 text-sm text-slate-400">
             {liters} L · {costMajor} {currency}
             {location && ` · ${location.lat.toFixed(4)}, ${location.lng.toFixed(4)}`}
@@ -202,7 +204,7 @@ export default function FuelEntryPage() {
           onClick={() => router.push('/driver-app/menu')}
           className="rounded-xl bg-violet-600 px-4 py-4 text-base font-semibold text-white transition hover:bg-violet-500"
         >
-          Back to menu
+          {tr("Back to menu")}
         </button>
         <button
           type="button"
@@ -220,7 +222,7 @@ export default function FuelEntryPage() {
           }}
           className="mt-3 rounded-xl border border-white/10 px-4 py-3 text-sm font-medium text-slate-300 hover:bg-white/5"
         >
-          Log another fill-up
+          {tr("Log another fill-up")}
         </button>
       </div>
     );
@@ -232,8 +234,8 @@ export default function FuelEntryPage() {
         <div className="flex items-center gap-2">
           <BackButton />
           <div className="flex-1 min-w-0">
-            <div className="text-[11px] uppercase tracking-wider text-slate-400">New</div>
-            <div className="text-xl font-bold text-white truncate">Fuel Entry</div>
+            <div className="text-[11px] uppercase tracking-wider text-slate-400">{tr("New")}</div>
+            <div className="text-xl font-bold text-white truncate">{tr("Fuel Entry")}</div>
           </div>
         </div>
       </header>
@@ -242,11 +244,11 @@ export default function FuelEntryPage() {
         {/* Liters + cost */}
         <section className="rounded-2xl border border-white/10 bg-slate-900 p-4">
           <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-slate-300">
-            Fill-up
+            {tr("Fill-up")}
           </h2>
           <div className="grid grid-cols-2 gap-3">
             <label className="block">
-              <span className="text-xs text-slate-400">Liters</span>
+              <span className="text-xs text-slate-400">{tr("Liters")}</span>
               <input
                 type="number"
                 inputMode="decimal"
@@ -260,12 +262,12 @@ export default function FuelEntryPage() {
               />
             </label>
             <label className="block">
-              <span className="text-xs text-slate-400">Cost</span>
+              <span className="text-xs text-slate-400">{tr("Cost")}</span>
               <div className="mt-1 flex gap-1">
                 <select
                   value={currency}
                   onChange={(e) => setCurrency(e.target.value)}
-                  className="rounded-l-lg border border-r-0 border-white/10 bg-slate-950 px-2 text-sm text-white focus:border-violet-500 focus:outline-none"
+                  className="rounded-s-lg border border-e-0 border-white/10 bg-slate-950 px-2 text-sm text-white focus:border-violet-500 focus:outline-none"
                 >
                   <option value="AED">AED</option>
                   <option value="INR">INR</option>
@@ -281,13 +283,13 @@ export default function FuelEntryPage() {
                   placeholder="0.00"
                   value={costMajor}
                   onChange={(e) => setCostMajor(e.target.value)}
-                  className="w-full rounded-r-lg border border-white/10 bg-slate-950 px-3 py-3 text-base text-white placeholder-slate-500 focus:border-violet-500 focus:outline-none"
+                  className="w-full rounded-e-lg border border-white/10 bg-slate-950 px-3 py-3 text-base text-white placeholder-slate-500 focus:border-violet-500 focus:outline-none"
                 />
               </div>
             </label>
           </div>
           <label className="mt-3 block">
-            <span className="text-xs text-slate-400">Odometer (optional)</span>
+            <span className="text-xs text-slate-400">{tr("Odometer (optional)")}</span>
             <input
               type="number"
               inputMode="numeric"
@@ -303,7 +305,7 @@ export default function FuelEntryPage() {
         {/* Location */}
         <section className="rounded-2xl border border-white/10 bg-slate-900 p-4">
           <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-slate-300">
-            Filling location
+            {tr("Filling location")}
           </h2>
           {location ? (
             <div className="mb-2 flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-200">
@@ -314,7 +316,7 @@ export default function FuelEntryPage() {
                 onClick={() => setLocation(null)}
                 className="ml-auto text-xs text-emerald-300 underline"
               >
-                Clear
+                {tr("Clear")}
               </button>
             </div>
           ) : (
@@ -323,14 +325,14 @@ export default function FuelEntryPage() {
               onClick={captureLocation}
               className="mb-2 w-full rounded-lg border border-white/10 bg-slate-800 px-3 py-3 text-sm text-slate-200 hover:bg-slate-700"
             >
-              📍 Capture current location
+              {tr("📍 Capture current location")}
             </button>
           )}
           <label className="block">
-            <span className="text-xs text-slate-400">Station name (optional)</span>
+            <span className="text-xs text-slate-400">{tr("Station name (optional)")}</span>
             <input
               type="text"
-              placeholder="e.g. ADNOC Al Quoz"
+              placeholder={tr("e.g. ADNOC Al Quoz")}
               value={locationName}
               onChange={(e) => setLocationName(e.target.value)}
               className="mt-1 w-full rounded-lg border border-white/10 bg-slate-950 px-3 py-3 text-sm text-white placeholder-slate-500 focus:border-violet-500 focus:outline-none"
@@ -341,18 +343,18 @@ export default function FuelEntryPage() {
         {/* Bill photo */}
         <section className="rounded-2xl border border-white/10 bg-slate-900 p-4">
           <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-slate-300">
-            Bill photo (optional)
+            {tr("Bill photo (optional)")}
           </h2>
           {billPhoto ? (
             <div className="mb-2 flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-200">
               <span>📎</span>
-              <span className="flex-1 truncate">{(billPhoto.size / 1024).toFixed(0)} KB · {billPhoto.mime}</span>
+              <span className="flex-1 truncate">{(billPhoto.size / 1024).toFixed(0)} {tr("KB ·")} {billPhoto.mime}</span>
               <button
                 type="button"
                 onClick={() => setBillPhoto(null)}
                 className="text-xs text-emerald-300 underline"
               >
-                Remove
+                {tr("Remove")}
               </button>
             </div>
           ) : (
@@ -361,7 +363,7 @@ export default function FuelEntryPage() {
               onClick={() => fileInputRef.current?.click()}
               className="w-full rounded-lg border border-white/10 bg-slate-800 px-3 py-3 text-sm text-slate-200 hover:bg-slate-700"
             >
-              📷 Take / pick bill photo
+              {tr("📷 Take / pick bill photo")}
             </button>
           )}
           <input
@@ -376,12 +378,12 @@ export default function FuelEntryPage() {
 
         {/* Notes */}
         <label className="block rounded-2xl border border-white/10 bg-slate-900 p-4">
-          <span className="text-xs text-slate-400">Notes (optional)</span>
+          <span className="text-xs text-slate-400">{tr("Notes (optional)")}</span>
           <textarea
             rows={2}
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
-            placeholder="Anything notable about this fill-up"
+            placeholder={tr("Anything notable about this fill-up")}
             className="mt-1 w-full rounded-lg border border-white/10 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-violet-500 focus:outline-none"
           />
         </label>
@@ -398,7 +400,7 @@ export default function FuelEntryPage() {
           disabled={busy || !liters || !costMajor}
           className="sticky bottom-4 w-full rounded-2xl bg-amber-500 px-4 py-4 text-base font-semibold text-slate-950 shadow-lg transition hover:bg-amber-400 disabled:opacity-50"
         >
-          {busy ? 'Saving…' : 'Save fuel entry'}
+          {busy ? tr("Saving…") : tr("Save fuel entry")}
         </button>
       </main>
     </div>

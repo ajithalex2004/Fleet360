@@ -97,7 +97,7 @@ describe('driver vehicle login stays in the caller\'s tenant', () => {
     }
   });
 
-  it('returns only the assigned vehicle when a vehicle is assigned to the logged-in driver', async () => {
+  it('lists the assigned vehicle first, with the other vehicles still selectable', async () => {
     h.driverFindFirst.mockResolvedValue({
       id: 'drv-1',
       name: 'Biju',
@@ -144,9 +144,11 @@ describe('driver vehicle login stays in the caller\'s tenant', () => {
     const json = await res.json();
     expect(json.hasSession).toBe(true);
     expect(json.driver.assignedVehicleId).toBe('veh-assigned');
-    expect(json.vehicles).toHaveLength(1);
+    expect(json.vehicles).toHaveLength(2);
     expect(json.vehicles[0].id).toBe('veh-assigned');
     expect(json.vehicles[0].licensePlate).toBe('DXB-41087');
     expect(json.vehicles[0].isAssignedToMe).toBe(true);
+    expect(json.vehicles[1].id).toBe('veh-other');
+    expect(json.vehicles[1].isAssignedToMe).toBe(false);
   });
 });

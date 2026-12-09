@@ -15,6 +15,7 @@
 import type { Metadata, Viewport } from 'next';
 import React from 'react';
 import { ForceDarkTheme } from '@/components/driver-app/ForceDarkTheme';
+import { DriverLanguageBar } from '@/components/driver-app/DriverLanguageBar';
 import { MobileLanguageProvider } from '@/contexts/MobileLanguageContext';
 import { MobileThemeProvider } from '@/contexts/MobileThemeContext';
 import { DriverTrackingProvider } from '@/contexts/DriverTrackingContext';
@@ -65,6 +66,7 @@ export default function DriverAppLayout({ children }: { children: React.ReactNod
         <MobileLanguageProvider defaultLanguage="en">
           <DriverTrackingProvider>
             <div className="dark min-h-screen bg-slate-950 text-slate-100 antialiased">
+              <DriverLanguageBar />
               {children}
             </div>
           </DriverTrackingProvider>

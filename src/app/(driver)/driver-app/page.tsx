@@ -1,3 +1,4 @@
+import { useDriverTr } from '@/lib/i18n/use-driver-tr';
 /**
  * src/app/(driver)/driver-app/page.tsx
  *
@@ -335,10 +336,10 @@ const UI_STRINGS: Record<MobileLanguage, Record<string, string>> = {
     step2Badge: 'Step 2 · Prime Mover Assignment',
     vehiclePromptTitle: 'Enter Vehicle ID & Odometer',
     vehiclePromptSubtitle: 'Confirm your vehicle and dashboard odometer reading to view your assigned jobs.',
-    assignedVehicleLabel: 'Select Vehicle',
+    assignedVehicleLabel: 'Enter Vehicle ID/Plate No.',
     assignedToProfile: '★ Assigned to Profile',
     noVehicleAssigned: 'No Vehicle Assigned',
-    blankVehicleOption: '— Blank / Enter Vehicle ID or Plate Manually —',
+    blankVehicleOption: '— Select Vehicle —',
     customVehicleLabel: 'Enter Vehicle ID / License Plate *',
     customVehiclePlaceholder: 'Enter Vehicle ID or Plate (e.g. DXB-41087, PM-001)',
     startingOdometerLabel: 'Starting Odometer (km) *',
@@ -374,10 +375,10 @@ const UI_STRINGS: Record<MobileLanguage, Record<string, string>> = {
     step2Badge: 'الخطوة ٢ · تعيين المركبة',
     vehiclePromptTitle: 'أدخل رقم المركبة وقراءة العداد',
     vehiclePromptSubtitle: 'تحقق من مركبتك وقراءة العداد لعرض مهامك المخصصة.',
-    assignedVehicleLabel: 'اختر المركبة',
+    assignedVehicleLabel: 'أدخل رقم المركبة / رقم اللوحة',
     assignedToProfile: '★ مخصصة لحسابك',
     noVehicleAssigned: 'غير مخصصة لمركبة',
-    blankVehicleOption: '— فارغ / إدخال رقم المركبة أو اللوحة يدوياً —',
+    blankVehicleOption: '— اختر المركبة —',
     customVehicleLabel: 'أدخل رقم المركبة أو رقم اللوحة *',
     customVehiclePlaceholder: 'مثال: DXB-41087 أو PM-001',
     startingOdometerLabel: 'عداد المسافات الأولي (كم) *',
@@ -413,10 +414,10 @@ const UI_STRINGS: Record<MobileLanguage, Record<string, string>> = {
     step2Badge: 'चरण 2 · वाहन असाइनमेंट',
     vehiclePromptTitle: 'वाहन आईडी और ओडोमीटर दर्ज करें',
     vehiclePromptSubtitle: 'अपने जॉब्स देखने के लिए अपने वाहन और डैशबोर्ड ओडोमीटर की पुष्टि करें।',
-    assignedVehicleLabel: 'वाहन चुनें',
+    assignedVehicleLabel: 'वाहन आईडी / प्लेट नंबर दर्ज करें',
     assignedToProfile: '★ प्रोफ़ाइल को सौंपा गया',
     noVehicleAssigned: 'कोई वाहन असाइन नहीं है',
-    blankVehicleOption: '— खाली / वाहन आईडी या प्लेट मैन्युअल दर्ज करें —',
+    blankVehicleOption: '— वाहन चुनें —',
     customVehicleLabel: 'वाहन आईडी या लाइसेंस प्लेट दर्ज करें *',
     customVehiclePlaceholder: 'वाहन आईडी या प्लेट दर्ज करें (उदा. DXB-41087, PM-001)',
     startingOdometerLabel: 'प्रारंभिक ओडोमीटर (किमी) *',
@@ -437,8 +438,9 @@ const UI_STRINGS: Record<MobileLanguage, Record<string, string>> = {
 };
 
 export default function DriverAppLauncher() {
+  const tr = useDriverTr();
   const router = useRouter();
-  const { language, setLanguage } = useMobileI18n();
+  const { language } = useMobileI18n();
   const txt = UI_STRINGS[language] || UI_STRINGS.en;
   const [showServerModal, setShowServerModal] = useState(false);
   const [serverUrlInput, setServerUrlInput] = useState('');
@@ -985,8 +987,8 @@ export default function DriverAppLauncher() {
       const assignedVehicle = assignedVehicles[0] || null;
 
       if (assignedVehicle) {
-        // Driver has an assigned vehicle: ONLY show the assigned vehicle in the Vehicle ID column
-        setFleetVehicles(assignedVehicles);
+        // Driver has an assigned vehicle: pre-select it, but keep the other vehicles selectable
+        setFleetVehicles([...assignedVehicles, ...vehicles.filter((v) => !assignedVehicles.includes(v))]);
         setHasAssignedVehicleOnProfile(true);
         setSelectedVehicle(assignedVehicle);
         setCustomVehicleQuery(assignedVehicle.licensePlate || assignedVehicle.vehicleCode || '');
@@ -1049,7 +1051,7 @@ export default function DriverAppLauncher() {
   const doBiometricLogin = async (usernameHint?: string) => {
     const targetUsername = (usernameHint || username || bioHint?.email || '').trim();
     if (!targetUsername) {
-      setErrorMsg('Enter your Driver Email or Employee ID first, then tap Biometric Sign-In.');
+      setErrorMsg(tr("Enter your Driver Email or Employee ID first, then tap Biometric Sign-In."));
       setPhase('needs-password');
       return;
     }
@@ -1144,7 +1146,7 @@ export default function DriverAppLauncher() {
       setErrorMsg(
         err instanceof Error
           ? err.message
-          : 'Biometric verification failed. Please sign in with your password.',
+          : tr("Biometric verification failed. Please sign in with your password."),
       );
       setPhase('needs-password');
     }
@@ -1171,7 +1173,7 @@ export default function DriverAppLauncher() {
       );
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : 'Unable to enable biometric sign-in right now.',
+        err instanceof Error ? err.message : tr("Unable to enable biometric sign-in right now."),
       );
     } finally {
       setBioEnrolling(false);
@@ -1193,7 +1195,7 @@ export default function DriverAppLauncher() {
     }
     const trimmedEmail = username.trim();
     if (!trimmedEmail || !password) {
-      setErrorMsg('Please enter your Driver Email and Password.');
+      setErrorMsg(tr("Please enter your Driver Email and Password."));
       setPhase('needs-password');
       return;
     }
@@ -1210,7 +1212,7 @@ export default function DriverAppLauncher() {
       const data = await parseJsonSafely(r);
 
       if (!r.ok) {
-        setErrorMsg(data?.message || data?.error || 'Invalid email or password');
+        setErrorMsg(data?.message || data?.error || tr("Invalid email or password"));
         setPhase('needs-password');
         return;
       }
@@ -1295,7 +1297,7 @@ export default function DriverAppLauncher() {
       // Immediately transition to Vehicle ID & Odometer step
       await proceedToVehicleOdometer(displayName, resolvedDriverEmail);
     } catch (e) {
-      setErrorMsg(e instanceof Error ? e.message : 'Unable to reach server. Please check your connection.');
+      setErrorMsg(e instanceof Error ? e.message : tr("Unable to reach server. Please check your connection."));
       setPhase('needs-password');
     }
   };
@@ -1324,13 +1326,13 @@ export default function DriverAppLauncher() {
       : customVehicleQuery.trim();
 
     if (!ident) {
-      setErrorMsg('Please enter a Vehicle ID / License Plate or select a vehicle.');
+      setErrorMsg(tr("Please enter a Vehicle ID / License Plate or select a vehicle."));
       return;
     }
 
     const odoValue = Number(odometerInput);
     if (!odometerInput || isNaN(odoValue) || odoValue <= 0) {
-      setErrorMsg('Please enter a valid positive Starting Odometer reading in km.');
+      setErrorMsg(tr("Please enter a valid positive Starting Odometer reading in km."));
       return;
     }
 
@@ -1434,7 +1436,7 @@ export default function DriverAppLauncher() {
       // 5. Immediately transition to Driver Checklist!
       router.push('/driver-app/today');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to initialize shift');
+      setErrorMsg(err instanceof Error ? err.message : tr("Failed to initialize shift"));
       setIsStartingChecklist(false);
     }
   };
@@ -1521,7 +1523,7 @@ export default function DriverAppLauncher() {
           <button
             type="button"
             onClick={toggleTheme}
-            title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            title={isDark ? tr("Switch to Light Mode") : tr("Switch to Dark Mode")}
             className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-slate-900 text-slate-700 dark:text-amber-300 hover:bg-slate-200 dark:hover:bg-slate-800 transition shadow-sm"
           >
             {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4 text-violet-600" />}
@@ -1548,54 +1550,19 @@ export default function DriverAppLauncher() {
           <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
             OTA {otaStatus?.currentBundleVersion || LOCAL_OTA_BUNDLE_VERSION}
-            {otaStatus?.otaApplied ? ' • Live Synced' : ''}
+            {otaStatus?.otaApplied ? tr(" • Live Synced") : ''}
           </span>
           {telemetryMode && (
             <span className="inline-flex items-center gap-1 rounded-full border border-violet-500/30 bg-violet-500/10 px-2.5 py-0.5 text-[10px] font-bold text-violet-700 dark:text-violet-300">
               <Navigation className="h-2.5 w-2.5" />
               {telemetryMode === 'NATIVE_FOREGROUND_SERVICE'
-                ? 'Android Foreground GPS Active'
-                : 'WakeLock Background GPS Active'}
+                ? tr("Android Foreground GPS Active")
+                : tr("WakeLock Background GPS Active")}
             </span>
           )}
         </div>
 
-        {/* 3-Language Switcher (English / العربية / हिन्दी) */}
-        <div className="mt-3 flex items-center justify-center gap-1 rounded-xl bg-white dark:bg-slate-900/90 p-1 border-2 border-slate-300 dark:border-white/10 max-w-[270px] mx-auto shadow-sm">
-          <button
-            type="button"
-            onClick={() => setLanguage('en')}
-            className={`flex-1 rounded-lg py-1.5 text-xs font-bold transition ${
-              language === 'en'
-                ? 'bg-violet-600 text-white shadow'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
-            }`}
-          >
-            English
-          </button>
-          <button
-            type="button"
-            onClick={() => setLanguage('ar')}
-            className={`flex-1 rounded-lg py-1.5 text-xs font-bold transition ${
-              language === 'ar'
-                ? 'bg-violet-600 text-white shadow'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
-            }`}
-          >
-            العربية
-          </button>
-          <button
-            type="button"
-            onClick={() => setLanguage('hi')}
-            className={`flex-1 rounded-lg py-1.5 text-xs font-bold transition ${
-              language === 'hi'
-                ? 'bg-violet-600 text-white shadow'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
-            }`}
-          >
-            हिन्दी
-          </button>
-        </div>
+        {/* Language switcher now lives in the shared DriverLanguageBar (driver layout), shown on every page */}
       </div>
 
       {/* Alerts */}
@@ -1622,9 +1589,6 @@ export default function DriverAppLauncher() {
                 )}
               </div>
               <h2 className="text-lg font-black text-slate-950 dark:text-white">{txt.vehiclePromptTitle}</h2>
-              <p className="text-xs font-semibold text-slate-600 dark:text-slate-400 mt-0.5">
-                {txt.vehiclePromptSubtitle}
-              </p>
             </div>
 
             <form onSubmit={handleConfirmVehicleAndOdometer} className="space-y-4">
@@ -1634,20 +1598,20 @@ export default function DriverAppLauncher() {
                   <span className="flex items-center gap-1.5">
                     <Car className="h-4 w-4 text-violet-600 dark:text-violet-400" /> {txt.assignedVehicleLabel}
                   </span>
-                  {hasAssignedVehicleOnProfile && selectedVehicle ? (
+                  {selectedVehicle?.isAssignedToMe ? (
                     <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-black">
                       {txt.assignedToProfile}
                     </span>
-                  ) : (
+                  ) : !hasAssignedVehicleOnProfile ? (
                     <span className="text-[10px] text-amber-600 dark:text-amber-400 font-black uppercase">
                       {txt.noVehicleAssigned}
                     </span>
-                  )}
+                  ) : null}
                 </label>
 
                 <select
                   value={selectedVehicle?.id || ''}
-                  disabled={hasAssignedVehicleOnProfile && fleetVehicles.length === 1}
+                  required={fleetVehicles.length > 0}
                   onChange={(e) => {
                     const val = e.target.value;
                     if (!val) {
@@ -1665,7 +1629,7 @@ export default function DriverAppLauncher() {
                   }}
                   className="w-full rounded-xl border-2 border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-slate-950 px-3.5 py-3 text-sm font-bold text-slate-950 dark:text-white focus:border-violet-600 focus:outline-none disabled:opacity-100 disabled:cursor-default"
                 >
-                  {!hasAssignedVehicleOnProfile && (
+                  {(!hasAssignedVehicleOnProfile || !selectedVehicle) && (
                     <option value="">{txt.blankVehicleOption}</option>
                   )}
                   {fleetVehicles.map((v) => (
@@ -1676,120 +1640,23 @@ export default function DriverAppLauncher() {
                 </select>
               </div>
 
-              {/* Enter Vehicle ID / License Plate Column (Locked to assigned plate when driver has an assigned vehicle) */}
-              <div>
-                <label className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-300 mb-1.5 flex items-center justify-between">
-                  <span>{txt.customVehicleLabel}</span>
-                  {(selectedVehicle || matchedVehicleFromInput) && (
-                    <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
-                      ✓ {(selectedVehicle || matchedVehicleFromInput)?.make} {(selectedVehicle || matchedVehicleFromInput)?.model}
-                    </span>
-                  )}
-                </label>
-                <input
-                  type="text"
-                  list="logistics-vehicles-datalist"
-                  required
-                  readOnly={hasAssignedVehicleOnProfile && Boolean(selectedVehicle)}
-                  placeholder={txt.customVehiclePlaceholder}
-                  value={
-                    hasAssignedVehicleOnProfile && selectedVehicle
-                      ? selectedVehicle.licensePlate || selectedVehicle.vehicleCode || ''
-                      : customVehicleQuery
-                  }
-                  onChange={(e) => {
-                    if (hasAssignedVehicleOnProfile && selectedVehicle) return;
-                    const nextVal = e.target.value;
-                    setCustomVehicleQuery(nextVal);
-                    const q = nextVal.trim().toLowerCase();
-                    const compactQ = q.replace(/[^a-z0-9]/g, '');
-                    const match = fleetVehicles.find((v) => {
-                      const plate = (v.licensePlate || '').toLowerCase();
-                      const code = (v.vehicleCode || '').toLowerCase();
-                      return plate === q || code === q || (compactQ.length >= 4 && plate.replace(/[^a-z0-9]/g, '') === compactQ);
-                    });
-                    if (match) {
-                      setSelectedVehicle(match);
-                      if (match.odometerReading) {
-                        setOdometerInput(String(match.odometerReading));
-                      }
-                    } else {
-                      setSelectedVehicle(null);
-                    }
-                  }}
-                  dir="ltr"
-                  className="w-full rounded-xl border-2 border-violet-400 dark:border-violet-500/50 bg-slate-50 dark:bg-slate-950 px-4 py-3 font-mono text-base font-black uppercase text-slate-950 dark:text-white placeholder-slate-400 focus:border-violet-600 focus:outline-none text-left read-only:cursor-default"
-                />
-                <datalist id="logistics-vehicles-datalist">
-                  {fleetVehicles.map((v) => {
-                    const primary = v.licensePlate || v.vehicleCode || '';
-                    return (
-                      <option
-                        key={v.id}
-                        value={primary}
-                        label={`${v.vehicleCode || 'LOGISTICS'} — ${v.make || ''} ${v.model || ''}`}
-                      />
-                    );
-                  })}
-                </datalist>
-                {!hasAssignedVehicleOnProfile && !selectedVehicle && fleetVehicles.length > 0 && (
-                  <div className="mt-2.5 rounded-xl border border-slate-300 dark:border-white/10 bg-slate-50 dark:bg-slate-950/90 p-2.5">
-                    <div className="mb-1.5 flex items-center justify-between">
-                      <span className="text-[10px] font-black uppercase tracking-wider text-violet-600 dark:text-violet-400">
-                        Logistics Vehicles ({fleetVehicles.length}) — Tap to Select:
-                      </span>
-                    </div>
-                    <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
-                      {fleetVehicles
-                        .filter((v) => {
-                          const q = customVehicleQuery.trim().toLowerCase();
-                          if (!q) return true;
-                          const plate = (v.licensePlate || '').toLowerCase();
-                          const code = (v.vehicleCode || '').toLowerCase();
-                          const model = `${v.make || ''} ${v.model || ''}`.toLowerCase();
-                          return plate.includes(q) || code.includes(q) || model.includes(q);
-                        })
-                        .map((v) => {
-                          const plateLabel = v.licensePlate || v.vehicleCode || '';
-                          const codeLabel = v.vehicleCode || 'LOGISTICS';
-                          const isMatched =
-                            customVehicleQuery.trim().toUpperCase() === plateLabel.toUpperCase() ||
-                            customVehicleQuery.trim().toUpperCase() === codeLabel.toUpperCase();
-                          return (
-                            <button
-                              key={v.id}
-                              type="button"
-                              onClick={() => {
-                                setSelectedVehicle(v);
-                                setCustomVehicleQuery(plateLabel);
-                                if (v.odometerReading) {
-                                  setOdometerInput(String(v.odometerReading));
-                                }
-                              }}
-                              className={`w-full flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-left transition ${
-                                isMatched
-                                  ? 'border-violet-500 bg-violet-600/20 text-white'
-                                  : 'border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900/90 text-slate-800 dark:text-slate-200 hover:border-violet-500'
-                              }`}
-                            >
-                              <div>
-                                <span className="font-mono text-xs font-black text-slate-950 dark:text-white">
-                                  {plateLabel}
-                                </span>
-                                <span className="ml-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                                  {v.make} {v.model}
-                                </span>
-                              </div>
-                              <span className="rounded bg-violet-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-violet-600 dark:text-violet-300">
-                                {codeLabel}
-                              </span>
-                            </button>
-                          );
-                        })}
-                    </div>
-                  </div>
-                )}
-              </div>
+              {/* Fallback only: no vehicle list could be loaded, so let the driver type the Vehicle ID / Plate */}
+              {fleetVehicles.length === 0 && (
+                <div>
+                  <label className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-300 mb-1.5 block">
+                    {txt.customVehicleLabel}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder={txt.customVehiclePlaceholder}
+                    value={customVehicleQuery}
+                    onChange={(e) => setCustomVehicleQuery(e.target.value)}
+                    dir="ltr"
+                    className="w-full rounded-xl border-2 border-violet-400 dark:border-violet-500/50 bg-slate-50 dark:bg-slate-950 px-4 py-3 font-mono text-base font-black uppercase text-slate-950 dark:text-white placeholder-slate-400 focus:border-violet-600 focus:outline-none text-left"
+                  />
+                </div>
+              )}
 
               {/* Vehicle Summary Card (Only shown when a vehicle is selected or matched) */}
               {(selectedVehicle || matchedVehicleFromInput) && (
@@ -1811,7 +1678,7 @@ export default function DriverAppLauncher() {
                       : ''}
                   </div>
                   <div className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 pt-0.5">
-                    📱 Mobile GPS tracking ready
+                    {tr("📱 Mobile GPS tracking ready")}
                   </div>
                 </div>
               )}
@@ -1836,7 +1703,7 @@ export default function DriverAppLauncher() {
                       {Number(
                         selectedVehicle?.odometerReading || matchedVehicleFromInput?.odometerReading
                       ).toLocaleString()}{' '}
-                      km
+                      {tr("km")}
                     </button>
                   )}
                 </div>
@@ -1847,13 +1714,13 @@ export default function DriverAppLauncher() {
                     required
                     min="0"
                     step="1"
-                    placeholder="Enter current odometer reading"
+                    placeholder={tr("Enter current odometer reading")}
                     value={odometerInput}
                     onChange={(e) => setOdometerInput(e.target.value)}
                     dir="ltr"
-                    className="w-full rounded-xl border-2 border-slate-300 dark:border-white/10 bg-slate-50 dark:bg-slate-950 px-4 py-3.5 font-mono text-xl font-black text-cyan-700 dark:text-cyan-300 placeholder-slate-400 focus:border-cyan-500 focus:outline-none pr-14 text-left"
+                    className="w-full rounded-xl border-2 border-slate-300 dark:border-white/10 bg-slate-50 dark:bg-slate-950 px-4 py-3.5 font-mono text-xl font-black text-cyan-700 dark:text-cyan-300 placeholder-slate-400 focus:border-cyan-500 focus:outline-none pe-14 text-left"
                   />
-                  <span className="absolute right-4 top-1/2 -translate-y-1/2 text-sm font-black text-slate-500 font-mono">
+                  <span className="absolute end-4 top-1/2 -translate-y-1/2 text-sm font-black text-slate-500 font-mono">
                     KM
                   </span>
                 </div>
@@ -1886,7 +1753,7 @@ export default function DriverAppLauncher() {
                   onClick={handleSignOutVehicle}
                   className="text-xs text-slate-500 hover:text-slate-300 transition"
                 >
-                  Need to switch account? Sign out
+                  {tr("Need to switch account? Sign out")}
                 </button>
               </div>
 
@@ -1899,10 +1766,10 @@ export default function DriverAppLauncher() {
                     </div>
                     <div className="min-w-0">
                       <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
-                        Enable Fingerprint / Face ID
+                        {tr("Enable Fingerprint / Face ID")}
                       </p>
                       <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
-                        Faster 1-tap driver sign-in on your next shift
+                        {tr("Faster 1-tap driver sign-in on your next shift")}
                       </p>
                     </div>
                   </div>
@@ -1912,7 +1779,7 @@ export default function DriverAppLauncher() {
                     onClick={() => void handleEnrollDriverBiometric()}
                     className="shrink-0 rounded-xl bg-violet-600 hover:bg-violet-500 px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
                   >
-                    {bioEnrolling ? 'Waiting…' : 'Enable'}
+                    {bioEnrolling ? tr("Waiting…") : tr("Enable")}
                   </button>
                 </div>
               )}
@@ -1946,14 +1813,14 @@ export default function DriverAppLauncher() {
             <div className="mt-3 flex items-baseline justify-between">
               <div>
                 <h2 className="text-2xl font-extrabold font-mono tracking-tight text-white">
-                  {activeVehicle.licensePlate || 'NO PLATE'}
+                  {activeVehicle.licensePlate || tr("NO PLATE")}
                 </h2>
                 <p className="text-xs text-slate-400">
                   {activeVehicle.make} {activeVehicle.model} {activeVehicle.year ? `(${activeVehicle.year})` : ''}
                 </p>
               </div>
               <span className="rounded-md bg-slate-800 px-2 py-1 font-mono text-xs text-slate-300 border border-white/10">
-                {activeVehicle.vehicleCode || 'No Code'}
+                {activeVehicle.vehicleCode || tr("No Code")}
               </span>
             </div>
 
@@ -1985,7 +1852,7 @@ export default function DriverAppLauncher() {
           <div className="rounded-3xl border-2 border-slate-300 dark:border-white/10 bg-white dark:bg-slate-900/90 p-6 shadow-xl backdrop-blur space-y-4">
             <div>
               <div className="flex items-center gap-1.5 text-xs font-black text-violet-600 dark:text-violet-400 uppercase tracking-wider mb-1">
-                <KeyRound className="h-4 w-4" /> Driver Sign In
+                <KeyRound className="h-4 w-4" /> {tr("Driver Sign In")}
               </div>
               <h2 className="text-lg font-black text-slate-950 dark:text-white">{txt.driverSignInTitle}</h2>
               <p className="text-xs font-semibold text-slate-600 dark:text-slate-400 mt-0.5">
@@ -2003,7 +1870,7 @@ export default function DriverAppLauncher() {
                 >
                   <div className="flex items-center justify-center gap-2 text-sm font-black">
                     <Fingerprint className="h-5 w-5" />
-                    <span>{phase === 'authing' ? 'Verifying…' : txt.biometricSignIn}</span>
+                    <span>{phase === 'authing' ? tr("Verifying…") : txt.biometricSignIn}</span>
                   </div>
                   {(bioHint?.email || bootInfo?.usernameHint) && (
                     <div className="mt-0.5 text-[11px] font-semibold text-white/85 truncate" dir="ltr">
@@ -2014,7 +1881,7 @@ export default function DriverAppLauncher() {
 
                 <div className="flex items-center gap-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
                   <span className="h-px flex-1 bg-slate-300 dark:bg-white/10" />
-                  <span>or sign in with password</span>
+                  <span>{tr("or sign in with password")}</span>
                   <span className="h-px flex-1 bg-slate-300 dark:bg-white/10" />
                 </div>
               </div>
@@ -2034,7 +1901,7 @@ export default function DriverAppLauncher() {
                 <input
                   type="text"
                   required
-                  placeholder="jainu@trexla.ae"
+                  placeholder={tr("jainu@trexla.ae")}
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   dir="ltr"
@@ -2043,7 +1910,7 @@ export default function DriverAppLauncher() {
               </div>
               <div>
                 <label className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-300 mb-1.5 block">
-                  {txt.passwordLabel || 'Password'}
+                  {txt.passwordLabel || tr("Password")}
                 </label>
                 <div className="relative">
                   <input
@@ -2060,7 +1927,7 @@ export default function DriverAppLauncher() {
                     onClick={() => setShowPassword((prev) => !prev)}
                     className="absolute inset-y-0 end-0 flex items-center pe-3.5 text-slate-500 hover:text-slate-800 dark:hover:text-white transition"
                     tabIndex={-1}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    aria-label={showPassword ? tr("Hide password") : tr("Show password")}
                   >
                     {showPassword ? (
                       <EyeOff className="h-5 w-5 text-slate-600 dark:text-slate-400" />
@@ -2077,7 +1944,7 @@ export default function DriverAppLauncher() {
               >
                 {phase === 'authing' ? (
                   <>
-                    <RefreshCw className="h-4 w-4 animate-spin" /> Verifying…
+                    <RefreshCw className="h-4 w-4 animate-spin" /> {tr("Verifying…")}
                   </>
                 ) : (
                   txt.signInButton
@@ -2102,7 +1969,7 @@ export default function DriverAppLauncher() {
 
       {/* Footer */}
       <footer className="mt-6 text-center text-[11px] uppercase tracking-wider text-slate-600">
-        Fleet360 v2.5 · Mobile GPS &amp; Telematics
+        {tr("Fleet360 v2.5 · Mobile GPS & Telematics")}
       </footer>
 
       {/* Backend API Server Configuration Modal */}
@@ -2157,7 +2024,7 @@ export default function DriverAppLauncher() {
                 }}
                 className="rounded-xl border border-white/10 bg-slate-800 px-3 py-2.5 text-xs text-slate-300 hover:bg-slate-700 transition"
               >
-                Reset
+                {tr("Reset")}
               </button>
             </div>
           </div>

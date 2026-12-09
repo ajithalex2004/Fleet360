@@ -1,3 +1,4 @@
+import { useDriverTr } from '@/lib/i18n/use-driver-tr';
 /**
  * src/app/(driver)/driver-app/report/page.tsx
  *
@@ -41,6 +42,7 @@ interface TripCtx {
 }
 
 function ReportInner() {
+  const tr = useDriverTr();
   const router = useRouter();
   const params = useSearchParams();
   const [kind, setKind] = useState<ReportKind>('REQUEST');
@@ -96,7 +98,7 @@ function ReportInner() {
   const submit = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
-      setErr('Please add a short title so the dispatcher knows what to look at');
+      setErr(tr("Please add a short title so the dispatcher knows what to look at"));
       return;
     }
     setSubmitting(true);
@@ -126,7 +128,7 @@ function ReportInner() {
       });
       if (!r.ok) {
         const errBody = await r.json().catch(() => ({}));
-        setErr(errBody.error ?? `Failed (${r.status})`);
+        setErr(errBody.error ?? tr(`Failed (${r.status})`));
         return;
       }
       const data = await r.json();
@@ -151,8 +153,8 @@ function ReportInner() {
         <div className="flex items-center gap-2">
           <BackButton />
           <div className="flex-1 min-w-0">
-            <div className="text-[11px] uppercase tracking-wider text-slate-400">File a report</div>
-            <div className="text-xl font-bold text-white truncate">What happened?</div>
+            <div className="text-[11px] uppercase tracking-wider text-slate-400">{tr("File a report")}</div>
+            <div className="text-xl font-bold text-white truncate">{tr("What happened?")}</div>
           </div>
         </div>
       </header>
@@ -160,14 +162,14 @@ function ReportInner() {
       <main className="space-y-4 px-4 py-4">
         {success ? (
           <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-sm text-emerald-200">
-            ✓ {success} — taking you to My Reports…
+            ✓ {success} {tr("— taking you to My Reports…")}
           </div>
         ) : (
           <form onSubmit={submit} className="space-y-4">
             {/* Kind selector (REQUEST vs INCIDENT) */}
             <div className="rounded-2xl border border-white/10 bg-slate-900 p-4">
               <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                What is it?
+                {tr("What is it?")}
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <button
@@ -180,8 +182,8 @@ function ReportInner() {
                   } border`}
                 >
                   <div className="text-2xl">🛠️</div>
-                  <div className="mt-1 text-sm font-semibold text-white">Request</div>
-                  <div className="text-[11px] text-slate-400">Need something from the team</div>
+                  <div className="mt-1 text-sm font-semibold text-white">{tr("Request")}</div>
+                  <div className="text-[11px] text-slate-400">{tr("Need something from the team")}</div>
                 </button>
                 <button
                   type="button"
@@ -193,8 +195,8 @@ function ReportInner() {
                   } border`}
                 >
                   <div className="text-2xl">⚠️</div>
-                  <div className="mt-1 text-sm font-semibold text-white">Incident</div>
-                  <div className="text-[11px] text-slate-400">Something that happened</div>
+                  <div className="mt-1 text-sm font-semibold text-white">{tr("Incident")}</div>
+                  <div className="text-[11px] text-slate-400">{tr("Something that happened")}</div>
                 </button>
               </div>
             </div>
@@ -202,7 +204,7 @@ function ReportInner() {
             {/* Type selector (the catalogue of valid options for this kind) */}
             <div className="rounded-2xl border border-white/10 bg-slate-900 p-4">
               <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                {kind === 'REQUEST' ? 'What do you need?' : 'What kind?'}
+                {kind === 'REQUEST' ? tr("What do you need?") : tr("What kind?")}
               </div>
               <div className="space-y-2">
                 {types.map((t) => {
@@ -236,10 +238,10 @@ function ReportInner() {
             {kind === 'REQUEST' && subtypeCatalogue.length > 0 && (
               <div className="rounded-2xl border border-white/10 bg-slate-900 p-4">
                 <div className="mb-1 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Sub-type <span className="text-rose-400">*</span>
+                  {tr("Sub-type")} <span className="text-rose-400">*</span>
                 </div>
                 <div className="mb-2 text-[11px] text-slate-500">
-                  Pick the closest match — helps the right team pick it up.
+                  {tr("Pick the closest match — helps the right team pick it up.")}
                 </div>
                 <div className="space-y-1.5">
                   {subtypeCatalogue.map((s) => {
@@ -275,11 +277,11 @@ function ReportInner() {
               <div className="rounded-2xl border border-white/10 bg-slate-900 p-4">
                 <div className="mb-1 flex items-center justify-between">
                   <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                    Severity
+                    {tr("Severity")}
                   </div>
                   {defaultSev && (
                     <div className="text-[11px] text-slate-500">
-                      default for {typeMeta?.label ?? type}: <span className="font-semibold text-slate-300">{SEVERITY_META[defaultSev].label}</span>
+                      {tr("default for")} {typeMeta?.label ?? type}: <span className="font-semibold text-slate-300">{SEVERITY_META[defaultSev].label}</span>
                     </div>
                   )}
                 </div>
@@ -307,7 +309,7 @@ function ReportInner() {
                   })}
                 </div>
                 <div className="mt-2 text-[11px] text-slate-500">
-                  You can override the default (e.g. a major accident → Critical).
+                  {tr("You can override the default (e.g. a major accident → Critical).")}
                 </div>
               </div>
             )}
@@ -315,14 +317,14 @@ function ReportInner() {
             {/* Title */}
             <div className="rounded-2xl border border-white/10 bg-slate-900 p-4">
               <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Short title <span className="text-rose-400">*</span>
+                {tr("Short title")} <span className="text-rose-400">*</span>
               </label>
               <input
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 maxLength={200}
-                placeholder={typeMeta?.hint.split('.')[0] ?? 'e.g. Engine warning light'}
+                placeholder={typeMeta?.hint.split('.')[0] ?? tr("e.g. Engine warning light")}
                 className="w-full rounded-lg border border-white/10 bg-slate-800 px-3 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-violet-500/50 focus:outline-none"
               />
               <div className="mt-1 text-right text-[10px] text-slate-500">
@@ -333,21 +335,21 @@ function ReportInner() {
             {/* Description */}
             <div className="rounded-2xl border border-white/10 bg-slate-900 p-4">
               <label className="mb-2 block text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Details (optional)
+                {tr("Details (optional)")}
               </label>
               <textarea
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 maxLength={2000}
                 rows={4}
-                placeholder="Anything the dispatcher should know — what's happening, when it started, what you've already tried"
+                placeholder={tr("Anything the dispatcher should know — what's happening, when it started, what you've already tried")}
                 className="w-full resize-none rounded-lg border border-white/10 bg-slate-800 px-3 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-violet-500/50 focus:outline-none"
               />
             </div>
 
             {/* Location note */}
             <div className="rounded-xl border border-white/10 bg-black/30 px-3 py-2 text-[11px] text-slate-400">
-              📍 GPS location will be attached to the report (best-effort).
+              {tr("📍 GPS location will be attached to the report (best-effort).")}
             </div>
 
             {/* Error */}
@@ -363,7 +365,7 @@ function ReportInner() {
               disabled={submitting || !title.trim()}
               className="w-full rounded-xl bg-violet-600 px-4 py-4 text-base font-semibold text-white transition hover:bg-violet-500 disabled:opacity-50"
             >
-              {submitting ? 'Filing…' : `File ${kind === 'REQUEST' ? 'Request' : 'Incident'}`}
+              {submitting ? tr("Filing…") : tr(`File ${kind === 'REQUEST' ? 'Request' : 'Incident'}`)}
             </button>
           </form>
         )}
@@ -389,8 +391,9 @@ function captureLocationAsync(timeoutMs: number): Promise<{ lat: number; lng: nu
 }
 
 export default function ReportPage() {
+  const tr = useDriverTr();
   return (
-    <Suspense fallback={<div className="flex min-h-screen items-center justify-center bg-slate-950 text-slate-400">Loading…</div>}>
+    <Suspense fallback={<div className="flex min-h-screen items-center justify-center bg-slate-950 text-slate-400">{tr("Loading…")}</div>}>
       <ReportInner />
     </Suspense>
   );

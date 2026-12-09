@@ -580,14 +580,18 @@ export async function GET(req: NextRequest) {
           };
         });
 
-        const assignedOnly = mappedVehicles.filter((v) => v.isAssignedToMe);
+        // Assigned vehicle(s) first so the app pre-selects them, but the driver can still pick another.
+        const orderedVehicles = [
+          ...mappedVehicles.filter((v) => v.isAssignedToMe),
+          ...mappedVehicles.filter((v) => !v.isAssignedToMe),
+        ];
 
         return NextResponse.json({
           hasSession: true,
           userId,
           tenantId,
           driver: resolvedDriverJson,
-          vehicles: assignedOnly.length > 0 ? assignedOnly : mappedVehicles,
+          vehicles: orderedVehicles,
         });
       }
 
