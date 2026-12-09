@@ -4635,8 +4635,17 @@ export async function assignDrayageJob(
   }
   const prevStatusRaw = String(job.status || '').trim();
   const prevStatus = prevStatusRaw.toUpperCase();
+  const isL2AssignJob =
+    String(job.job_phase || '').toUpperCase() === 'L2' ||
+    String(job.job_code || '').toUpperCase().includes('-L2');
+  // An L1 job at TRAILER_ATTACHED is mid-shunt (MT/FCL Reassign: the reassign tractor has coupled at the
+  // ramp/yard). Attaching sets trailer_detached = false, so without this check a (re)assignment here was
+  // treated as a brand-new L1 and the empty container restarted the port pickup flow.
+  // L2 jobs also pass through TRAILER_ATTACHED in their own flow, so they're excluded.
+  const isMidReassignShunt = !isL2AssignJob && prevStatus === 'TRAILER_ATTACHED';
   const isReassignment =
     Boolean(job.trailer_detached) ||
+    isMidReassignShunt ||
     isDrayageReassignStatus(prevStatusRaw) ||
     [
       'PLACED_AT_YARD',
