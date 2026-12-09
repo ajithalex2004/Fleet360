@@ -1,4 +1,3 @@
-import { useDriverTr } from '@/lib/i18n/use-driver-tr';
 /**
  * src/app/(driver)/driver-app/expenses/page.tsx
  *
@@ -16,6 +15,7 @@ import { useDriverTr } from '@/lib/i18n/use-driver-tr';
  */
 
 'use client';
+import { useDriverTr } from '@/lib/i18n/use-driver-tr';
 
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';

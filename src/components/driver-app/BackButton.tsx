@@ -1,4 +1,3 @@
-import { useDriverTr } from '@/lib/i18n/use-driver-tr';
 /**
  * src/components/driver-app/BackButton.tsx
  *
@@ -15,6 +14,7 @@ import { useDriverTr } from '@/lib/i18n/use-driver-tr';
  * Android Material minimum for primary touch targets.
  */
 'use client';
+import { useDriverTr } from '@/lib/i18n/use-driver-tr';
 
 import { useRouter } from 'next/navigation';
 
