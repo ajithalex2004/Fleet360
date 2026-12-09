@@ -197,9 +197,9 @@ export const DRIVER_JOBS_TRANSLATIONS: Record<string, Translation> = {
     ar: '🛃 محتجز عند بوابة الميناء؟ حدّد "قيد الفحص"',
     hi: '🛃 पोर्ट गेट पर रोका गया? "निरीक्षण में" चुनें',
   },
-  '✓ Direct Completion from Ramp (Ready for Pickup + ePOD)': {
-    ar: '✓ إكمال مباشر من الرصيف (جاهزة للاستلام + إثبات التسليم)',
-    hi: '✓ रैंप से सीधा पूर्ण करें (पिकअप के लिए तैयार + ePOD)',
+  '✓ Direct Completion from Ramp (Ready for Pickup)': {
+    ar: '✓ إكمال مباشر من الرصيف (جاهزة للاستلام)',
+    hi: '✓ रैंप से सीधा पूर्ण करें (पिकअप के लिए तैयार)',
   },
 };
 
