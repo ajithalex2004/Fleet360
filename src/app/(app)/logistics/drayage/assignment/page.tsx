@@ -1369,6 +1369,11 @@ export default function DrayageAssignmentPage() {
           j1.shipmentType === 'EXPORT' || j1.jobCode.startsWith('EXP') || j1.jobCode.includes('EXP');
         // Distinguish Port Terminal Reload (T1 Drop -> T1 Pick) from Inland Warehouse-to-Warehouse Street Turn
         const isPortTerminalReload = termMatch && (!isExportBooking || !sameZone);
+        // An inland Street-Turn reuses the empty box for an EXPORT booking. When no exports are queued, the
+        // outbound pool falls back to pending L1 imports: those can only pair as a Port Terminal Reload
+        // (drop the empty at the same terminal the import is collected from). Pairing an import at a
+        // different terminal as a street-turn would overwrite its container with the empty one.
+        if (!isExportBooking && !isPortTerminalReload) continue;
 
         // Container Size Compatibility: 20FT with 20FT, 40FT/40HC with 40FT/40HC (for inland reuse; port reload on a 40FT chassis supports any standard container)
         const sizeMatch =

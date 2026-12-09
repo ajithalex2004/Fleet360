@@ -8252,6 +8252,9 @@ export async function findStreetTurnCandidates(
       const sameTerminalReload =
         !isExportOutbound &&
         (inbound.terminalName || '').trim().toLowerCase() === (exp.terminalName || '').trim().toLowerCase();
+      // A pending L1 import (fallback outbound pool) can only pair as a same-terminal Port Reload, never as an
+      // inland street-turn (that path reuses the empty box and would overwrite the import's container).
+      if (!isExportOutbound && !sameTerminalReload) continue;
 
       // 1. Super Admin Configurable Radius Haversine Proximity Check (Default <= 15 km)
       //    Note: For a Port Terminal Reload (L2 Drop at T1 -> L1 Pick at T1), the handoff is 0 km
@@ -8395,10 +8398,17 @@ export async function executeStreetTurnTriangulation(
   const containerType = String(l2.container_type || 'DRY');
   const expShipmentType = String(exp.shipment_type || '').toUpperCase();
   const expJobCode = String(exp.job_code || '');
+  const isExportBooking =
+    expShipmentType === 'EXPORT' || expJobCode.startsWith('EXP') || String(exp.container_number || '').includes('TBD');
   const isExportBoxReuse =
-    args.matchMode === 'INLAND_STREET_TURN' ||
-    ((args.matchMode === undefined) &&
-      (expShipmentType === 'EXPORT' || expJobCode.startsWith('EXP') || String(exp.container_number || '').includes('TBD')));
+    args.matchMode === 'INLAND_STREET_TURN' || (args.matchMode === undefined && isExportBooking);
+  // Inland street-turn hands the empty box to the outbound job (its container number is replaced). That is only
+  // valid for an export booking: an import L1 already has its own full container waiting at the port.
+  if (isExportBoxReuse && !isExportBooking) {
+    throw new Error(
+      `Street-turn (empty reuse) needs an export booking, but ${expJobCode || args.exportJobId} is an import. Pair it as a Port Terminal Reload at the same terminal, or assign the jobs separately.`,
+    );
+  }
 
   const streetTurnRef = args.leg3JobId
     ? `DC3-${Math.floor(1000 + Math.random() * 9000)}`
