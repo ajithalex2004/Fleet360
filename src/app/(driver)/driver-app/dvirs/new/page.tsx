@@ -1,3 +1,4 @@
+import { useDriverTr } from '@/lib/i18n/use-driver-tr';
 /**
  * src/app/(driver)/driver-app/dvirs/new/page.tsx
  *
@@ -67,6 +68,7 @@ const CATEGORY_ICON: Record<string, string> = {
 };
 
 function NewDvirPageInner() {
+  const tr = useDriverTr();
   const router = useRouter();
   const params = useSearchParams();
   const tripId = params?.get('tripId') ?? '';
@@ -238,7 +240,7 @@ function NewDvirPageInner() {
 
   const submit = useCallback(async () => {
     if (!tripId) {
-      alert('No trip id — return to /driver-app/today and start the inspection from there.');
+      alert(tr("No trip id — return to /driver-app/today and start the inspection from there."));
       return;
     }
     const failingBlocking = DEFAULT_CHECKLIST.filter(
@@ -324,7 +326,7 @@ function NewDvirPageInner() {
       } catch { /* ignore */ }
       router.replace('/driver-app/today?dvir=' + dvirId);
     } catch (e) {
-      alert(e instanceof Error ? e.message : 'submit failed');
+      alert(e instanceof Error ? e.message : tr("submit failed"));
     } finally {
       setBusy(false);
     }
@@ -342,16 +344,16 @@ function NewDvirPageInner() {
           <BackButton />
           <div className="min-w-0 flex-1">
             <div className="text-[11px] uppercase tracking-wider text-slate-400">
-              {type === 'PRE_TRIP' ? 'Pre-trip' : 'Post-trip'} inspection
+              {type === 'PRE_TRIP' ? tr("Pre-trip") : tr("Post-trip")} {tr("inspection")}
             </div>
             <div className="truncate text-base font-semibold text-white">
-              {Object.keys(grouped).length} categories · {DEFAULT_CHECKLIST.length} items
+              {Object.keys(grouped).length} {tr("categories ·")} {DEFAULT_CHECKLIST.length} {tr("items")}
             </div>
           </div>
           <div className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${
             online ? 'bg-emerald-500/15 text-emerald-300' : 'bg-amber-500/15 text-amber-300'
           }`}>
-            {online ? '● Online' : '● Offline — will sync later'}
+            {online ? tr("● Online") : tr("● Offline — will sync later")}
           </div>
         </div>
       </header>
@@ -394,17 +396,17 @@ function NewDvirPageInner() {
                               ? 'bg-rose-500/20 text-rose-300 ring-1 ring-rose-500/40'
                               : 'bg-slate-800 text-slate-400 ring-1 ring-white/10'
                           }`}
-                          aria-label={st.ok ? 'Mark failed' : 'Mark OK'}
+                          aria-label={st.ok ? tr("Mark failed") : tr("Mark OK")}
                         >
                           {st.ok === true ? '✓' : st.ok === false ? '✗' : '?'}
                         </button>
                         <div>
                           <div className="text-sm font-medium text-white">{c.label}</div>
                           {c.blocking && (
-                            <div className="text-[11px] text-rose-300/80">Blocking check</div>
+                            <div className="text-[11px] text-rose-300/80">{tr("Blocking check")}</div>
                           )}
                           {st.photoIds.length > 0 && (
-                            <div className="text-[11px] text-violet-300">📷 {st.photoIds.length} photo(s)</div>
+                            <div className="text-[11px] text-violet-300">📷 {st.photoIds.length} {tr("photo(s)")}</div>
                           )}
                         </div>
                       </div>
@@ -413,7 +415,7 @@ function NewDvirPageInner() {
                     {expanded && (
                       <div className="border-t border-white/5 p-3">
                         <textarea
-                          placeholder="Note (e.g. 'rear-left brake feels spongy')"
+                          placeholder={tr("Note (e.g. 'rear-left brake feels spongy')")}
                           value={st.note}
                           onChange={(e) => setItems((p) => ({ ...p, [c.key]: { ...p[c.key], note: e.target.value } }))}
                           className="w-full rounded-lg border border-white/10 bg-slate-800 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-violet-500 focus:outline-none"
@@ -425,7 +427,7 @@ function NewDvirPageInner() {
                             onClick={() => void capturePhoto({ kind: 'item', key: c.key })}
                             className="flex-1 rounded-lg border border-white/10 bg-slate-800 px-3 py-2 text-sm text-slate-200 hover:bg-slate-700"
                           >
-                            📷 Add photo
+                            {tr("📷 Add photo")}
                           </button>
                         </div>
                       </div>
@@ -438,9 +440,9 @@ function NewDvirPageInner() {
         ))}
 
         <section className="mb-6">
-          <h2 className="mb-2 text-sm font-semibold uppercase tracking-wider text-slate-300">Defects</h2>
+          <h2 className="mb-2 text-sm font-semibold uppercase tracking-wider text-slate-300">{tr("Defects")}</h2>
           {defects.length === 0 && (
-            <p className="text-xs text-slate-500">No defects reported. Tap &quot;Add defect&quot; if anything is wrong beyond the checklist.</p>
+            <p className="text-xs text-slate-500">{tr("No defects reported. Tap \"Add defect\" if anything is wrong beyond the checklist.")}</p>
           )}
           {defects.map((d, i) => (
             <div key={i} className="mb-2 rounded-xl border border-rose-500/20 bg-rose-500/5 p-3">
@@ -453,19 +455,19 @@ function NewDvirPageInner() {
                   onClick={() => setDefects((p) => p.filter((_, j) => j !== i))}
                   className="text-xs text-slate-400 hover:text-rose-300"
                 >
-                  Remove
+                  {tr("Remove")}
                 </button>
               </div>
               <div className="mt-1 text-sm text-slate-200">{d.description}</div>
               {d.photoIds.length > 0 && (
-                <div className="mt-1 text-[11px] text-violet-300">📷 {d.photoIds.length} photo(s)</div>
+                <div className="mt-1 text-[11px] text-violet-300">📷 {d.photoIds.length} {tr("photo(s)")}</div>
               )}
               <button
                 type="button"
                 onClick={() => void capturePhoto({ kind: 'defect', index: i })}
                 className="mt-2 rounded-lg border border-white/10 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
               >
-                📷 Add photo
+                {tr("📷 Add photo")}
               </button>
             </div>
           ))}
@@ -482,37 +484,37 @@ function NewDvirPageInner() {
             }}
             className="mt-2 w-full rounded-xl border border-dashed border-white/15 bg-slate-900/50 p-3 text-sm text-slate-300 hover:bg-slate-900"
           >
-            + Add defect
+            {tr("+ Add defect")}
           </button>
         </section>
 
         <section className="mb-6">
           <h2 className="mb-2 text-sm font-semibold uppercase tracking-wider text-slate-300">
-            Odometer ({type === 'PRE_TRIP' ? 'start of shift' : 'end of shift'})
+            {tr("Odometer (")}{type === 'PRE_TRIP' ? tr("start of shift") : tr("end of shift")})
           </h2>
           <input
             type="number"
             inputMode="numeric"
             value={odometer}
             onChange={(e) => setOdometer(e.target.value)}
-            placeholder="km"
+            placeholder={tr("km")}
             className="w-full rounded-xl border border-white/10 bg-slate-900 px-4 py-3 text-base text-white placeholder-slate-500 focus:border-violet-500 focus:outline-none"
           />
         </section>
 
         <section className="mb-6">
-          <h2 className="mb-2 text-sm font-semibold uppercase tracking-wider text-slate-300">Notes</h2>
+          <h2 className="mb-2 text-sm font-semibold uppercase tracking-wider text-slate-300">{tr("Notes")}</h2>
           <textarea
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
-            placeholder="Anything else the dispatcher should know"
+            placeholder={tr("Anything else the dispatcher should know")}
             rows={3}
             className="w-full rounded-xl border border-white/10 bg-slate-900 px-4 py-3 text-sm text-white placeholder-slate-500 focus:border-violet-500 focus:outline-none"
           />
         </section>
 
         <section className="mb-6">
-          <h2 className="mb-2 text-sm font-semibold uppercase tracking-wider text-slate-300">Signature</h2>
+          <h2 className="mb-2 text-sm font-semibold uppercase tracking-wider text-slate-300">{tr("Signature")}</h2>
           <div className="rounded-xl border border-white/10 bg-slate-900">
             <svg
               ref={canvasRef}
@@ -542,7 +544,7 @@ function NewDvirPageInner() {
                 onClick={() => setSignaturePath('')}
                 className="text-xs text-slate-400 hover:text-white"
               >
-                Clear
+                {tr("Clear")}
               </button>
             </div>
           </div>
@@ -553,8 +555,8 @@ function NewDvirPageInner() {
         <div className="mx-auto flex max-w-2xl items-center gap-3">
           <div className="flex-1 text-xs text-slate-400">
             {allOk
-              ? '✓ All blocking checks OK'
-              : '⚠ Some blocking checks failed — vehicle will be flagged'}
+              ? tr("✓ All blocking checks OK")
+              : tr("⚠ Some blocking checks failed — vehicle will be flagged")}
           </div>
           <button
             type="button"
@@ -562,7 +564,7 @@ function NewDvirPageInner() {
             disabled={busy}
             className="rounded-xl bg-violet-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-violet-500 disabled:opacity-50"
           >
-            {busy ? 'Submitting…' : 'Submit DVIR'}
+            {busy ? tr("Submitting…") : tr("Submit DVIR")}
           </button>
         </div>
       </footer>
@@ -571,8 +573,9 @@ function NewDvirPageInner() {
 }
 
 export default function NewDvirPage() {
+  const tr = useDriverTr();
   return (
-    <Suspense fallback={<div className="flex min-h-screen items-center justify-center bg-slate-950 text-slate-400">Loading…</div>}>
+    <Suspense fallback={<div className="flex min-h-screen items-center justify-center bg-slate-950 text-slate-400">{tr("Loading…")}</div>}>
       <NewDvirPageInner />
     </Suspense>
   );

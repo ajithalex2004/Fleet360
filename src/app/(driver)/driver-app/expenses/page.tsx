@@ -1,3 +1,4 @@
+import { useDriverTr } from '@/lib/i18n/use-driver-tr';
 /**
  * src/app/(driver)/driver-app/expenses/page.tsx
  *
@@ -33,6 +34,7 @@ const CATEGORIES = [
 type CategoryCode = (typeof CATEGORIES)[number]['code'];
 
 export default function ExpensesPage() {
+  const tr = useDriverTr();
   const router = useRouter();
   const [trips, setTrips] = useState<OfflineTrip[]>([]);
   const [tripId, setTripId] = useState<string>('');
@@ -63,7 +65,7 @@ export default function ExpensesPage() {
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 5_000_000) {
-      setErr('Photo is too large (max 5 MB).');
+      setErr(tr("Photo is too large (max 5 MB)."));
       return;
     }
     const reader = new FileReader();
@@ -73,7 +75,7 @@ export default function ExpensesPage() {
       setBillPhoto({ id: photoId.current, mime: file.type, data: base64, size: file.size });
       setErr(null);
     };
-    reader.onerror = () => setErr('Could not read photo.');
+    reader.onerror = () => setErr(tr("Could not read photo."));
     reader.readAsDataURL(file);
   };
 
@@ -81,7 +83,7 @@ export default function ExpensesPage() {
     setErr(null);
     const A = Number(amountMajor);
     if (!Number.isFinite(A) || A <= 0) {
-      setErr('Enter a valid amount.');
+      setErr(tr("Enter a valid amount."));
       return;
     }
     setBusy(true);
@@ -119,7 +121,7 @@ export default function ExpensesPage() {
       }
       setSubmittedId(entryId.current);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'submit failed');
+      setErr(e instanceof Error ? e.message : tr("submit failed"));
     } finally {
       setBusy(false);
     }
@@ -132,7 +134,7 @@ export default function ExpensesPage() {
           <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-emerald-600 text-2xl font-bold text-white">
             ✓
           </div>
-          <h1 className="text-2xl font-bold text-white">Expense saved</h1>
+          <h1 className="text-2xl font-bold text-white">{tr("Expense saved")}</h1>
           <p className="mt-2 text-sm text-slate-400">
             {amountMajor} {currency} · {CATEGORIES.find((c) => c.code === category)?.label}
           </p>
@@ -142,7 +144,7 @@ export default function ExpensesPage() {
           onClick={() => router.push('/driver-app/menu')}
           className="rounded-xl bg-violet-600 px-4 py-4 text-base font-semibold text-white transition hover:bg-violet-500"
         >
-          Back to menu
+          {tr("Back to menu")}
         </button>
         <button
           type="button"
@@ -156,7 +158,7 @@ export default function ExpensesPage() {
           }}
           className="mt-3 rounded-xl border border-white/10 px-4 py-3 text-sm font-medium text-slate-300 hover:bg-white/5"
         >
-          Log another expense
+          {tr("Log another expense")}
         </button>
       </div>
     );
@@ -168,8 +170,8 @@ export default function ExpensesPage() {
         <div className="flex items-center gap-2">
           <BackButton />
           <div className="flex-1 min-w-0">
-            <div className="text-[11px] uppercase tracking-wider text-slate-400">New</div>
-            <div className="text-xl font-bold text-white truncate">Expense</div>
+            <div className="text-[11px] uppercase tracking-wider text-slate-400">{tr("New")}</div>
+            <div className="text-xl font-bold text-white truncate">{tr("Expense")}</div>
           </div>
         </div>
       </header>
@@ -178,7 +180,7 @@ export default function ExpensesPage() {
         {/* Trip selection */}
         <section className="rounded-2xl border border-white/10 bg-slate-900 p-4">
           <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-slate-300">
-            Trip
+            {tr("Trip")}
           </h2>
           {trips.length > 0 ? (
             <select
@@ -186,7 +188,7 @@ export default function ExpensesPage() {
               onChange={(e) => setTripId(e.target.value)}
               className="w-full rounded-lg border border-white/10 bg-slate-950 px-3 py-3 text-base text-white focus:border-violet-500 focus:outline-none"
             >
-              <option value="">Select a trip…</option>
+              <option value="">{tr("Select a trip…")}</option>
               {trips.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.routeName} · {formatAbuDhabiDateTime(t.scheduledDeparture)}
@@ -196,7 +198,7 @@ export default function ExpensesPage() {
           ) : (
             <input
               type="text"
-              placeholder="Paste a trip UUID"
+              placeholder={tr("Paste a trip UUID")}
               value={tripId}
               onChange={(e) => setTripId(e.target.value)}
               className="w-full rounded-lg border border-white/10 bg-slate-950 px-3 py-3 text-sm text-white placeholder-slate-500 focus:border-violet-500 focus:outline-none"
@@ -204,9 +206,9 @@ export default function ExpensesPage() {
           )}
           {trips.length === 0 && (
             <p className="mt-2 text-xs text-slate-500">
-              No trips in the offline cache. You can either:
-              <br />· paste a trip UUID from the admin app, <strong>or</strong>
-              <br />· leave this empty to log a free-form expense (parking ticket before the trip roster loaded, etc.)
+              {tr("No trips in the offline cache. You can either:")}
+              <br />{tr("· paste a trip UUID from the admin app,")} <strong>{tr("or")}</strong>
+              <br />{tr("· leave this empty to log a free-form expense (parking ticket before the trip roster loaded, etc.)")}
             </p>
           )}
         </section>
@@ -214,7 +216,7 @@ export default function ExpensesPage() {
         {/* Category */}
         <section className="rounded-2xl border border-white/10 bg-slate-900 p-4">
           <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-slate-300">
-            Category
+            {tr("Category")}
           </h2>
           <div className="grid grid-cols-5 gap-2">
             {CATEGORIES.map((c) => (
@@ -238,13 +240,13 @@ export default function ExpensesPage() {
         {/* Amount */}
         <section className="rounded-2xl border border-white/10 bg-slate-900 p-4">
           <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-slate-300">
-            Amount
+            {tr("Amount")}
           </h2>
           <div className="flex gap-1">
             <select
               value={currency}
               onChange={(e) => setCurrency(e.target.value)}
-              className="rounded-l-lg border border-r-0 border-white/10 bg-slate-950 px-2 text-sm text-white focus:border-violet-500 focus:outline-none"
+              className="rounded-s-lg border border-e-0 border-white/10 bg-slate-950 px-2 text-sm text-white focus:border-violet-500 focus:outline-none"
             >
               <option value="AED">AED</option>
               <option value="INR">INR</option>
@@ -260,17 +262,17 @@ export default function ExpensesPage() {
               placeholder="0.00"
               value={amountMajor}
               onChange={(e) => setAmountMajor(e.target.value)}
-              className="w-full rounded-r-lg border border-white/10 bg-slate-950 px-3 py-3 text-base text-white placeholder-slate-500 focus:border-violet-500 focus:outline-none"
+              className="w-full rounded-e-lg border border-white/10 bg-slate-950 px-3 py-3 text-base text-white placeholder-slate-500 focus:border-violet-500 focus:outline-none"
             />
           </div>
         </section>
 
         {/* Description */}
         <label className="block rounded-2xl border border-white/10 bg-slate-900 p-4">
-          <span className="text-xs text-slate-400">Description (optional)</span>
+          <span className="text-xs text-slate-400">{tr("Description (optional)")}</span>
           <input
             type="text"
-            placeholder="e.g. Salik gate fee · Al Quoz mall parking"
+            placeholder={tr("e.g. Salik gate fee · Al Quoz mall parking")}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             className="mt-1 w-full rounded-lg border border-white/10 bg-slate-950 px-3 py-3 text-sm text-white placeholder-slate-500 focus:border-violet-500 focus:outline-none"
@@ -280,18 +282,18 @@ export default function ExpensesPage() {
         {/* Bill photo */}
         <section className="rounded-2xl border border-white/10 bg-slate-900 p-4">
           <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-slate-300">
-            Bill photo (optional)
+            {tr("Bill photo (optional)")}
           </h2>
           {billPhoto ? (
             <div className="mb-2 flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-200">
               <span>📎</span>
-              <span className="flex-1 truncate">{(billPhoto.size / 1024).toFixed(0)} KB · {billPhoto.mime}</span>
+              <span className="flex-1 truncate">{(billPhoto.size / 1024).toFixed(0)} {tr("KB ·")} {billPhoto.mime}</span>
               <button
                 type="button"
                 onClick={() => setBillPhoto(null)}
                 className="text-xs text-emerald-300 underline"
               >
-                Remove
+                {tr("Remove")}
               </button>
             </div>
           ) : (
@@ -300,7 +302,7 @@ export default function ExpensesPage() {
               onClick={() => fileInputRef.current?.click()}
               className="w-full rounded-lg border border-white/10 bg-slate-800 px-3 py-3 text-sm text-slate-200 hover:bg-slate-700"
             >
-              📷 Take / pick bill photo
+              {tr("📷 Take / pick bill photo")}
             </button>
           )}
           <input
@@ -325,7 +327,7 @@ export default function ExpensesPage() {
           disabled={busy || !amountMajor}
           className="sticky bottom-4 w-full rounded-2xl bg-emerald-500 px-4 py-4 text-base font-semibold text-slate-950 shadow-lg transition hover:bg-emerald-400 disabled:opacity-50"
         >
-          {busy ? 'Saving…' : 'Save expense'}
+          {busy ? tr("Saving…") : tr("Save expense")}
         </button>
       </main>
     </div>

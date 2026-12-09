@@ -1,3 +1,4 @@
+import { useDriverTr } from '@/lib/i18n/use-driver-tr';
 /**
  * src/app/(driver)/driver-app/shift-ended/page.tsx
  *
@@ -23,6 +24,7 @@ import { useRouter } from 'next/navigation';
 import { BackButton } from '@/components/driver-app/BackButton';
 
 export default function ShiftEndedPage() {
+  const tr = useDriverTr();
   const router = useRouter();
   const [busy, setBusy] = useState<null | 'new' | 'signout' | 'history'>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -41,7 +43,7 @@ export default function ShiftEndedPage() {
       if (!r.ok) throw new Error(`start failed: ${r.status}`);
       router.replace('/driver-app/shift-checklist');
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'start failed');
+      setErr(e instanceof Error ? e.message : tr("start failed"));
       setBusy(null);
     }
   };
@@ -71,9 +73,9 @@ export default function ShiftEndedPage() {
         <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-slate-700 text-3xl">
           🌙
         </div>
-        <h1 className="text-2xl font-bold text-white">Shift ended</h1>
+        <h1 className="text-2xl font-bold text-white">{tr("Shift ended")}</h1>
         <p className="mt-2 text-sm text-slate-400">
-          Your shift has been closed. You can start a new one or sign out.
+          {tr("Your shift has been closed. You can start a new one or sign out.")}
         </p>
       </div>
 
@@ -89,7 +91,7 @@ export default function ShiftEndedPage() {
         disabled={busy !== null}
         className="rounded-xl bg-violet-600 px-4 py-4 text-base font-semibold text-white transition hover:bg-violet-500 disabled:opacity-50"
       >
-        {busy === 'new' ? 'Starting…' : 'Start a new shift'}
+        {busy === 'new' ? tr("Starting…") : tr("Start a new shift")}
       </button>
 
       <button
@@ -98,7 +100,7 @@ export default function ShiftEndedPage() {
         disabled={busy !== null}
         className="mt-3 rounded-xl border border-white/10 px-4 py-3 text-sm font-medium text-slate-200 transition hover:bg-white/5 disabled:opacity-50"
       >
-        View shift history
+        {tr("View shift history")}
       </button>
 
       <button
@@ -107,7 +109,7 @@ export default function ShiftEndedPage() {
         disabled={busy !== null}
         className="mt-3 rounded-xl border border-rose-500/30 px-4 py-3 text-sm font-medium text-rose-300 transition hover:bg-rose-500/10 disabled:opacity-50"
       >
-        {busy === 'signout' ? 'Signing out…' : 'Sign out'}
+        {busy === 'signout' ? tr("Signing out…") : tr("Sign out")}
       </button>
     </div>
   );

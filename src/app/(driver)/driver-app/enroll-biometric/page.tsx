@@ -1,3 +1,4 @@
+import { useDriverTr } from '@/lib/i18n/use-driver-tr';
 /**
  * src/app/(driver)/driver-app/enroll-biometric/page.tsx
  *
@@ -25,6 +26,7 @@ import {
 type ProbeState = 'probing' | 'available' | 'unavailable';
 
 export default function EnrollBiometricPage() {
+  const tr = useDriverTr();
   const router = useRouter();
   const [probe, setProbe] = useState<ProbeState>('probing');
   const [cap, setCap] = useState<BiometricCapability>({
@@ -95,12 +97,12 @@ export default function EnrollBiometricPage() {
       });
       setAlreadyEnrolled(true);
       setDeviceCount((c) => Math.max(1, c + 1));
-      setSuccessMsg(`Biometric enabled on ${res.deviceName}.`);
+      setSuccessMsg(tr(`Biometric enabled on ${res.deviceName}.`));
       setTimeout(() => {
         router.replace('/driver-app/today');
       }, 900);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Biometric enrollment failed.');
+      setErr(e instanceof Error ? e.message : tr("Biometric enrollment failed."));
       setBusy(false);
     }
   };
@@ -120,9 +122,9 @@ export default function EnrollBiometricPage() {
       });
       setAlreadyEnrolled(false);
       setDeviceCount(0);
-      setSuccessMsg('Biometric sign-in disabled for this account.');
+      setSuccessMsg(tr("Biometric sign-in disabled for this account."));
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Failed to disable biometric sign-in.');
+      setErr(e instanceof Error ? e.message : tr("Failed to disable biometric sign-in."));
     } finally {
       setBusy(false);
     }
@@ -138,7 +140,7 @@ export default function EnrollBiometricPage() {
           <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-slate-800 text-2xl font-bold text-white">
             ⋯
           </div>
-          <h1 className="text-2xl font-bold text-white">Checking your device…</h1>
+          <h1 className="text-2xl font-bold text-white">{tr("Checking your device…")}</h1>
         </div>
       </main>
     );
@@ -154,9 +156,9 @@ export default function EnrollBiometricPage() {
           <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-slate-800 text-2xl font-bold text-white">
             🔒
           </div>
-          <h1 className="text-2xl font-bold text-white">Biometric Not Available</h1>
+          <h1 className="text-2xl font-bold text-white">{tr("Biometric Not Available")}</h1>
           <p className="mt-2 text-sm text-slate-400">
-            This device does not currently have Fingerprint or Face Unlock enabled. You can continue using your password to sign in.
+            {tr("This device does not currently have Fingerprint or Face Unlock enabled. You can continue using your password to sign in.")}
           </p>
         </div>
 
@@ -165,7 +167,7 @@ export default function EnrollBiometricPage() {
           onClick={() => router.replace('/driver-app/today')}
           className="rounded-xl bg-violet-600 px-4 py-4 text-base font-semibold text-white transition hover:bg-violet-500"
         >
-          Continue to My Jobs
+          {tr("Continue to My Jobs")}
         </button>
       </main>
     );
@@ -181,12 +183,12 @@ export default function EnrollBiometricPage() {
           <Fingerprint className="h-8 w-8" />
         </div>
         <h1 className="text-2xl font-black text-white">
-          {alreadyEnrolled ? 'Biometric Sign-In Active' : 'Enable Biometric Sign-In'}
+          {alreadyEnrolled ? tr("Biometric Sign-In Active") : tr("Enable Biometric Sign-In")}
         </h1>
         <p className="mt-2 text-sm text-slate-400">
           {alreadyEnrolled
-            ? `Fingerprint / Face ID is active (${deviceCount} device${deviceCount === 1 ? '' : 's'} registered).`
-            : `Register your ${cap.label || 'Fingerprint / Face ID'} for fast, secure 1-tap driver sign-in.`}
+            ? tr(`Fingerprint / Face ID is active (${deviceCount} device${deviceCount === 1 ? '' : 's'} registered).`)
+            : tr(`Register your ${cap.label || 'Fingerprint / Face ID'} for fast, secure 1-tap driver sign-in.`)}
         </p>
       </div>
 
@@ -214,10 +216,10 @@ export default function EnrollBiometricPage() {
       >
         <ShieldCheck className="h-5 w-5" />
         {busy
-          ? 'Waiting for biometric…'
+          ? tr("Waiting for biometric…")
           : alreadyEnrolled
-            ? 'Re-register This Device'
-            : 'Register Fingerprint / Face ID'}
+            ? tr("Re-register This Device")
+            : tr("Register Fingerprint / Face ID")}
       </button>
 
       {alreadyEnrolled && (
@@ -227,7 +229,7 @@ export default function EnrollBiometricPage() {
           disabled={busy}
           className="mt-3 w-full rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm font-semibold text-rose-300 hover:bg-rose-500/20 disabled:opacity-50"
         >
-          Disable Biometric Sign-In
+          {tr("Disable Biometric Sign-In")}
         </button>
       )}
 
@@ -236,7 +238,7 @@ export default function EnrollBiometricPage() {
         onClick={() => router.replace('/driver-app/today')}
         className="mt-3 w-full rounded-xl border border-white/10 px-4 py-3 text-sm text-slate-300 hover:bg-white/5"
       >
-        {alreadyEnrolled ? 'Back to My Jobs' : 'Skip for now'}
+        {alreadyEnrolled ? tr("Back to My Jobs") : tr("Skip for now")}
       </button>
     </main>
   );

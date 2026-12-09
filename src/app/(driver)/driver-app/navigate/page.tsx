@@ -1,3 +1,4 @@
+import { useDriverTr } from '@/lib/i18n/use-driver-tr';
 /**
  * src/app/(driver)/driver-app/navigate/page.tsx
  *
@@ -49,6 +50,7 @@ import { getCurrentPosition } from '@/lib/driver-offline/capacitor';
 import { formatAbuDhabiTime } from '@/lib/time/abu-dhabi';
 
 function NavigateInner() {
+  const tr = useDriverTr();
   const params = useSearchParams();
   const tripId = params?.get('tripId') ?? '';
 
@@ -90,7 +92,7 @@ function NavigateInner() {
         <div className="absolute left-2 top-2">
           <BackButton />
         </div>
-        Loading trip…
+        {tr("Loading trip…")}
       </div>
     );
   }
@@ -100,8 +102,8 @@ function NavigateInner() {
         <div className="absolute left-2 top-2 self-start">
           <BackButton />
         </div>
-        <div className="text-rose-300">Trip not found in offline cache.</div>
-        <div className="mt-2 text-xs text-slate-500">It hasn&apos;t been synced yet — connect to the internet and try again.</div>
+        <div className="text-rose-300">{tr("Trip not found in offline cache.")}</div>
+        <div className="mt-2 text-xs text-slate-500">{tr("It hasn't been synced yet — connect to the internet and try again.")}</div>
       </div>
     );
   }
@@ -112,7 +114,7 @@ function NavigateInner() {
         <div className="flex items-center gap-2">
           <BackButton />
           <div className="min-w-0 flex-1">
-            <div className="text-[11px] uppercase tracking-wider text-slate-400">Navigate</div>
+            <div className="text-[11px] uppercase tracking-wider text-slate-400">{tr("Navigate")}</div>
             <div className="truncate text-base font-semibold text-white">{trip.routeName}</div>
           </div>
         </div>
@@ -123,8 +125,8 @@ function NavigateInner() {
         <div className="absolute inset-0 flex items-center justify-center">
           <div className="rounded-2xl border border-white/10 bg-slate-900/80 p-6 text-center backdrop-blur">
             <div className="text-3xl">🗺️</div>
-            <div className="mt-2 text-sm text-slate-300">Map view (stub)</div>
-            <div className="mt-1 text-[11px] text-slate-500">Native Mapbox SDK — see DRIVER_MOBILE_APP_ROADMAP.md</div>
+            <div className="mt-2 text-sm text-slate-300">{tr("Map view (stub)")}</div>
+            <div className="mt-1 text-[11px] text-slate-500">{tr("Native Mapbox SDK — see DRIVER_MOBILE_APP_ROADMAP.md")}</div>
           </div>
         </div>
         {pos && (
@@ -135,7 +137,7 @@ function NavigateInner() {
       </div>
 
       <main className="px-4 py-4">
-        <h2 className="mb-2 text-sm font-semibold uppercase tracking-wider text-slate-300">Stops</h2>
+        <h2 className="mb-2 text-sm font-semibold uppercase tracking-wider text-slate-300">{tr("Stops")}</h2>
         <ol className="space-y-2">
           {trip.stops.map((s, i) => (
             <li key={s.id} className={`rounded-xl border p-3 ${
@@ -143,7 +145,7 @@ function NavigateInner() {
             }`}>
               <div className="flex items-center justify-between">
                 <div>
-                  <div className="text-xs text-slate-500">Stop {i + 1}</div>
+                  <div className="text-xs text-slate-500">{tr("Stop")} {i + 1}</div>
                   <div className="text-sm font-semibold text-white">{s.name}</div>
                   {s.estimatedArrival && (
                     <div className="text-[11px] text-slate-400">ETA {s.estimatedArrival}</div>
@@ -159,7 +161,7 @@ function NavigateInner() {
                     onClick={() => void onStopArrived(s.id)}
                     className="rounded-lg bg-violet-600 px-3 py-2 text-xs font-semibold text-white hover:bg-violet-500"
                   >
-                    Mark arrived
+                    {tr("Mark arrived")}
                   </button>
                 )}
               </div>
@@ -172,8 +174,9 @@ function NavigateInner() {
 }
 
 export default function NavigatePage() {
+  const tr = useDriverTr();
   return (
-    <Suspense fallback={<div className="flex min-h-screen items-center justify-center bg-slate-950 text-slate-400">Loading…</div>}>
+    <Suspense fallback={<div className="flex min-h-screen items-center justify-center bg-slate-950 text-slate-400">{tr("Loading…")}</div>}>
       <NavigateInner />
     </Suspense>
   );

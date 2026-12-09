@@ -65,3 +65,31 @@ describe('driver app — Jobs screen translations', () => {
     }
   });
 });
+
+describe('driver app — all-pages translations', async () => {
+  const { DRIVER_PAGES_TRANSLATIONS, DRIVER_PAGES_TEMPLATES } = await import('@/lib/i18n/driver-pages-i18n');
+  const { translateDriverText } = await import('@/lib/i18n/driver-app-i18n');
+
+  it('has an Arabic and a Hindi value for every page entry and template', () => {
+    for (const [en, t] of Object.entries(DRIVER_PAGES_TRANSLATIONS)) {
+      expect(t.ar, `ar for "${en}"`).toBeTruthy();
+      expect(t.hi, `hi for "${en}"`).toBeTruthy();
+    }
+    for (const t of DRIVER_PAGES_TEMPLATES) {
+      expect(t.ar).toBeTruthy();
+      expect(t.hi).toBeTruthy();
+    }
+  });
+
+  it('translates other pages, dynamic messages, and still falls back to the Jobs dictionary', () => {
+    expect(translateDriverText('Fuel Entry', 'ar')).toBe('تعبئة الوقود');
+    expect(translateDriverText('Shift ended', 'hi')).toBe('शिफ्ट समाप्त');
+    expect(translateDriverText('Job DRY-L1-1234 COMPLETED & moved to History!', 'ar')).toBe(
+      'المهمة DRY-L1-1234 اكتملت ونُقلت إلى السجل!',
+    );
+    expect(translateDriverText('Biometric enabled on Pixel 8.', 'hi')).toBe('Pixel 8 पर बायोमेट्रिक चालू किया गया।');
+    expect(translateDriverText('Navigate', 'hi')).toBe('नेविगेट'); // from the Jobs dictionary
+    expect(translateDriverText('Fuel Entry', 'en')).toBe('Fuel Entry');
+    expect(translateDriverText('Unknown sentence', 'ar')).toBe('Unknown sentence');
+  });
+});

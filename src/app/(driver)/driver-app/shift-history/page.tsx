@@ -1,3 +1,4 @@
+import { useDriverTr } from '@/lib/i18n/use-driver-tr';
 /**
  * src/app/(driver)/driver-app/shift-history/page.tsx
  *
@@ -68,6 +69,7 @@ function formatMinor(minor: number, currency: string): string {
 }
 
 export default function ShiftHistoryPage() {
+  const tr = useDriverTr();
   const [shifts, setShifts] = useState<ShiftSummary[] | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [details, setDetails] = useState<Record<string, ShiftDetail | null>>({});
@@ -84,7 +86,7 @@ export default function ShiftHistoryPage() {
         if (cancelled) return;
         setShifts(data.shifts);
       } catch (e) {
-        if (!cancelled) setErr(e instanceof Error ? e.message : 'load failed');
+        if (!cancelled) setErr(e instanceof Error ? e.message : tr("load failed"));
       }
     })();
     return () => { cancelled = true; };
@@ -105,7 +107,7 @@ export default function ShiftHistoryPage() {
         const data = await r.json();
         setDetails((p) => ({ ...p, [id]: data.shift }));
       } catch (e) {
-        setErr(e instanceof Error ? e.message : 'detail failed');
+        setErr(e instanceof Error ? e.message : tr("detail failed"));
       } finally {
         setLoading((p) => ({ ...p, [id]: false }));
       }
@@ -118,8 +120,8 @@ export default function ShiftHistoryPage() {
         <div className="flex items-center gap-2">
           <BackButton />
           <div className="flex-1 min-w-0">
-            <div className="text-[11px] uppercase tracking-wider text-slate-400">Past</div>
-            <div className="text-xl font-bold text-white truncate">Shift History</div>
+            <div className="text-[11px] uppercase tracking-wider text-slate-400">{tr("Past")}</div>
+            <div className="text-xl font-bold text-white truncate">{tr("Shift History")}</div>
           </div>
         </div>
       </header>
@@ -133,13 +135,13 @@ export default function ShiftHistoryPage() {
 
         {shifts === null && (
           <div className="rounded-xl border border-white/10 bg-slate-900 p-4 text-sm text-slate-400">
-            Loading…
+            {tr("Loading…")}
           </div>
         )}
 
         {shifts !== null && shifts.length === 0 && (
           <div className="rounded-xl border border-white/10 bg-slate-900 p-4 text-sm text-slate-400">
-            No closed shifts yet. End your current shift from the menu to see it here.
+            {tr("No closed shifts yet. End your current shift from the menu to see it here.")}
           </div>
         )}
 
@@ -165,7 +167,7 @@ export default function ShiftHistoryPage() {
                     {' – '}
                     {s.endedAt
                       ? formatAbuDhabiTime(s.endedAt)
-                      : 'Active (UTC+4:00)'}
+                      : tr("Active (UTC+4:00)")}
                     <span className="ml-2 text-xs text-slate-500">
                       ({formatDuration(s.startedAt, s.endedAt)})
                     </span>
@@ -173,11 +175,11 @@ export default function ShiftHistoryPage() {
                   <div className="mt-1 flex flex-wrap gap-2 text-[11px]">
                     {s.checklistItemCount != null ? (
                       <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-emerald-300">
-                        ✓ {s.checklistItemCount} checklist items
+                        ✓ {s.checklistItemCount} {tr("checklist items")}
                       </span>
                     ) : (
                       <span className="rounded-full bg-rose-500/15 px-2 py-0.5 text-rose-300">
-                        ✗ no checklist
+                        {tr("✗ no checklist")}
                       </span>
                     )}
                     {s.fuel.count > 0 && (
@@ -198,7 +200,7 @@ export default function ShiftHistoryPage() {
               {isExpanded && (
                 <div className="border-t border-white/5 p-4">
                   {isLoading && (
-                    <div className="text-xs text-slate-500">Loading details…</div>
+                    <div className="text-xs text-slate-500">{tr("Loading details…")}</div>
                   )}
                   {detail && (
                     <div className="space-y-3">
@@ -206,7 +208,7 @@ export default function ShiftHistoryPage() {
                       {detail.checklist && (
                         <div>
                           <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                            Checklist
+                            {tr("Checklist")}
                           </div>
                           <ul className="space-y-0.5 text-xs">
                             {Object.entries(detail.checklist).map(([k, v]) => (
@@ -230,7 +232,7 @@ export default function ShiftHistoryPage() {
                       {detail.fuelEntries.length > 0 && (
                         <div>
                           <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                            Fuel
+                            {tr("Fuel")}
                           </div>
                           <ul className="space-y-0.5 text-xs">
                             {detail.fuelEntries.map((f) => (
@@ -252,7 +254,7 @@ export default function ShiftHistoryPage() {
                       {detail.expenseEntries.length > 0 && (
                         <div>
                           <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                            Expenses
+                            {tr("Expenses")}
                           </div>
                           <ul className="space-y-0.5 text-xs">
                             {detail.expenseEntries.map((e) => (

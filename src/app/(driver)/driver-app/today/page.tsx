@@ -33,7 +33,7 @@ import {
 } from 'lucide-react';
 import { getApiEndpoint } from '@/lib/api-endpoint';
 import { useMobileI18n } from '@/contexts/MobileLanguageContext';
-import { translateDriverJobsText } from '@/lib/i18n/driver-jobs-i18n';
+import { translateDriverText } from '@/lib/i18n/driver-app-i18n';
 import {
   formatStatusLockRemaining,
   useDriverStatusActionLock,
@@ -763,7 +763,7 @@ export default function DriverTodayPage() {
   const statusLock = useDriverStatusActionLock();
   // Jobs screens follow the language chosen in the driver app's language bar
   const { language } = useMobileI18n();
-  const tr = useCallback((text: string) => translateDriverJobsText(text, language), [language]);
+  const tr = useCallback((text: string) => translateDriverText(text, language), [language]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Ramp ETC selection modal state (Quick Presets + Custom Date & Time picker)
@@ -1390,7 +1390,7 @@ export default function DriverTodayPage() {
           messageId: msgId,
         }),
       }).catch(() => {});
-      showToast('Broadcast message acknowledged ✓');
+      showToast(tr("Broadcast message acknowledged ✓"));
     },
     [getAuthHeaders, showToast],
   );
@@ -1542,7 +1542,7 @@ export default function DriverTodayPage() {
               const prevSt = prevJobStatusMapRef.current.get(j.id)!;
               if (prevSt !== st) {
                 prevJobStatusMapRef.current.set(j.id, st);
-                showToast(`⚡ Status synced by Operations: ${j.jobCode} → ${st.replace(/_/g, ' ')}`);
+                showToast(tr(`⚡ Status synced by Operations: ${j.jobCode} → ${st.replace(/_/g, ' ')}`));
               }
             } else {
               prevJobStatusMapRef.current.set(j.id, st);
@@ -1942,7 +1942,7 @@ export default function DriverTodayPage() {
     overrideSig: EpodSignatureInfo | null = null,
   ) => {
     if (isJobInactiveWaitingForL2(job)) {
-      showToast('Please complete your active L2 job first to activate this L1 job.');
+      showToast(tr("Please complete your active L2 job first to activate this L1 job."));
       return;
     }
     const lockLeftMs = statusLock.remainingMs(job.id);
@@ -2022,20 +2022,20 @@ export default function DriverTodayPage() {
         // The update didn't go through, so let the driver retry straight away
         statusLock.clearLock(job.id);
         const errData = await res.json().catch(() => ({}));
-        showToast(errData?.error || 'Could not update status on server — retrying sync.');
+        showToast(errData?.error || tr("Could not update status on server — retrying sync."));
       } else {
         if (isFinishingDriverLeg) {
-          showToast(`Job ${job.jobCode} COMPLETED & moved to History!`);
+          showToast(tr(`Job ${job.jobCode} COMPLETED & moved to History!`));
           setSelectedJobId(null);
         } else {
-          showToast(`Status updated to ${effectiveTargetStatus.replace(/_/g, ' ')}`);
+          showToast(tr(`Status updated to ${effectiveTargetStatus.replace(/_/g, ' ')}`));
         }
       }
 
       await fetchDriverJobs(true);
     } catch {
       statusLock.clearLock(job.id);
-      showToast('Network error while updating status.');
+      showToast(tr("Network error while updating status."));
     } finally {
       setSubmitting(false);
     }
@@ -2132,7 +2132,7 @@ export default function DriverTodayPage() {
       if (!dataUri) return;
       setUploadedPodDataUri(dataUri);
       setUploadedPodFileName(file.name || `Signed-POD-${Date.now()}.jpg`);
-      showToast(`Signed POD "${file.name}" attached`);
+      showToast(tr(`Signed POD "${file.name}" attached`));
     };
     reader.readAsDataURL(file);
     e.target.value = '';
@@ -2197,7 +2197,7 @@ export default function DriverTodayPage() {
     if (!trimmedName) {
       setReceiverNameError(true);
       receiverNameInputRef.current?.focus();
-      showToast('⚠️ Please enter the Name of the Person who signed in the Name column to proceed.');
+      showToast(tr("⚠️ Please enter the Name of the Person who signed in the Name column to proceed."));
       return;
     }
     setReceiverNameError(false);
@@ -2209,8 +2209,8 @@ export default function DriverTodayPage() {
     if (!hasDrawnSignature && !hasUploadedPod) {
       showToast(
         epodCaptureTab === 'upload'
-          ? 'Please capture a photo or upload the signed POD document before confirming.'
-          : 'Please ask the receiver to sign inside the signature box OR switch to Upload Signed POD.',
+          ? tr("Please capture a photo or upload the signed POD document before confirming.")
+          : tr("Please ask the receiver to sign inside the signature box OR switch to Upload Signed POD."),
       );
       return;
     }
@@ -2370,13 +2370,13 @@ export default function DriverTodayPage() {
         }),
       });
       if (res.ok) {
-        showToast('Reply sent to Dispatcher');
+        showToast(tr("Reply sent to Dispatcher"));
         await fetchDriverJobs(true);
       } else {
-        showToast('Could not send reply — will retry on sync');
+        showToast(tr("Could not send reply — will retry on sync"));
       }
     } catch {
-      showToast('Network error sending reply');
+      showToast(tr("Network error sending reply"));
     } finally {
       setSendingChat(false);
     }
@@ -2402,12 +2402,12 @@ export default function DriverTodayPage() {
       return;
     }
     if (!customEtcDate || !customEtcTime) {
-      showToast('Please select both Custom Date and Time for Offloading ETC.');
+      showToast(tr("Please select both Custom Date and Time for Offloading ETC."));
       return;
     }
     const iso = parseAbuDhabiDateTimeToIso(customEtcDate, customEtcTime);
     if (!iso) {
-      showToast('Invalid Custom Date or Time selected.');
+      showToast(tr("Invalid Custom Date or Time selected."));
       return;
     }
     setShowEtcModal(false);
@@ -2446,9 +2446,9 @@ export default function DriverTodayPage() {
             driverName,
           }),
         });
-        showToast(`Attached "${file.name}" to ${selectedJob.jobCode}`);
+        showToast(tr(`Attached "${file.name}" to ${selectedJob.jobCode}`));
       } catch {
-        showToast(`Saved "${file.name}" locally`);
+        showToast(tr(`Saved "${file.name}" locally`));
       }
     };
     reader.readAsDataURL(file);
@@ -2603,7 +2603,7 @@ export default function DriverTodayPage() {
                   <div className="mt-2 inline-flex items-center gap-1 bg-purple-900/80 border border-purple-300/50 text-purple-100 font-extrabold text-[11px] px-2.5 py-1 rounded-lg shadow-sm">
                     <span>
                       🛃 {tr('Inspection Hold:')}{' '}
-                      {getDriverJobInspectionBadges(selectedJob).join(' + ') || 'Active'}
+                      {getDriverJobInspectionBadges(selectedJob).join(' + ') || tr("Active")}
                     </span>
                   </div>
                 )}
@@ -2658,7 +2658,7 @@ export default function DriverTodayPage() {
                         className="py-2.5 px-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow transition active:scale-95"
                       >
                         <Camera className="w-4 h-4" />
-                        <span>Take Inspection Pic</span>
+                        <span>{tr("Take Inspection Pic")}</span>
                       </button>
                       <button
                         type="button"
@@ -2666,12 +2666,12 @@ export default function DriverTodayPage() {
                         className="py-2.5 px-3 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow transition active:scale-95"
                       >
                         <FileText className="w-4 h-4" />
-                        <span>Attach Docs ({jobDocs.length})</span>
+                        <span>{tr("Attach Docs (")}{jobDocs.length})</span>
                       </button>
                     </div>
                     {jobDocs.length > 0 && (
                       <div className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 font-semibold">
-                        ✓ Attached: {jobDocs.join(', ')}
+                        {tr("✓ Attached:")} {jobDocs.join(', ')}
                       </div>
                     )}
                   </div>
@@ -2692,10 +2692,10 @@ export default function DriverTodayPage() {
                         <div className="bg-emerald-50 border border-emerald-300 rounded-xl p-3 flex items-center justify-between gap-2">
                           <div className="min-w-0">
                             <div className="text-xs font-extrabold text-emerald-800">
-                              ✅ ePOD Signed / Uploaded ({epodDeliveryStatusCode})
+                              {tr("✅ ePOD Signed / Uploaded (")}{epodDeliveryStatusCode})
                             </div>
                             <div className="text-[11px] font-semibold text-emerald-700 truncate mt-0.5">
-                              Signed By: {signedReceiverDisplay}
+                              {tr("Signed By:")} {signedReceiverDisplay}
                             </div>
                           </div>
                           <button
@@ -2703,7 +2703,7 @@ export default function DriverTodayPage() {
                             onClick={() => openSignatureModalFresh(null)}
                             className="shrink-0 px-2.5 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-800 font-bold text-[11px] hover:bg-emerald-100 transition"
                           >
-                            Update POD
+                            {tr("Update POD")}
                           </button>
                         </div>
                       ) : (
@@ -2713,7 +2713,7 @@ export default function DriverTodayPage() {
                           onClick={() => openSignatureModalFresh(null)}
                           className="w-full py-3 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 border-2 border-dashed border-emerald-600 text-emerald-800 font-extrabold text-xs text-center transition active:scale-95"
                         >
-                          ✍️ Sign-on-Glass OR Upload Signed POD ({epodDeliveryStatusCode})
+                          {tr("✍️ Sign-on-Glass OR Upload Signed POD (")}{epodDeliveryStatusCode})
                         </button>
                       )}
                     </div>
@@ -2827,10 +2827,10 @@ export default function DriverTodayPage() {
               >
                 <div className="font-extrabold text-sm flex items-center justify-center gap-1.5">
                   <Lock className="w-4 h-4 shrink-0" />
-                  <span>Completed Job — Locked (Read-Only)</span>
+                  <span>{tr("Completed Job — Locked (Read-Only)")}</span>
                 </div>
                 <p className="text-[11px] text-emerald-50 font-medium">
-                  All fields, photos, POD signatures, and status updates are locked after completion. Only a Tenant Admin can edit completed jobs.
+                  {tr("All fields, photos, POD signatures, and status updates are locked after completion. Only a Tenant Admin can edit completed jobs.")}
                 </p>
               </div>
             )}
@@ -2840,14 +2840,14 @@ export default function DriverTodayPage() {
           <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-3">
             <div className="text-xs font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
               <Navigation className="w-4 h-4 text-blue-600" />
-              <span>Turn-by-Turn GPS Navigation (Google Maps)</span>
+              <span>{tr("Turn-by-Turn GPS Navigation (Google Maps)")}</span>
             </div>
 
             <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
                 <div className="min-w-0">
                   <div className="text-[11px] font-bold uppercase text-slate-400">
-                    Pickup Location
+                    {tr("Pickup Location")}
                   </div>
                   <div className="text-sm font-bold text-slate-900 truncate">{pickupName}</div>
                 </div>
@@ -2857,14 +2857,14 @@ export default function DriverTodayPage() {
                   className="shrink-0 px-3.5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs flex items-center gap-1.5 shadow transition active:scale-95"
                 >
                   <Navigation className="w-3.5 h-3.5" />
-                  <span>Navigate</span>
+                  <span>{tr("Navigate")}</span>
                 </button>
               </div>
 
               <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
                 <div className="min-w-0">
                   <div className="text-[11px] font-bold uppercase text-slate-400">
-                    Dropoff Location
+                    {tr("Dropoff Location")}
                   </div>
                   <div className="text-sm font-bold text-slate-900 truncate">{dropoffName}</div>
                 </div>
@@ -2874,7 +2874,7 @@ export default function DriverTodayPage() {
                   className="shrink-0 px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-1.5 shadow transition active:scale-95"
                 >
                   <Navigation className="w-3.5 h-3.5" />
-                  <span>Navigate</span>
+                  <span>{tr("Navigate")}</span>
                 </button>
               </div>
             </div>
@@ -2890,18 +2890,18 @@ export default function DriverTodayPage() {
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                   <div className="text-xs font-extrabold uppercase tracking-wider text-blue-700 flex items-center gap-1.5">
                     <MessageSquare className="w-4 h-4 text-blue-600" />
-                    <span>Dispatcher ↔ Driver Messages</span>
+                    <span>{tr("Dispatcher ↔ Driver Messages")}</span>
                   </div>
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
                     {visibleJobMessages.length}{' '}
-                    {visibleJobMessages.length === 1 ? 'Message' : 'Messages'}
+                    {visibleJobMessages.length === 1 ? tr("Message") : tr("Messages")}
                   </span>
                 </div>
 
                 <div className="max-h-56 overflow-y-auto space-y-2 pr-1">
                   {visibleJobMessages.length === 0 ? (
                     <div className="py-4 text-center text-xs text-slate-400">
-                      No dispatcher instructions yet for this job. You can send a message to Port Operations Desk below.
+                      {tr("No dispatcher instructions yet for this job. You can send a message to Port Operations Desk below.")}
                     </div>
                   ) : (
                     visibleJobMessages.map((msg) => {
@@ -2922,7 +2922,7 @@ export default function DriverTodayPage() {
                               isDriver ? 'text-slate-500' : msg.isUrgent ? 'text-rose-700' : 'text-blue-100'
                             }`}
                           >
-                            <span>{msg.senderName || (isDriver ? driverName : 'Port Operations Desk')}</span>
+                            <span>{msg.senderName || (isDriver ? driverName : tr("Port Operations Desk"))}</span>
                             <span>
                               {msg.createdAt
                                 ? formatAbuDhabiTime(msg.createdAt, { hour12: true })
@@ -2934,12 +2934,12 @@ export default function DriverTodayPage() {
                             <div className="flex flex-wrap items-center gap-1.5">
                               {msg.isBroadcast && (
                                 <span className="inline-block px-2 py-0.5 rounded text-[9px] font-extrabold bg-amber-400 text-slate-950 uppercase">
-                                  📢 BROADCAST TO ALL DRIVERS
+                                  {tr("📢 BROADCAST TO ALL DRIVERS")}
                                 </span>
                               )}
                               {msg.isUrgent && (
                                 <span className="inline-block px-2 py-0.5 rounded text-[9px] font-extrabold bg-rose-600 text-white uppercase">
-                                  URGENT INSTRUCTION
+                                  {tr("URGENT INSTRUCTION")}
                                 </span>
                               )}
                             </div>
@@ -2964,7 +2964,7 @@ export default function DriverTodayPage() {
                     type="text"
                     value={chatInput}
                     onChange={(e) => setChatInput(e.target.value)}
-                    placeholder="Reply to Port Operations Desk..."
+                    placeholder={tr("Reply to Port Operations Desk...")}
                     className="flex-1 text-xs px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 font-medium focus:outline-none focus:border-blue-500"
                   />
                   <button
@@ -2973,7 +2973,7 @@ export default function DriverTodayPage() {
                     className="px-3.5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs flex items-center gap-1 shadow-sm transition active:scale-95 disabled:opacity-50"
                   >
                     <Send className="w-3.5 h-3.5" />
-                    <span>Send</span>
+                    <span>{tr("Send")}</span>
                   </button>
                 </form>
               </div>
@@ -2983,37 +2983,37 @@ export default function DriverTodayPage() {
           {/* 3. Job Details Card (LogiXL-Connect JobDetailScreen parity) */}
           <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-2.5 text-sm">
             <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 pb-1 border-b border-slate-100">
-              Job Details
+              {tr("Job Details")}
             </h3>
 
             <div className="flex justify-between py-1.5 border-b border-slate-100">
-              <span className="text-slate-500 font-medium">Job Number</span>
+              <span className="text-slate-500 font-medium">{tr("Job Number")}</span>
               <span className="font-bold text-slate-900">{selectedJob.jobCode}</span>
             </div>
 
             <div className="flex justify-between py-1.5 border-b border-slate-100">
-              <span className="text-slate-500 font-medium">Customer</span>
+              <span className="text-slate-500 font-medium">{tr("Customer")}</span>
               <span className="font-bold text-slate-900 text-right">
                 {selectedJob.customerName || 'N/A'}
               </span>
             </div>
 
             <div className="flex justify-between py-1.5 border-b border-slate-100">
-              <span className="text-slate-500 font-medium">Client</span>
+              <span className="text-slate-500 font-medium">{tr("Client")}</span>
               <span className="font-bold text-slate-900 text-right">
                 {selectedJob.clientName || selectedJob.warehouseName || 'N/A'}
               </span>
             </div>
 
             <div className="flex justify-between py-1.5 border-b border-slate-100">
-              <span className="text-slate-500 font-medium">Client Destination</span>
+              <span className="text-slate-500 font-medium">{tr("Client Destination")}</span>
               <span className="font-bold text-slate-900 text-right">
                 {selectedJob.clientDestination || selectedJob.warehouseName || 'N/A'}
               </span>
             </div>
 
             <div className="flex justify-between py-1.5 border-b border-slate-100">
-              <span className="text-slate-500 font-medium">Container</span>
+              <span className="text-slate-500 font-medium">{tr("Container")}</span>
               <span className="font-extrabold text-blue-700 font-mono">
                 {selectedJob.containerNumber} ({selectedJob.containerSize}{' '}
                 {selectedJob.containerType})
@@ -3021,44 +3021,44 @@ export default function DriverTodayPage() {
             </div>
 
             <div className="flex justify-between py-1.5 border-b border-slate-100">
-              <span className="text-slate-500 font-medium">Type</span>
+              <span className="text-slate-500 font-medium">{tr("Type")}</span>
               <span className="font-bold text-slate-900">
                 {selectedJob.shipmentType} · {selectedJob.jobPhase}
               </span>
             </div>
 
             <div className="flex justify-between py-1.5 border-b border-slate-100">
-              <span className="text-slate-500 font-medium">Trip Token</span>
+              <span className="text-slate-500 font-medium">{tr("Trip Token")}</span>
               <span className="font-bold text-amber-700">
-                {selectedJob.tokenNumber || selectedJob.pcsTokenNumber || 'Not Required'}
+                {selectedJob.tokenNumber || selectedJob.pcsTokenNumber || tr("Not Required")}
               </span>
             </div>
 
             <div className="flex justify-between items-center py-1.5 border-b border-slate-100">
-              <span className="text-slate-500 font-medium">Token Time Slot</span>
+              <span className="text-slate-500 font-medium">{tr("Token Time Slot")}</span>
               <span className="font-extrabold text-blue-800 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded text-xs inline-flex items-center gap-1">
                 <Clock className="w-3 h-3 text-blue-600" />
-                <span>{formatDriverTokenTimeSlot(selectedJob) || 'Open / Not Assigned'}</span>
+                <span>{formatDriverTokenTimeSlot(selectedJob) || tr("Open / Not Assigned")}</span>
               </span>
             </div>
 
             <div className="flex justify-between py-1.5 border-b border-slate-100">
-              <span className="text-slate-500 font-medium">Vehicle</span>
+              <span className="text-slate-500 font-medium">{tr("Vehicle")}</span>
               <span className="font-bold text-slate-900">
-                {vehiclePlate || selectedJob.assignedVehiclePlate || 'Assigned Tractor'}
+                {vehiclePlate || selectedJob.assignedVehiclePlate || tr("Assigned Tractor")}
               </span>
             </div>
 
             <div className="flex justify-between py-1.5 border-b border-slate-100">
-              <span className="text-slate-500 font-medium">Trailer</span>
+              <span className="text-slate-500 font-medium">{tr("Trailer")}</span>
               <span className="font-extrabold text-amber-900 bg-amber-100 px-2 py-0.5 rounded">
-                {selectedJob.assignedTrailerPlate || 'Not Assigned'}
+                {selectedJob.assignedTrailerPlate || tr("Not Assigned")}
               </span>
             </div>
 
             {selectedJob.etcTime && (
               <div className="flex justify-between py-1.5 border-b border-slate-100">
-                <span className="text-slate-500 font-medium">Offload ETC</span>
+                <span className="text-slate-500 font-medium">{tr("Offload ETC")}</span>
                 <span className="font-bold text-emerald-700">
                   {formatAbuDhabiTime(selectedJob.etcTime, { hour12: true })}
                 </span>
@@ -3068,7 +3068,7 @@ export default function DriverTodayPage() {
             {isEpodSigned && (
               <div className="py-2 border-b border-slate-100 space-y-2">
                 <div className="flex justify-between items-center">
-                  <span className="text-slate-500 font-medium">ePOD Signature</span>
+                  <span className="text-slate-500 font-medium">{tr("ePOD Signature")}</span>
                   <span className="font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded text-xs">
                     ✓ {signedReceiverDisplay}
                   </span>
@@ -3077,7 +3077,7 @@ export default function DriverTodayPage() {
                   <div className="rounded-xl border border-slate-200 bg-slate-50 p-2 flex justify-center">
                     <img
                       src={signedEpodImage}
-                      alt="Signed ePOD"
+                      alt={tr("Signed ePOD")}
                       className="max-h-36 w-auto rounded-lg object-contain"
                     />
                   </div>
@@ -3086,7 +3086,7 @@ export default function DriverTodayPage() {
             )}
 
             <div className="flex justify-between py-1.5">
-              <span className="text-slate-500 font-medium">Driver Allowance</span>
+              <span className="text-slate-500 font-medium">{tr("Driver Allowance")}</span>
               <span className="font-extrabold text-emerald-600 text-base">
                 AED {Number(selectedJob.driverAllowanceAed || 0).toFixed(2)}
               </span>
@@ -3103,22 +3103,22 @@ export default function DriverTodayPage() {
                   <Clock className="w-5 h-5" />
                 </div>
                 <h3 className="text-base font-extrabold text-slate-900">
-                  Estimated Completion Time (ETC)
+                  {tr("Estimated Completion Time (ETC)")}
                 </h3>
                 <p className="text-xs text-slate-500">
-                  When do you expect warehouse loading / unloading at the ramp to finish?
+                  {tr("When do you expect warehouse loading / unloading at the ramp to finish?")}
                 </p>
               </div>
 
               {/* Custom Date & Time Inputs */}
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
                 <div className="text-[11px] font-extrabold uppercase tracking-wider text-blue-700">
-                  Custom Date &amp; Time
+                  {tr("Custom Date & Time")}
                 </div>
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      Date
+                      {tr("Date")}
                     </label>
                     <input
                       type="date"
@@ -3129,7 +3129,7 @@ export default function DriverTodayPage() {
                   </div>
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      Time (AM / PM)
+                      {tr("Time (AM / PM)")}
                     </label>
                     <input
                       type="time"
@@ -3144,14 +3144,14 @@ export default function DriverTodayPage() {
                   onClick={() => void handleConfirmCustomEtc()}
                   className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs shadow transition active:scale-95"
                 >
-                  Confirm Custom Date &amp; Time
+                  {tr("Confirm Custom Date & Time")}
                 </button>
               </div>
 
               {/* Quick Duration Presets */}
               <div className="space-y-1.5">
                 <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 text-center">
-                  Or Quick Select Duration
+                  {tr("Or Quick Select Duration")}
                 </div>
                 <div className="grid grid-cols-4 gap-2">
                   {[1, 2, 3, 4].map((hrs) => (
@@ -3161,7 +3161,7 @@ export default function DriverTodayPage() {
                       onClick={() => void handleSelectEtcHours(hrs)}
                       className="py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-xs shadow transition active:scale-95"
                     >
-                      +{hrs} {hrs === 1 ? 'Hr' : 'Hrs'}
+                      +{hrs} {hrs === 1 ? tr("Hr") : tr("Hrs")}
                     </button>
                   ))}
                 </div>
@@ -3172,7 +3172,7 @@ export default function DriverTodayPage() {
                 onClick={() => setShowEtcModal(false)}
                 className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-xs"
               >
-                Cancel
+                {tr("Cancel")}
               </button>
             </div>
           </div>
@@ -3186,7 +3186,7 @@ export default function DriverTodayPage() {
               <div className="flex items-start justify-between border-b border-slate-100 pb-2.5">
                 <div>
                   <h3 className="text-base font-extrabold text-slate-900">
-                    ✍️ Post-Ramp ePOD: Sign OR Upload Signed POD ({epodDeliveryStatusCode})
+                    {tr("✍️ Post-Ramp ePOD: Sign OR Upload Signed POD (")}{epodDeliveryStatusCode})
                   </h3>
                   <p className="text-xs text-slate-500 font-semibold mt-0.5">
                     {pendingActionAfterSign?.label || epodDeliveryStatusCode} · {selectedJob.jobCode} ·{' '}
@@ -3215,7 +3215,7 @@ export default function DriverTodayPage() {
                         receiverNameError ? 'text-rose-600' : 'text-slate-600'
                       }`}
                     >
-                      Name of Person Signed (Receiver) *
+                      {tr("Name of Person Signed (Receiver) *")}
                     </label>
                     <input
                       ref={receiverNameInputRef}
@@ -3229,7 +3229,7 @@ export default function DriverTodayPage() {
                           setReceiverNameError(false);
                         }
                       }}
-                      placeholder="e.g. Ahmed Al-Mansoor"
+                      placeholder={tr("e.g. Ahmed Al-Mansoor")}
                       className={`w-full px-3 py-2 rounded-xl text-xs font-bold focus:outline-none transition ${
                         receiverNameError
                           ? 'bg-rose-50 border-2 border-rose-500 text-rose-900 ring-4 ring-rose-500/20 animate-pulse placeholder:text-rose-400'
@@ -3239,7 +3239,7 @@ export default function DriverTodayPage() {
                   </div>
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      Role / ID (Opt)
+                      {tr("Role / ID (Opt)")}
                     </label>
                     <input
                       type="text"
@@ -3247,7 +3247,7 @@ export default function DriverTodayPage() {
                       autoComplete="off"
                       value={sigReceiverRole}
                       onChange={(e) => setSigReceiverRole(e.target.value)}
-                      placeholder="e.g. Ramp Supv"
+                      placeholder={tr("e.g. Ramp Supv")}
                       className="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs font-bold text-slate-900 focus:outline-none focus:border-blue-600"
                     />
                   </div>
@@ -3256,7 +3256,7 @@ export default function DriverTodayPage() {
                 {receiverNameError && (
                   <div className="px-3 py-2 rounded-xl bg-rose-50 border border-rose-300 text-rose-700 text-[11px] font-extrabold flex items-center gap-1.5">
                     <span>
-                      ⚠️ Required: Please enter the Name of the Person who signed the POD in the Name column above before proceeding.
+                      {tr("⚠️ Required: Please enter the Name of the Person who signed the POD in the Name column above before proceeding.")}
                     </span>
                   </div>
                 )}
@@ -3273,7 +3273,7 @@ export default function DriverTodayPage() {
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <span>✍️ Sign-on-Glass</span>
+                  <span>{tr("✍️ Sign-on-Glass")}</span>
                   {allRenderSigStrokes.length > 0 && (
                     <span className="px-1.5 py-0.2 rounded-full bg-emerald-500 text-white text-[9px]">✓</span>
                   )}
@@ -3287,7 +3287,7 @@ export default function DriverTodayPage() {
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <span>📄 Upload Signed POD</span>
+                  <span>{tr("📄 Upload Signed POD")}</span>
                   {uploadedPodDataUri && (
                     <span className="px-1.5 py-0.2 rounded-full bg-emerald-500 text-white text-[9px]">✓</span>
                   )}
@@ -3316,14 +3316,14 @@ export default function DriverTodayPage() {
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-bold text-slate-600">
-                      Touch Signature Box (Sign with Finger)
+                      {tr("Touch Signature Box (Sign with Finger)")}
                     </span>
                     <button
                       type="button"
                       onClick={clearSignaturePad}
                       className="text-xs font-extrabold text-rose-600 hover:text-rose-700"
                     >
-                      Clear Pad
+                      {tr("Clear Pad")}
                     </button>
                   </div>
 
@@ -3356,7 +3356,7 @@ export default function DriverTodayPage() {
                           fontSize="24"
                           fontWeight="800"
                         >
-                          Sign Here
+                          {tr("Sign Here")}
                         </text>
                       )}
                       {allRenderSigStrokes.map((pts, sIdx) => {
@@ -3390,7 +3390,7 @@ export default function DriverTodayPage() {
                     </svg>
                   </div>
                   <p className="text-[10px] text-slate-400">
-                    By signing above, receiver acknowledges container condition &amp; seal integrity at{' '}
+                    {tr("By signing above, receiver acknowledges container condition & seal integrity at")}{' '}
                     {selectedJob.warehouseName || selectedJob.terminalName}.
                   </p>
                 </div>
@@ -3398,7 +3398,7 @@ export default function DriverTodayPage() {
                 /* Option 2: Upload / Capture Signed Physical POD */
                 <div className="space-y-2.5">
                   <div className="text-[11px] font-bold text-slate-600">
-                    Upload or Capture Stamped &amp; Signed Physical POD
+                    {tr("Upload or Capture Stamped & Signed Physical POD")}
                   </div>
 
                   <div className="grid grid-cols-2 gap-2.5">
@@ -3408,7 +3408,7 @@ export default function DriverTodayPage() {
                       className="py-3 px-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow transition active:scale-95"
                     >
                       <Camera className="w-4 h-4" />
-                      <span>Take POD Photo</span>
+                      <span>{tr("Take POD Photo")}</span>
                     </button>
                     <button
                       type="button"
@@ -3416,7 +3416,7 @@ export default function DriverTodayPage() {
                       className="py-3 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow transition active:scale-95"
                     >
                       <FileText className="w-4 h-4" />
-                      <span>Upload POD File</span>
+                      <span>{tr("Upload POD File")}</span>
                     </button>
                   </div>
 
@@ -3424,7 +3424,7 @@ export default function DriverTodayPage() {
                     <div className="rounded-xl border-2 border-emerald-500 bg-emerald-50/60 p-3 space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-extrabold text-emerald-800 truncate">
-                          ✓ Attached: {uploadedPodFileName || 'Signed-POD'}
+                          {tr("✓ Attached:")} {uploadedPodFileName || tr("Signed-POD")}
                         </span>
                         <button
                           type="button"
@@ -3434,30 +3434,30 @@ export default function DriverTodayPage() {
                           }}
                           className="text-[11px] font-extrabold text-rose-600 hover:text-rose-700 shrink-0"
                         >
-                          Remove
+                          {tr("Remove")}
                         </button>
                       </div>
                       {uploadedPodDataUri.startsWith('data:image/') ? (
                         <div className="rounded-lg bg-white border border-emerald-200 p-1.5 flex justify-center">
                           <img
                             src={uploadedPodDataUri}
-                            alt="Uploaded Signed POD"
+                            alt={tr("Uploaded Signed POD")}
                             className="max-h-36 w-auto rounded object-contain"
                           />
                         </div>
                       ) : (
                         <div className="text-[11px] font-semibold text-emerald-700 bg-white rounded-lg p-2 border border-emerald-200">
-                          📄 PDF / Document ready for upload ({uploadedPodFileName})
+                          {tr("📄 PDF / Document ready for upload (")}{uploadedPodFileName})
                         </div>
                       )}
                     </div>
                   ) : (
                     <div className="rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-5 text-center space-y-1">
                       <div className="text-xs font-bold text-slate-600">
-                        No Signed POD Document Attached Yet
+                        {tr("No Signed POD Document Attached Yet")}
                       </div>
                       <p className="text-[11px] text-slate-400">
-                        Tap &quot;Take POD Photo&quot; to photograph the stamped paper POD or &quot;Upload POD File&quot; to attach an image/PDF.
+                        {tr("Tap \"Take POD Photo\" to photograph the stamped paper POD or \"Upload POD File\" to attach an image/PDF.")}
                       </p>
                     </div>
                   )}
@@ -3471,7 +3471,7 @@ export default function DriverTodayPage() {
                   onClick={() => void handleConfirmSignaturePad()}
                   className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs shadow-md transition active:scale-95"
                 >
-                  ✍️ Confirm &amp; Save ePOD (Record Lifecycle Event)
+                  {tr("✍️ Confirm & Save ePOD (Record Lifecycle Event)")}
                 </button>
 
                 {pendingActionAfterSign && !pendingActionAfterSign.podMandatory && (
@@ -3480,7 +3480,7 @@ export default function DriverTodayPage() {
                     onClick={() => void handleSkipSignatureAndProceed()}
                     className="w-full py-2.5 rounded-xl bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-900 font-bold text-xs transition"
                   >
-                    Confirm {pendingActionAfterSign.label} Without Signature →
+                    {tr("Confirm")} {pendingActionAfterSign.label} {tr("Without Signature →")}
                   </button>
                 )}
 
@@ -3493,7 +3493,7 @@ export default function DriverTodayPage() {
                   }}
                   className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-xs"
                 >
-                  Cancel
+                  {tr("Cancel")}
                 </button>
               </div>
             </div>
@@ -3515,14 +3515,14 @@ export default function DriverTodayPage() {
       <header className="bg-blue-600 text-white px-5 pt-5 pb-4 shadow-md">
         <div className="max-w-lg mx-auto flex items-center justify-between gap-3">
           <div>
-            <h1 className="text-xl font-extrabold tracking-tight">My Jobs</h1>
+            <h1 className="text-xl font-extrabold tracking-tight">{tr("My Jobs")}</h1>
             <p className="text-xs text-blue-100 mt-0.5 font-medium">
-              Welcome, {driverName}
+              {tr("Welcome,")} {driverName}
             </p>
             {vehiclePlate && (
               <div className="mt-2 inline-flex items-center gap-1.5 bg-blue-700/90 border border-blue-400/40 px-2.5 py-1 rounded-lg text-xs font-bold">
                 <Truck className="w-3.5 h-3.5 text-amber-300" />
-                <span>Vehicle: {vehiclePlate}</span>
+                <span>{tr("Vehicle:")} {vehiclePlate}</span>
               </div>
             )}
           </div>
@@ -3531,7 +3531,7 @@ export default function DriverTodayPage() {
             <button
               type="button"
               onClick={() => router.push('/driver-app/enroll-biometric')}
-              title="Biometric Sign-In (Fingerprint / Face ID)"
+              title={tr("Biometric Sign-In (Fingerprint / Face ID)")}
               className="p-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white transition active:scale-95"
             >
               <Fingerprint className="w-4 h-4" />
@@ -3539,12 +3539,12 @@ export default function DriverTodayPage() {
             <button
               type="button"
               onClick={() => setShowNotificationsPanel((prev) => !prev)}
-              title="Dispatcher Broadcasts & Notifications"
+              title={tr("Dispatcher Broadcasts & Notifications")}
               className="relative p-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white transition active:scale-95"
             >
               <Bell className="w-4 h-4" />
               {activeBroadcasts.length > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-slate-950 font-black text-[10px] flex items-center justify-center shadow">
+                <span className="absolute -top-1 -end-1 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-slate-950 font-black text-[10px] flex items-center justify-center shadow">
                   {activeBroadcasts.length}
                 </span>
               )}
@@ -3552,7 +3552,7 @@ export default function DriverTodayPage() {
             <button
               type="button"
               onClick={() => void fetchDriverJobs(false)}
-              title="Refresh Jobs"
+              title={tr("Refresh Jobs")}
               className="p-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white transition active:scale-95"
             >
               <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
@@ -3612,7 +3612,7 @@ export default function DriverTodayPage() {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-amber-900">
                 <Bell className="w-4 h-4 text-amber-600" />
-                <span>📢 Fleet Broadcast Notifications ({activeBroadcasts.length})</span>
+                <span>{tr("📢 Fleet Broadcast Notifications (")}{activeBroadcasts.length})</span>
               </div>
               {showNotificationsPanel && (
                 <button
@@ -3627,7 +3627,7 @@ export default function DriverTodayPage() {
 
             {activeBroadcasts.length === 0 ? (
               <div className="text-xs text-amber-800 py-2">
-                No active broadcast announcements from Port Operations Desk.
+                {tr("No active broadcast announcements from Port Operations Desk.")}
               </div>
             ) : (
               <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
@@ -3642,7 +3642,7 @@ export default function DriverTodayPage() {
                   >
                     <div className="flex items-center justify-between gap-2 text-[10px] font-bold text-slate-500">
                       <span className="text-amber-900 font-extrabold">
-                        📢 {b.senderName || 'Port Operations Desk'} · ALL DRIVERS
+                        📢 {b.senderName || tr("Port Operations Desk")} {tr("· ALL DRIVERS")}
                       </span>
                       <span>
                         {b.createdAt
@@ -3655,7 +3655,7 @@ export default function DriverTodayPage() {
                       <div>
                         {b.isUrgent && (
                           <span className="inline-block px-2 py-0.5 rounded bg-rose-600 text-white text-[9px] font-black uppercase">
-                            URGENT BROADCAST
+                            {tr("URGENT BROADCAST")}
                           </span>
                         )}
                       </div>
@@ -3675,7 +3675,7 @@ export default function DriverTodayPage() {
         )}
         {loading ? (
           <div className="bg-white rounded-2xl p-8 text-center text-sm text-slate-500 shadow-sm border border-slate-200">
-            Loading your assigned jobs…
+            {tr("Loading your assigned jobs…")}
           </div>
         ) : displayedJobs.length === 0 ? (
           <div className="bg-white rounded-2xl p-8 text-center shadow-sm border border-slate-200 space-y-3">
@@ -3687,8 +3687,8 @@ export default function DriverTodayPage() {
             </div>
             <p className="text-xs text-slate-500">
               {viewMode === 'active'
-                ? 'Pull or tap Refresh when dispatch assigns or reassigns a job to you.'
-                : 'Jobs you detach or complete will immediately appear here.'}
+                ? tr("Pull or tap Refresh when dispatch assigns or reassigns a job to you.")
+                : tr("Jobs you detach or complete will immediately appear here.")}
             </p>
             <button
               type="button"
@@ -3729,12 +3729,12 @@ export default function DriverTodayPage() {
                     {(job.tokenNumber || job.pcsTokenNumber) && (
                       <div className="mt-1 flex flex-wrap items-center gap-1.5">
                         <span className="inline-block bg-amber-300 text-slate-900 font-extrabold text-[11px] px-2 py-0.5 rounded">
-                          TOKEN: {job.tokenNumber || job.pcsTokenNumber}
+                          {tr("TOKEN:")} {job.tokenNumber || job.pcsTokenNumber}
                         </span>
                         {formatDriverTokenTimeSlot(job) && (
                           <span className="inline-flex items-center gap-1 bg-blue-100 border border-blue-300 text-blue-900 font-extrabold text-[11px] px-2 py-0.5 rounded">
                             <Clock className="w-3 h-3 text-blue-700" />
-                            <span>SLOT: {formatDriverTokenTimeSlot(job)}</span>
+                            <span>{tr("SLOT:")} {formatDriverTokenTimeSlot(job)}</span>
                           </span>
                         )}
                       </div>
@@ -3756,7 +3756,7 @@ export default function DriverTodayPage() {
                 {/* Highlighted Yellow Trailer Box (LogiXL-Connect DashboardScreen parity) */}
                 <div className="bg-amber-100 border border-amber-300 rounded-xl px-3 py-2 flex items-center justify-between">
                   <span className="text-xs font-extrabold text-amber-900">
-                    🚛 TRAILER: {job.assignedTrailerPlate || tr('Not Assigned')}
+                    {tr("🚛 TRAILER:")} {job.assignedTrailerPlate || tr('Not Assigned')}
                   </span>
                   <span className="text-[11px] font-bold text-amber-800">
                     {job.jobPhase} · {job.shipmentType}
@@ -3776,7 +3776,7 @@ export default function DriverTodayPage() {
                       type="button"
                       onClick={() => {
                         if (isInactiveL1) {
-                          showToast('Complete your active L2 job first to activate this L1 job.');
+                          showToast(tr("Complete your active L2 job first to activate this L1 job."));
                           return;
                         }
                         setSelectedJobId(job.id);
@@ -3790,7 +3790,7 @@ export default function DriverTodayPage() {
                       <div className="min-w-0 space-y-0.5">
                         <div className="flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-blue-700">
                           <MessageSquare className="w-3.5 h-3.5 shrink-0" />
-                          <span>{latestMsg.senderName || 'Port Operations Desk'}</span>
+                          <span>{latestMsg.senderName || tr("Port Operations Desk")}</span>
                           {hasUrgent && (
                             <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-black">
                               URGENT
@@ -3802,7 +3802,7 @@ export default function DriverTodayPage() {
                         </p>
                       </div>
                       <span className="shrink-0 px-2 py-1 rounded-lg bg-blue-600 text-white text-[10px] font-extrabold">
-                        {visibleCardMessages.length} {visibleCardMessages.length === 1 ? 'Msg' : 'Msgs'} →
+                        {visibleCardMessages.length} {visibleCardMessages.length === 1 ? tr("Msg") : tr("Msgs")} →
                       </span>
                     </button>
                   );
@@ -3838,7 +3838,7 @@ export default function DriverTodayPage() {
                     <div className="flex justify-between items-center">
                       <span className="text-slate-500 font-semibold">{tr('Port Token & Slot:')}</span>
                       <span className="font-extrabold text-amber-800 text-right">
-                        {job.tokenNumber || job.pcsTokenNumber || 'Token'}
+                        {job.tokenNumber || job.pcsTokenNumber || tr("Token")}
                         {formatDriverTokenTimeSlot(job)
                           ? ` • ${formatDriverTokenTimeSlot(job)}`
                           : ''}
@@ -3900,7 +3900,7 @@ export default function DriverTodayPage() {
                   disabled={submitting && nextStep?.nextStatus === 'ACCEPTED'}
                   onClick={() => {
                     if (isInactiveL1) {
-                      showToast('Complete your active L2 job first to activate this L1 job.');
+                      showToast(tr("Complete your active L2 job first to activate this L1 job."));
                       return;
                     }
                     setSelectedJobId(job.id);
