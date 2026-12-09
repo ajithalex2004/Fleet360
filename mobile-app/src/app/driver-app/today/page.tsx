@@ -3514,6 +3514,13 @@ export default function DriverTodayPage() {
       {/* Blue Header Matching LogiXL-Connect DashboardScreen */}
       <header className="bg-blue-600 text-white px-5 pt-5 pb-4 shadow-md">
         <div className="max-w-lg mx-auto flex items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+          {/* eslint-disable-next-line @next/next/no-img-element -- static export (APK) has no image optimizer */}
+          <img
+            src="/logo-fleet360.png"
+            alt="Fleet360"
+            className="h-12 w-12 shrink-0 rounded-xl bg-white object-contain p-0.5 shadow"
+          />
           <div>
             <h1 className="text-xl font-extrabold tracking-tight">{tr("My Jobs")}</h1>
             <p className="text-xs text-blue-100 mt-0.5 font-medium">
@@ -3525,6 +3532,7 @@ export default function DriverTodayPage() {
                 <span>{tr("Vehicle:")} {vehiclePlate}</span>
               </div>
             )}
+          </div>
           </div>
 
           <div className="flex items-center gap-2">

@@ -1571,12 +1571,14 @@ export default function DriverAppLauncher() {
             {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4 text-violet-600" />}
           </button>
           {/* Logo. Support only: 7 quick taps open the API Server Endpoint dialog (hidden from drivers). */}
-          <div
+          {/* eslint-disable-next-line @next/next/no-img-element -- static export (APK) has no image optimizer */}
+          <img
+            src="/logo-fleet360.png"
+            alt="Fleet360"
+            draggable={false}
             onClick={handleLogoTap}
-            className="flex h-14 w-14 select-none items-center justify-center rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-600 shadow-lg shadow-violet-600/30 text-2xl font-black text-white"
-          >
-            F
-          </div>
+            className="h-20 w-20 select-none rounded-2xl bg-white object-contain p-1 shadow-lg ring-1 ring-black/5"
+          />
           {/* Settings (My Profile / Change Password / Logout) only after sign-in */}
           {isSignedIn ? (
             <MobileSettingsMenu
