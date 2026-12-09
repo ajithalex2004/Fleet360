@@ -285,18 +285,23 @@ function getOperationalStageIndex(status: string, trailerDetached?: boolean, isL
       'WAITING_MT_RETURN',
     ].includes(s)
   ) {
-    return 6;
+    return 7;
   }
+  // L1 mirrors DRAYAGE_L1_STAGE in drayage-domain: 1 Accepted → 2 Awaiting Container → 3 Picked
+  // → 4 Under Inspection (optional) → 5 En Route → 6 Placed @ Ramp/Yard → 7 Trailer Detached
   if (['PLACED_AT_RAMP', 'REASSIGN_PLACED_AT_RAMP', 'PLACED_AT_YARD', 'REASSIGN_PLACED_AT_YARD'].includes(s)) {
-    return trailerDetached ? 6 : 5;
+    return trailerDetached ? 7 : 6;
   }
   if (['IN_TRANSIT', 'EN_ROUTE_WAREHOUSE', 'EN_ROUTE_TERMINAL', 'EMPTY_AT_PORT'].includes(s)) {
-    return 4;
+    return 5;
   }
   if (s === 'UNDER_INSPECTION') {
-    return 3;
+    return 4;
   }
   if (['LOADED', 'CONTAINER_PICKED', 'AT_PORT', 'ARRIVED_AT_PORT', 'TRAILER_ATTACHED'].includes(s)) {
+    return 3;
+  }
+  if (s === 'AWAITING_CONTAINER') {
     return 2;
   }
   if (s === 'ACCEPTED') {
@@ -689,6 +694,7 @@ export default function DrayageJobTrackingPage() {
     );
     const driverStageSet = new Set([
       'ACCEPTED',
+      'AWAITING_CONTAINER',
       'CONTAINER_PICKED',
       'TRAILER_ATTACHED',
       'ARRIVED_AT_PORT',
@@ -1752,7 +1758,7 @@ export default function DrayageJobTrackingPage() {
                       const isInitialYardDrop =
                         activeEval.originLocation === 'YARD' &&
                         (activeEval.canReassign || ['PLACED_AT_YARD'].includes((activeJob.status || '').toUpperCase()));
-                      const canTriggerL2 = currentStage >= 5 && !isInitialYardDrop;
+                      const canTriggerL2 = currentStage >= 6 && !isInitialYardDrop;
                       return (
                         <button
                           onClick={handleTriggerL2}
@@ -2344,7 +2350,7 @@ export default function DrayageJobTrackingPage() {
                         activeJob.trailerDetached,
                         isL2Job,
                       );
-                  const totalStages = isL2Job ? 6 : isReassignFlow ? 3 : 6;
+                  const totalStages = isL2Job ? 6 : isReassignFlow ? 3 : 7;
                   const chosenPlacementIsYard =
                     statusUpper === 'PLACED_AT_YARD' ||
                     statusUpper.includes('TO RAMP') ||
@@ -2498,50 +2504,56 @@ export default function DrayageJobTrackingPage() {
                         {
                           key: 'l1-2',
                           stageNum: 2,
-                          label: '2. Container Picked',
-                          onClick: () => handleUpdateStatus('CONTAINER_PICKED'),
+                          label: '2. Awaiting Container @ Terminal',
+                          onClick: () => handleUpdateStatus('AWAITING_CONTAINER'),
                         },
                         {
                           key: 'l1-3',
                           stageNum: 3,
-                          label:
-                            !requiresInspection && currentStage >= 4 && !hadUnderInspectionLog
-                              ? '3. Under Inspection (Bypassed)'
-                              : !requiresInspection && currentStage <= 2
-                              ? '3. Under Inspection (Optional)'
-                              : '3. Under Inspection',
-                          isBypassedStage: !requiresInspection && currentStage >= 4 && !hadUnderInspectionLog,
-                          isOptionalInspection: !requiresInspection && currentStage === 2,
-                          onClick: () => handleUpdateStatus('UNDER_INSPECTION'),
+                          label: '3. Container Picked',
+                          onClick: () => handleUpdateStatus('CONTAINER_PICKED'),
                         },
                         {
                           key: 'l1-4',
                           stageNum: 4,
-                          label: '4. En Route to Warehouse',
-                          isGreenChannelNext: !requiresInspection && currentStage === 2,
+                          label:
+                            !requiresInspection && currentStage >= 5 && !hadUnderInspectionLog
+                              ? '4. Under Inspection (Bypassed)'
+                              : !requiresInspection && currentStage <= 3
+                              ? '4. Under Inspection (Optional)'
+                              : '4. Under Inspection',
+                          isBypassedStage: !requiresInspection && currentStage >= 5 && !hadUnderInspectionLog,
+                          isOptionalInspection: !requiresInspection && currentStage === 3,
+                          onClick: () => handleUpdateStatus('UNDER_INSPECTION'),
+                        },
+                        {
+                          key: 'l1-5',
+                          stageNum: 5,
+                          label: '5. En Route to Warehouse',
+                          isGreenChannelNext: !requiresInspection && currentStage === 3,
                           onClick: () => handleUpdateStatus('EN_ROUTE_WAREHOUSE'),
                         },
                         {
-                          key: 'l1-5a',
-                          stageNum: 5,
-                          label: '5a. Placed @ Ramp',
-                          isUnchosenBranch: currentStage >= 5 && chosenPlacementIsYard,
+                          key: 'l1-6a',
+                          stageNum: 6,
+                          label: '6a. Placed @ Ramp',
+                          isUnchosenBranch: currentStage >= 6 && chosenPlacementIsYard,
                           onClick: () => {
                             setTargetStatusForEtc('PLACED_AT_RAMP');
                             setEtcModalOpen(true);
                           },
                         },
                         {
-                          key: 'l1-5b',
-                          stageNum: 5,
-                          label: '5b. Placed @ Yard',
-                          isUnchosenBranch: currentStage >= 5 && !chosenPlacementIsYard,
+                          key: 'l1-6b',
+                          stageNum: 6,
+                          label: '6b. Placed @ Yard',
+                          isUnchosenBranch: currentStage >= 6 && !chosenPlacementIsYard,
                           onClick: () => handleUpdateStatus('PLACED_AT_YARD', 'YARD', false),
                         },
                         {
-                          key: 'l1-6',
-                          stageNum: 6,
-                          label: '6. Trailer Detached',
+                          key: 'l1-7',
+                          stageNum: 7,
+                          label: '7. Trailer Detached',
                           onClick: () => {
                             const placement: 'RAMP' | 'YARD' = chosenPlacementIsYard ? 'YARD' : 'RAMP';
                             if (placement === 'RAMP' && !activeJob.etcTime) {
@@ -2558,7 +2570,7 @@ export default function DrayageJobTrackingPage() {
                   const isAtGreenChannelBypassPoint =
                     !isReassignFlow &&
                     !requiresInspection &&
-                    ((!isL2Job && currentStage === 2) || (isL2Job && currentStage === 4));
+                    ((!isL2Job && currentStage === 3) || (isL2Job && currentStage === 4));
 
                   return (
                     <div className="pt-2">

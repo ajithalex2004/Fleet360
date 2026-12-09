@@ -488,9 +488,16 @@ function getNextStep(job: DrayageAssignment): NextStepMeta | null {
       };
     case 'ACCEPTED':
       return {
+        nextStatus: 'AWAITING_CONTAINER',
+        label: 'Reached @ Terminal - Awaiting Container',
+        description: 'Reached at Port Terminal and waiting for the Container',
+        color: '#0e7490',
+      };
+    case 'AWAITING_CONTAINER':
+      return {
         nextStatus: 'CONTAINER_PICKED',
         label: 'Container Picked',
-        description: 'Confirm container has been picked up at the port terminal',
+        description: 'Container has been picked up at the port terminal',
         color: '#0891b2',
       };
     case 'CONTAINER_PICKED':
@@ -499,7 +506,7 @@ function getNextStep(job: DrayageAssignment): NextStepMeta | null {
         const agencies = getDriverJobInspectionBadges(job);
         return {
           nextStatus: 'UNDER_INSPECTION',
-          label: 'Under Inspection',
+          label: 'Awaiting Inspection',
           description:
             agencies.length > 0
               ? `Regulatory inspection required (${agencies.join(', ')}) — proceed to inspection bay (attach photos if required)`
@@ -553,6 +560,8 @@ function getStatusBadgeStyle(status: string): { bg: string; text: string; label:
       return { bg: 'bg-orange-100 border-orange-300', text: 'text-orange-800', label: 'RE-ASSIGNED' };
     case 'ACCEPTED':
       return { bg: 'bg-blue-100 border-blue-300', text: 'text-blue-800', label: 'ACCEPTED' };
+    case 'AWAITING_CONTAINER':
+      return { bg: 'bg-sky-100 border-sky-300', text: 'text-sky-800', label: 'AWAITING CONTAINER @ TERMINAL' };
     case 'CONTAINER_PICKED':
     case 'TRAILER_ATTACHED':
       return { bg: 'bg-cyan-100 border-cyan-300', text: 'text-cyan-800', label: s.replace(/_/g, ' ') };
@@ -1097,6 +1106,7 @@ export default function DriverTodayPage() {
         if (
           [
             'ACCEPTED',
+            'AWAITING_CONTAINER',
             'ARRIVED_AT_PORT',
             'AT_PORT',
             'CONTAINER_PICKED',

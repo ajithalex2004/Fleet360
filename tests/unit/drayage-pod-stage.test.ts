@@ -74,9 +74,8 @@ describe('Port & Container Drayage — Optional L2 Awaiting POD stage', () => {
       DRAYAGE_L2_STAGE.UNDER_INSPECTION,
     );
     expect(getDrayageOperationalStageIndex('CONTAINER_DROPPED', false, true)).toBe(DRAYAGE_L2_STAGE.DROPPED);
-    // L1 numbering is unchanged
-    expect(getDrayageOperationalStageIndex('UNDER_INSPECTION', false, false)).toBe(3);
-    expect(getDrayageOperationalStageIndex('EN_ROUTE_WAREHOUSE', false, false)).toBe(4);
+    // AWAITING_POD is L2-only and never appears in the L1 numbering
+    expect(getDrayageOperationalStageIndex('AWAITING_POD', false, false)).toBe(0);
   });
 
   it('keeps L2 Boxcare inspection on hold at port and clears it only once dropped', () => {

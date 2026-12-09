@@ -719,6 +719,7 @@ export function DrayageEditJobModal({
                     <option value="PENDING">PENDING</option>
                     <option value="ASSIGNED">ASSIGNED</option>
                     <option value="ACCEPTED">ACCEPTED (Driver Accepted)</option>
+                    <option value="AWAITING_CONTAINER">AWAITING_CONTAINER (L1 At Terminal, Waiting for Box)</option>
                     <option value="CONTAINER_PICKED">CONTAINER_PICKED (Picked at Port/WH)</option>
                     <option value="UNDER_INSPECTION">UNDER_INSPECTION (Port/Customs Check)</option>
                     <option value="AWAITING_POD">AWAITING_POD (L2 POD at Ramp)</option>

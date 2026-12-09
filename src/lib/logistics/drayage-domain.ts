@@ -758,6 +758,7 @@ export function parseReturnTerminalTag(notes?: string | null): {
 
 const MAJOR_OPERATIONAL_MILESTONE_STATUSES = new Set([
   'ACCEPTED',
+  'AWAITING_CONTAINER',
   'ARRIVED_AT_PORT',
   'AT_PORT',
   'EMPTY_AT_PORT',
@@ -1063,6 +1064,7 @@ export function resolveOperationalMilestoneLocation(args: {
     if (
       [
         'ACCEPTED',
+        'AWAITING_CONTAINER',
         'ARRIVED_AT_PORT',
         'AT_PORT',
         'CONTAINER_PICKED',
@@ -2615,6 +2617,7 @@ export async function getDrayageWorkspaceData(db: DrayageDbClient, tenantId: str
 
   const DRIVER_STAGE_STATUSES = new Set([
     'ACCEPTED',
+    'AWAITING_CONTAINER',
     'CONTAINER_PICKED',
     'TRAILER_ATTACHED',
     'UNDER_INSPECTION',
@@ -4931,7 +4934,7 @@ export function resolveDrayageInspectionStatus(input: DrayageInspectionStateInpu
       const isL2 = phaseStr === 'L2' || codeStr.includes('-L2');
       const detached = Boolean(input.trailerDetached ?? input.trailer_detached);
       const stage = getDrayageOperationalStageIndex(statusStr, detached, isL2);
-      const postInspectionStage = isL2 ? DRAYAGE_L2_STAGE.DROPPED : 4;
+      const postInspectionStage = isL2 ? DRAYAGE_L2_STAGE.DROPPED : DRAYAGE_L1_STAGE.EN_ROUTE_WAREHOUSE;
       if (stage >= postInspectionStage) {
         return 'CLEARED';
       }
@@ -4961,6 +4964,21 @@ export function doesDrayageJobRequireInspection(input: DrayageInspectionStateInp
   const resolved = resolveDrayageInspectionStatus(input);
   return hasAnyDrayageInspectionFlag(input) || ['HOLD_PENDING', 'INSPECTION_BOOKED', 'REJECTED'].includes(resolved);
 }
+
+/**
+ * L1 (port -> warehouse) operational stage numbers. Under Inspection is optional (flag-driven).
+ * Awaiting Container is mandatory: the truck has reached the terminal and waits for the box.
+ */
+export const DRAYAGE_L1_STAGE = {
+  PENDING: 0,
+  ACCEPTED: 1,
+  AWAITING_CONTAINER: 2,
+  CONTAINER_PICKED: 3,
+  UNDER_INSPECTION: 4,
+  EN_ROUTE_WAREHOUSE: 5,
+  PLACED: 6,
+  DONE: 7,
+} as const;
 
 /** L2 (empty return) operational stage numbers. Stages 2 and 5 are optional (flag-driven). */
 export const DRAYAGE_L2_STAGE = {
@@ -5040,24 +5058,36 @@ export function getDrayageOperationalStageIndex(
       'WAITING_MT_RETURN',
     ].includes(s)
   ) {
-    return 6;
+    return DRAYAGE_L1_STAGE.DONE;
   }
   if (['PLACED_AT_RAMP', 'REASSIGN_PLACED_AT_RAMP', 'PLACED_AT_YARD', 'REASSIGN_PLACED_AT_YARD'].includes(s)) {
-    return trailerDetached ? 6 : 5;
+    return trailerDetached ? DRAYAGE_L1_STAGE.DONE : DRAYAGE_L1_STAGE.PLACED;
   }
   if (['IN_TRANSIT', 'EN_ROUTE_WAREHOUSE', 'EN_ROUTE_TERMINAL', 'EMPTY_AT_PORT'].includes(s)) {
-    return 4;
+    return DRAYAGE_L1_STAGE.EN_ROUTE_WAREHOUSE;
   }
   if (s === 'UNDER_INSPECTION') {
-    return 3;
+    return DRAYAGE_L1_STAGE.UNDER_INSPECTION;
   }
   if (['LOADED', 'CONTAINER_PICKED', 'AT_PORT', 'ARRIVED_AT_PORT', 'TRAILER_ATTACHED'].includes(s)) {
-    return 2;
+    return DRAYAGE_L1_STAGE.CONTAINER_PICKED;
+  }
+  if (s === 'AWAITING_CONTAINER') {
+    return DRAYAGE_L1_STAGE.AWAITING_CONTAINER;
   }
   if (s === 'ACCEPTED') {
-    return 1;
+    return DRAYAGE_L1_STAGE.ACCEPTED;
   }
   return 0;
+}
+
+/**
+ * The customer tracking page shows six fixed milestones (Gate-In, Loaded, Customs Cleared,
+ * En Route, At Warehouse, ePOD). Awaiting Container is the terminal gate-in, so it shares
+ * milestone 1 with Accepted and every later L1 stage maps one step down.
+ */
+export function toDrayageCustomerMilestoneStage(l1Stage: number): number {
+  return l1Stage <= DRAYAGE_L1_STAGE.ACCEPTED ? l1Stage : l1Stage - 1;
 }
 
 export async function updateDrayageJobExecutionStatus(
@@ -5148,7 +5178,9 @@ export async function updateDrayageJobExecutionStatus(
   });
   const isGreenChannelInspectionBypass =
     !jobRequiresInspection &&
-    ((!isL2Job && currentStage === 2 && targetStage === 4) ||
+    ((!isL2Job &&
+      currentStage === DRAYAGE_L1_STAGE.CONTAINER_PICKED &&
+      targetStage === DRAYAGE_L1_STAGE.EN_ROUTE_WAREHOUSE) ||
       (isL2Job &&
         currentStage === DRAYAGE_L2_STAGE.AT_PORT &&
         targetStage === DRAYAGE_L2_STAGE.DROPPED));
@@ -5354,7 +5386,8 @@ export async function updateDrayageJobExecutionStatus(
   }
 
   const isExitingInspectionStage =
-    currentStatusUpper === 'UNDER_INSPECTION' && targetStage >= (isL2Job ? DRAYAGE_L2_STAGE.DROPPED : 4);
+    currentStatusUpper === 'UNDER_INSPECTION' &&
+    targetStage >= (isL2Job ? DRAYAGE_L2_STAGE.DROPPED : DRAYAGE_L1_STAGE.EN_ROUTE_WAREHOUSE);
 
   await db.$executeRawUnsafe(
     `UPDATE logistics_drayage_jobs
@@ -6716,7 +6749,7 @@ export async function activateL2EmptyReturnJob(
     (['PLACED_AT_YARD', 'FCL_REASSIGN', 'MT_REASSIGN'].includes(l1Status) ||
       l1Status.includes('TO RAMP') ||
       l1Status.includes('TO_RAMP'));
-  if (l1Stage < 5 || isInitialYardDrop) {
+  if (l1Stage < DRAYAGE_L1_STAGE.PLACED || isInitialYardDrop) {
     throw new Error(
       'L2 Empty Return can only be triggered after the container is Placed at Ramp, Ready for Pickup, or Detached after Reassignment.',
     );
@@ -7300,7 +7333,7 @@ export async function checkAndAutoActivateExpiredEtcJobs(
     try {
       const jobStatus = String(job.status || '').toUpperCase();
       const stage = getDrayageOperationalStageIndex(jobStatus, Boolean(job.trailer_detached));
-      if (stage < 5) continue;
+      if (stage < DRAYAGE_L1_STAGE.PLACED) continue;
 
       // 1. First Alert (<= 15m) or ETC Expiry on Ramp / Yard / Detached jobs transitions to directional Reassign status
       const isEtcAlertForReassign = [
@@ -10127,6 +10160,12 @@ export function formatMilestoneLabelForCustomer(status: string): {
         title: '1. Job Accepted',
         customerSummary: 'Driver has accepted the dispatch order and is proceeding to the terminal.',
       };
+    case 'AWAITING_CONTAINER':
+      return {
+        stageNumber: 1,
+        title: '1. Reached Terminal',
+        customerSummary: 'Truck has reached the port terminal and is waiting for the container to be loaded.',
+      };
     case 'AT_PORT':
     case 'ARRIVED_AT_PORT':
     case 'LOADED':
@@ -10550,7 +10589,9 @@ export async function getPublicCustomerTrackingByToken(
       ? 'Ramp Link only activates once the container reaches PLACED_AT_RAMP status at the destination facility.'
       : `${portalRole === 'CLIENT' ? 'Client' : 'Customer'} Link only activates upon Vehicle & Driver Assignment (ASSIGNED status).`;
 
-  const currentStage = getDrayageOperationalStageIndex(matchedJob.status, matchedJob.trailerDetached);
+  const currentStage = toDrayageCustomerMilestoneStage(
+    getDrayageOperationalStageIndex(matchedJob.status, matchedJob.trailerDetached),
+  );
   const jobLogs = workspace.statusLogs.filter(
     (l) => l.jobId === matchedJob.id || l.jobCode === matchedJob.jobCode,
   );
