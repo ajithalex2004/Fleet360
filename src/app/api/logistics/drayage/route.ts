@@ -39,6 +39,8 @@ import {
   recordDrayageStatusLog,
   findStreetTurnCandidates,
   executeStreetTurnTriangulation,
+  findMergeNextL1Candidates,
+  mergeReassignIntoL2,
   findBogiePairCandidates,
   executeBogiePairDispatch,
   consigneeConfirmEmptyReady,
@@ -687,6 +689,36 @@ export async function POST(req: NextRequest) {
           return res;
         }
 
+        // Merge Jobs: L1 Reassign-to-Yard shunt + L2 as one ramp -> port job, optionally + next L1
+        case 'get_merge_next_l1_candidates': {
+          if (!body.jobId) throw new Error('jobId is required');
+          const res = await findMergeNextL1Candidates(tx, {
+            tenantId,
+            l1JobId: String(body.jobId),
+            trailerId: body.trailerId ? String(body.trailerId) : null,
+          });
+          return { ok: true, ...res };
+        }
+        case 'merge_reassign_to_l2': {
+          if (!body.jobId || !body.vehicleId || !body.driverId || !body.trailerId) {
+            throw new Error('jobId, vehicleId, driverId and trailerId are required');
+          }
+          return mergeReassignIntoL2(tx, {
+            tenantId,
+            l1JobId: String(body.jobId),
+            vehicleId: String(body.vehicleId),
+            vehiclePlate: String(body.vehiclePlate ?? ''),
+            driverId: String(body.driverId),
+            driverName: String(body.driverName ?? ''),
+            trailerId: String(body.trailerId),
+            trailerPlate: String(body.trailerPlate ?? ''),
+            tokenNumber: body.tokenNumber ? String(body.tokenNumber) : undefined,
+            pcsSlotStart: body.pcsSlotStart ? String(body.pcsSlotStart) : null,
+            pcsSlotEnd: body.pcsSlotEnd ? String(body.pcsSlotEnd) : null,
+            nextL1JobId: body.nextL1JobId ? String(body.nextL1JobId) : null,
+            actor: dispatcherActor,
+          });
+        }
         case 'hold_for_backhaul': {
           const jobId = String(body.jobId || '');
           if (!jobId) throw new Error('jobId is required');
