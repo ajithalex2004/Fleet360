@@ -93,3 +93,23 @@ describe('driver app — all-pages translations', async () => {
     expect(translateDriverText('Unknown sentence', 'ar')).toBe('Unknown sentence');
   });
 });
+
+describe('mobile Settings menu translations', async () => {
+  const { MOBILE_SETTINGS_TRANSLATIONS, translateMobileSettings } = await import('@/lib/i18n/mobile-settings-i18n');
+
+  it('has Arabic, Hindi and Urdu for every entry', () => {
+    for (const [en, t] of Object.entries(MOBILE_SETTINGS_TRANSLATIONS)) {
+      expect(t.ar, `ar for "${en}"`).toBeTruthy();
+      expect(t.hi, `hi for "${en}"`).toBeTruthy();
+      expect(t.ur, `ur for "${en}"`).toBeTruthy();
+    }
+  });
+
+  it('translates by app language and falls back to English', () => {
+    expect(translateMobileSettings('Change Password', 'ar')).toBe('تغيير كلمة المرور');
+    expect(translateMobileSettings('Logout', 'ur')).toBe('لاگ آؤٹ');
+    expect(translateMobileSettings('My Profile', 'hi')).toBe('मेरी प्रोफ़ाइल');
+    expect(translateMobileSettings('My Profile', 'en')).toBe('My Profile');
+    expect(translateMobileSettings('Unknown', 'ar')).toBe('Unknown');
+  });
+});

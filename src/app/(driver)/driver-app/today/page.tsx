@@ -21,8 +21,7 @@ import {
   Clock,
   FileText,
   Fingerprint,
-  Lock,
-  LogOut,
+  Lock,
   MapPin,
   MessageSquare,
   Navigation,
@@ -32,6 +31,7 @@ import {
   X,
 } from 'lucide-react';
 import { getApiEndpoint } from '@/lib/api-endpoint';
+import { MobileSettingsMenu } from '@/components/mobile/MobileSettingsMenu';
 import { useMobileI18n } from '@/contexts/MobileLanguageContext';
 import { translateDriverText } from '@/lib/i18n/driver-app-i18n';
 import {
@@ -3557,14 +3557,13 @@ export default function DriverTodayPage() {
             >
               <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
             </button>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs flex items-center gap-1.5 shadow transition active:scale-95"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>{tr('Logout')}</span>
-            </button>
+            {/* Settings: My Profile, Change Password, Logout */}
+            <MobileSettingsMenu
+              onLogout={handleLogout}
+              language={language}
+              extraProfileRows={[{ label: tr('Vehicle'), value: vehiclePlate }]}
+              buttonClassName="flex h-9 w-9 items-center justify-center rounded-xl bg-white/15 hover:bg-white/25 text-white shadow transition active:scale-95"
+            />
           </div>
         </div>
       </header>

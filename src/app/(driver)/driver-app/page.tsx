@@ -19,6 +19,7 @@
 
 'use client';
 import { useDriverTr } from '@/lib/i18n/use-driver-tr';
+import { MobileSettingsMenu } from '@/components/mobile/MobileSettingsMenu';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useMobileI18n, MobileLanguage } from '@/contexts/MobileLanguageContext';
@@ -1467,6 +1468,21 @@ export default function DriverAppLauncher() {
     }
   };
 
+  // Signed in once the driver has authenticated (vehicle step) or has an active vehicle session.
+  // (driverInfo alone isn't enough: it is also filled from a remembered token while the sign-in form shows.)
+  const isSignedIn = phase === 'vehicle-odometer' || Boolean(activeVehicle);
+
+  // Support-only access to the API Server Endpoint dialog: 7 taps on the logo within 3 s
+  const logoTapsRef = React.useRef<number[]>([]);
+  const handleLogoTap = () => {
+    const now = Date.now();
+    logoTapsRef.current = [...logoTapsRef.current.filter((t) => now - t < 3000), now];
+    if (logoTapsRef.current.length >= 7) {
+      logoTapsRef.current = [];
+      setShowServerModal(true);
+    }
+  };
+
   const handleSignOutVehicle = async () => {
     const logoutVehicleId =
       activeVehicle?.id ||
@@ -1554,17 +1570,33 @@ export default function DriverAppLauncher() {
           >
             {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4 text-violet-600" />}
           </button>
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-600 shadow-lg shadow-violet-600/30 text-2xl font-black text-white">
+          {/* Logo. Support only: 7 quick taps open the API Server Endpoint dialog (hidden from drivers). */}
+          <div
+            onClick={handleLogoTap}
+            className="flex h-14 w-14 select-none items-center justify-center rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-600 shadow-lg shadow-violet-600/30 text-2xl font-black text-white"
+          >
             F
           </div>
-          <button
-            type="button"
-            onClick={() => setShowServerModal(true)}
-            title={txt.serverHostTitle}
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition shadow-sm"
-          >
-            <Settings className="h-4 w-4" />
-          </button>
+          {/* Settings (My Profile / Change Password / Logout) only after sign-in */}
+          {isSignedIn ? (
+            <MobileSettingsMenu
+              onLogout={handleSignOutVehicle}
+              language={language}
+              extraProfileRows={[
+                {
+                  label: tr('Vehicle'),
+                  value:
+                    activeVehicle?.licensePlate ||
+                    activeVehicle?.vehicleCode ||
+                    selectedVehicle?.licensePlate ||
+                    selectedVehicle?.vehicleCode ||
+                    null,
+                },
+              ]}
+            />
+          ) : (
+            <div className="h-9 w-9" aria-hidden="true" />
+          )}
         </div>
         <h1 className="text-2xl font-black tracking-tight text-slate-950 dark:text-white">{txt.appTitle}</h1>
         <p className="mt-1 text-xs font-semibold text-slate-600 dark:text-slate-400">
