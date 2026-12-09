@@ -1569,9 +1569,19 @@ export default function DrayageCreateJobsPage() {
                       />
                       <span className="font-medium text-[var(--text-main)]">Boxcare Seal Audit</span>
                     </label>
+                  </div>
+                </div>
+
+                {/* ── Tier 4: Proof of Delivery (separate from regulatory inspections) ── */}
+                <div className="pt-2 border-t border-[var(--border-subtle)]">
+                  <div className="text-[10px] uppercase tracking-wider font-semibold text-[var(--text-muted)] mb-2 flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-violet-400" />
+                    <span>Proof of Delivery (L2 Ramp Pickup):</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2.5 text-xs">
                     <label
                       className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-violet-500/40 hover:border-violet-500/70 cursor-pointer transition-colors"
-                      title="Optional L2 stage: the empty must not leave the ramp until a POD is captured"
+                      title="The empty must not leave the ramp on L2 until a POD is captured"
                     >
                       <input
                         type="checkbox"
@@ -1579,7 +1589,7 @@ export default function DrayageCreateJobsPage() {
                         onChange={(e) => updateContainer(c.id, { podRequired: e.target.checked })}
                         className="rounded border-[var(--border-subtle)] text-violet-600 focus:ring-0 cursor-pointer"
                       />
-                      <span className="font-medium text-[var(--text-main)]">POD Required (L2 Ramp Pickup)</span>
+                      <span className="font-medium text-[var(--text-main)]">POD Required</span>
                     </label>
                   </div>
                 </div>
