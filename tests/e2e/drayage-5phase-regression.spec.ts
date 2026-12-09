@@ -466,7 +466,7 @@ test.describe.serial('Fleet360 5-Phase Drayage & Driver App Regression Suite (21
     expect(vehListData.vehicles[0].licensePlate).toContain('18312');
     assignedVehicleId = vehListData.vehicles[0].id;
 
-    // Check 13: Driver App Mobile UI Renders OTA Status Pill & Vehicle Step
+    // Check 13: Driver App Mobile UI renders the language bar & vehicle step (the OTA version label was removed)
     await page.context().addCookies(
       driverCookieHeader
         .split('; ')
@@ -478,7 +478,7 @@ test.describe.serial('Fleet360 5-Phase Drayage & Driver App Regression Suite (21
     );
     await page.goto(`${BASE_URL}/driver-app`, { waitUntil: 'domcontentloaded' });
     await expect(page.locator('body')).toContainText(/Fleet360 Driver/i);
-    await expect(page.locator('body')).toContainText(/OTA/i);
+    await expect(page.locator('[data-testid="driver-language-bar"]')).toBeVisible();
 
     // Check 14: Vehicle Login Binding (Confirm Assigned Vehicle & Odometer)
     const bindRes = await request.post(`${BASE_URL}/api/driver-app/auth/vehicle-login`, {

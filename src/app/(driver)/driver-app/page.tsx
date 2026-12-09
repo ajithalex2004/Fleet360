@@ -343,7 +343,7 @@ const UI_STRINGS: Record<MobileLanguage, Record<string, string>> = {
     customVehicleLabel: 'Enter Vehicle ID / License Plate *',
     customVehiclePlaceholder: 'Enter Vehicle ID or Plate (e.g. DXB-41087, PM-001)',
     startingOdometerLabel: 'Starting Odometer (km) *',
-    useLast: 'Use last:',
+    useLast: 'Last recorded:',
     odometerHint: 'Verify reading against the physical vehicle instrument cluster.',
     confirmButton: 'Confirm & Open My Jobs',
     startingChecklist: 'Opening My Jobs…',
@@ -382,7 +382,7 @@ const UI_STRINGS: Record<MobileLanguage, Record<string, string>> = {
     customVehicleLabel: 'أدخل رقم المركبة أو رقم اللوحة *',
     customVehiclePlaceholder: 'مثال: DXB-41087 أو PM-001',
     startingOdometerLabel: 'عداد المسافات الأولي (كم) *',
-    useLast: 'استخدام السابق:',
+    useLast: 'آخر قراءة مسجلة:',
     odometerHint: 'تأكد من مطابقة القراءة مع شاشة عداد المركبة الفعلية.',
     confirmButton: 'تأكيد وعرض مهامي',
     startingChecklist: 'جار فتح مهامي…',
@@ -421,7 +421,7 @@ const UI_STRINGS: Record<MobileLanguage, Record<string, string>> = {
     customVehicleLabel: 'वाहन आईडी या लाइसेंस प्लेट दर्ज करें *',
     customVehiclePlaceholder: 'वाहन आईडी या प्लेट दर्ज करें (उदा. DXB-41087, PM-001)',
     startingOdometerLabel: 'प्रारंभिक ओडोमीटर (किमी) *',
-    useLast: 'पिछला उपयोग करें:',
+    useLast: 'पिछली दर्ज रीडिंग:',
     odometerHint: 'वाहन के वास्तविक क्लस्टर से रीडिंग का मिलान करें।',
     confirmButton: 'पुष्टि करें और मेरे जॉब्स खोलें',
     startingChecklist: 'मेरे जॉब्स खुल रहे हैं…',
@@ -992,7 +992,7 @@ export default function DriverAppLauncher() {
         setHasAssignedVehicleOnProfile(true);
         setSelectedVehicle(assignedVehicle);
         setCustomVehicleQuery(assignedVehicle.licensePlate || assignedVehicle.vehicleCode || '');
-        setOdometerInput(assignedVehicle.odometerReading ? String(assignedVehicle.odometerReading) : '');
+        setOdometerInput(''); // driver must enter the current reading (see lastRecordedOdometer)
         if (typeof window !== 'undefined') {
           localStorage.setItem('fleet360_active_vehicle', JSON.stringify(assignedVehicle));
           window.dispatchEvent(new Event('fleet360_vehicle_changed'));
@@ -1319,6 +1319,19 @@ export default function DriverAppLauncher() {
   }, [selectedVehicle, customVehicleQuery, fleetVehicles]);
 
   // ── Submit Vehicle ID & Odometer to Start Driver Checklist ────────────────
+  // Odometer must be entered by the driver and can't go below the vehicle's last recorded reading
+  const lastRecordedOdometer = Number(
+    (selectedVehicle || matchedVehicleFromInput)?.odometerReading || 0,
+  );
+  const enteredOdometer = Number(odometerInput);
+  const odometerTooLow =
+    odometerInput.trim() !== '' &&
+    !isNaN(enteredOdometer) &&
+    lastRecordedOdometer > 0 &&
+    enteredOdometer < lastRecordedOdometer;
+  const odometerIsValid =
+    odometerInput.trim() !== '' && !isNaN(enteredOdometer) && enteredOdometer > 0 && !odometerTooLow;
+
   const handleConfirmVehicleAndOdometer = async (e: React.FormEvent) => {
     e.preventDefault();
     const ident = selectedVehicle
@@ -1331,6 +1344,12 @@ export default function DriverAppLauncher() {
     }
 
     const odoValue = Number(odometerInput);
+    if (odometerInput.trim() && !isNaN(odoValue) && lastRecordedOdometer > 0 && odoValue < lastRecordedOdometer) {
+      setErrorMsg(
+        `${tr('Odometer cannot be less than the last recorded reading:')} ${lastRecordedOdometer.toLocaleString()} ${tr('km')}`,
+      );
+      return;
+    }
     if (!odometerInput || isNaN(odoValue) || odoValue <= 0) {
       setErrorMsg(tr("Please enter a valid positive Starting Odometer reading in km."));
       return;
@@ -1366,6 +1385,14 @@ export default function DriverAppLauncher() {
         }),
       });
       const vehData = await parseJsonSafely(vehRes);
+      if (!vehRes.ok && vehData?.code === 'ODOMETER_BELOW_CURRENT') {
+        const serverOdo = Number(vehData.currentOdometer || 0);
+        setErrorMsg(
+          `${tr('Odometer cannot be less than the last recorded reading:')} ${serverOdo.toLocaleString()} ${tr('km')}`,
+        );
+        setIsStartingChecklist(false);
+        return;
+      }
 
       if (vehData?.sessionToken && typeof window !== 'undefined') {
         localStorage.setItem('fleet360_session_token', vehData.sessionToken);
@@ -1545,13 +1572,8 @@ export default function DriverAppLauncher() {
           {txt.appSubtitle}
         </p>
 
-        {/* OTA Live Update & Background Telemetry Status Pill */}
+        {/* Background Telemetry Status Pill */}
         <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5">
-          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            OTA {otaStatus?.currentBundleVersion || LOCAL_OTA_BUNDLE_VERSION}
-            {otaStatus?.otaApplied ? tr(" • Live Synced") : ''}
-          </span>
           {telemetryMode && (
             <span className="inline-flex items-center gap-1 rounded-full border border-violet-500/30 bg-violet-500/10 px-2.5 py-0.5 text-[10px] font-bold text-violet-700 dark:text-violet-300">
               <Navigation className="h-2.5 w-2.5" />
@@ -1624,7 +1646,7 @@ export default function DriverAppLauncher() {
                     setSelectedVehicle(v);
                     if (v) {
                       setCustomVehicleQuery(v.licensePlate || v.vehicleCode || '');
-                      setOdometerInput(v.odometerReading ? String(v.odometerReading) : '');
+                      setOdometerInput('');
                     }
                   }}
                   className="w-full rounded-xl border-2 border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-slate-950 px-3.5 py-3 text-sm font-bold text-slate-950 dark:text-white focus:border-violet-600 focus:outline-none disabled:opacity-100 disabled:cursor-default"
@@ -1689,22 +1711,10 @@ export default function DriverAppLauncher() {
                   <label className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-300 flex items-center gap-1.5">
                     <Gauge className="h-4 w-4 text-cyan-600 dark:text-cyan-400" /> {txt.startingOdometerLabel}
                   </label>
-                  {(selectedVehicle?.odometerReading || matchedVehicleFromInput?.odometerReading) && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setOdometerInput(
-                          String(selectedVehicle?.odometerReading || matchedVehicleFromInput?.odometerReading)
-                        )
-                      }
-                      className="text-[11px] font-bold text-cyan-600 dark:text-cyan-400 hover:underline"
-                    >
-                      {txt.useLast}{' '}
-                      {Number(
-                        selectedVehicle?.odometerReading || matchedVehicleFromInput?.odometerReading
-                      ).toLocaleString()}{' '}
-                      {tr("km")}
-                    </button>
+                  {lastRecordedOdometer > 0 && (
+                    <span className="text-[11px] font-bold text-cyan-600 dark:text-cyan-400" data-testid="last-recorded-odometer">
+                      {txt.useLast} <span dir="ltr">{lastRecordedOdometer.toLocaleString()}</span> {tr("km")}
+                    </span>
                   )}
                 </div>
 
@@ -1724,15 +1734,22 @@ export default function DriverAppLauncher() {
                     KM
                   </span>
                 </div>
-                <p className="mt-1 text-[11px] text-slate-400">
-                  {txt.odometerHint}
-                </p>
+                {odometerTooLow ? (
+                  <p role="alert" className="mt-1 text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                    {tr("Odometer cannot be less than the last recorded reading:")}{' '}
+                    <span dir="ltr">{lastRecordedOdometer.toLocaleString()}</span> {tr("km")}
+                  </p>
+                ) : (
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    {tr("Enter the current odometer reading from the vehicle dashboard to continue.")}
+                  </p>
+                )}
               </div>
 
               {/* Submit CTA */}
               <button
                 type="submit"
-                disabled={isStartingChecklist}
+                disabled={isStartingChecklist || !odometerIsValid}
                 className="w-full rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-4 py-3.5 text-sm font-bold text-white shadow-lg shadow-violet-600/30 transition hover:from-violet-500 hover:to-indigo-500 disabled:opacity-50 flex items-center justify-center gap-2"
               >
                 {isStartingChecklist ? (
