@@ -102,6 +102,7 @@ interface DrayageJob {
   cpipInspection?: boolean;
   mercInspection?: boolean;
   boxcareInspection?: boolean;
+  podRequired?: boolean;
   pcsTokenNumber?: string | null;
   pcsSlotStart?: string | null;
   pcsSlotEnd?: string | null;
@@ -616,6 +617,10 @@ export default function DrayageAssignmentPage() {
         case 'ASSIGNED':
           return { nextStatus: 'CONTAINER_PICKED', label: 'Container Picked (at Warehouse)' };
         case 'CONTAINER_PICKED':
+          return job.podRequired
+            ? { nextStatus: 'AWAITING_POD', label: 'Awaiting POD (at Ramp)' }
+            : { nextStatus: 'EN_ROUTE_TERMINAL', label: 'En Route to Port Terminal' };
+        case 'AWAITING_POD':
           return { nextStatus: 'EN_ROUTE_TERMINAL', label: 'En Route to Port Terminal' };
         case 'EN_ROUTE_TERMINAL':
         case 'IN_TRANSIT':
@@ -635,11 +640,13 @@ export default function DrayageAssignmentPage() {
       case 'ASSIGNED':
         return { nextStatus: 'ACCEPTED', label: 'Job Accepted (Driver Accepted)' };
       case 'ACCEPTED':
+        return { nextStatus: 'AWAITING_CONTAINER', label: 'Reached @ Terminal - Awaiting Container' };
+      case 'AWAITING_CONTAINER':
         return { nextStatus: 'CONTAINER_PICKED', label: 'Container Picked (at Port)' };
       case 'CONTAINER_PICKED':
       case 'AT_PORT':
         return requiresInspection
-          ? { nextStatus: 'UNDER_INSPECTION', label: 'Under Inspection' }
+          ? { nextStatus: 'UNDER_INSPECTION', label: 'Awaiting Inspection' }
           : { nextStatus: 'EN_ROUTE_WAREHOUSE', label: 'En Route to Warehouse (No Inspection)' };
       case 'UNDER_INSPECTION':
         return { nextStatus: 'EN_ROUTE_WAREHOUSE', label: 'En Route to Warehouse' };
