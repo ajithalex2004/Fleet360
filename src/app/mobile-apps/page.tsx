@@ -43,7 +43,7 @@ const APPS: MobileApp[] = [
     href: '/driver-app/today',
     apkHref: '/api/mobile/download-apk?app=driver',
     apkFilename: 'Fleet360-Driver.apk',
-    apkVersion: 'v1.2.8',
+    apkVersion: 'v1.2.9',
     icon: BusFront,
     gradient: 'from-blue-600 via-indigo-600 to-cyan-600',
     ring: 'ring-blue-500/50',
@@ -57,7 +57,7 @@ const APPS: MobileApp[] = [
       'Live GPS Telematics',
       'Fingerprint / Face ID Login',
       'Live Native FCM Push',
-      'Release-Signed APK v1.2.8',
+      'Release-Signed APK v1.2.9',
     ],
   },
   {
@@ -227,7 +227,7 @@ export default function MobileAppsPage() {
           <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-3 flex items-start gap-3 text-xs text-emerald-200/90 max-w-4xl">
             <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
             <div>
-              <strong className="text-emerald-300">Release-Signed Play Store Builds (Driver v1.2.8 &amp; Technician v1.2.5 · API 36):</strong>{' '}
+              <strong className="text-emerald-300">Release-Signed Play Store Builds (Driver v1.2.9 &amp; Technician v1.2.5 · API 36):</strong>{' '}
               Signed with the official Fleet360 production release certificate (APK Signature Schemes v1/v2/v3). If
               upgrading a device from an earlier debug-signed APK (Driver v1.2.4 or Technician v1.2.2 and older), please
               uninstall the previous APK once before installing this release — all future updates will upgrade seamlessly
