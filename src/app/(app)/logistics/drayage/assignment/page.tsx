@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
-import { formatAbuDhabiDate } from '@/lib/time/abu-dhabi';
+import { formatAbuDhabiDate, formatAbuDhabiTime } from '@/lib/time/abu-dhabi';
 import {
   UserCheck,
   Truck,
@@ -59,7 +59,9 @@ import {
   canChangeDrayageReturnTerminal,
   evaluateDispatcherJobReassignState,
   isDrayageReassignStatus,
+  isMergeableIntoL2,
   type DrayageAutomationConfig,
+  type MergeNextL1Candidate,
 } from '@/lib/logistics/drayage-domain';
 
 interface DrayageJob {
@@ -739,6 +741,22 @@ export default function DrayageAssignmentPage() {
   const [selectedTrailerId, setSelectedTrailerId] = useState('');
   const [tokenInput, setTokenInput] = useState('');
   const [tokenSlotStartHour, setTokenSlotStartHour] = useState<number>(6);
+  // Merge Jobs: L1 Reassign-to-Yard + L2 as one ramp -> port job, optionally + next L1 (Merge + Next L1)
+  const [mergeJob, setMergeJob] = useState<DrayageJob | null>(null);
+  const [mergeVehicleId, setMergeVehicleId] = useState('');
+  const [mergeDriverId, setMergeDriverId] = useState('');
+  const [mergeTrailerId, setMergeTrailerId] = useState('');
+  const [mergeToken, setMergeToken] = useState('');
+  const [mergeSlotStartHour, setMergeSlotStartHour] = useState<number>(6);
+  const [mergeWithNextL1, setMergeWithNextL1] = useState(false);
+  const [mergeCandidates, setMergeCandidates] = useState<MergeNextL1Candidate[]>([]);
+  const [mergeCandidatesLoading, setMergeCandidatesLoading] = useState(false);
+  const [mergeExpectedDropAt, setMergeExpectedDropAt] = useState<string | null>(null);
+  const [mergeReturnTerminal, setMergeReturnTerminal] = useState('');
+  const [mergeNextL1Id, setMergeNextL1Id] = useState('');
+  const [mergeSubmitting, setMergeSubmitting] = useState(false);
+  // The job table's columns are memoised before handleOpenMerge exists; they call it through this ref
+  const openMergeRef = useRef<(job: DrayageJob) => void>(() => {});
   const [assignReturnTerminalId, setAssignReturnTerminalId] = useState('');
   const [submittingAssign, setSubmittingAssign] = useState(false);
 
@@ -2189,6 +2207,19 @@ export default function DrayageAssignmentPage() {
 
         const reassignState = evaluateDispatcherJobReassignState(job);
         const stUpper = (job.status || '').toUpperCase();
+        // Merge Jobs: container still at the ramp -> take it straight to the port as the L2 (no yard shunt)
+        const mergeBtn = isMergeableIntoL2(job) ? (
+          <button
+            type="button"
+            onClick={() => openMergeRef.current(job)}
+            data-testid="merge-jobs-button"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-teal-500/40 bg-teal-500/15 text-teal-300 hover:bg-teal-500/25 text-[11px] font-bold transition-colors whitespace-nowrap"
+            title="Merge Jobs: skip the yard shunt and take this container straight to the port as its L2 (optionally followed by the next L1)"
+          >
+            <Zap className="w-3 h-3" />
+            <span>Merge → Port</span>
+          </button>
+        ) : null;
 
         // 1. Unassigned initial PENDING job -> Assign Fleet
         if (stUpper === 'PENDING') {
@@ -2214,6 +2245,7 @@ export default function DrayageAssignmentPage() {
             <div className="flex items-center justify-end gap-1.5">
               {editBtn}
               {updateStatusBtn}
+              {mergeBtn}
               <button
                 type="button"
                 onClick={() => handleOpenAssign(job)}
@@ -2239,6 +2271,7 @@ export default function DrayageAssignmentPage() {
             <div className="flex items-center justify-end gap-1.5">
               {editBtn}
               {updateStatusBtn}
+              {mergeBtn}
               <button
                 type="button"
                 disabled
@@ -2259,6 +2292,7 @@ export default function DrayageAssignmentPage() {
           <div className="flex items-center justify-end gap-1.5">
             {editBtn}
             {updateStatusBtn}
+            {mergeBtn}
             <button
               type="button"
               onClick={() => handleOpenAssign(job)}
@@ -2843,6 +2877,114 @@ export default function DrayageAssignmentPage() {
     setSelectedTrailerId(rec.trailerId);
     setTokenInput(firstJob.tokenNumber || '');
     setTokenSlotStartHour(extractStartHourFromJob(firstJob));
+  };
+
+  // ── Merge Jobs ────────────────────────────────────────────────────────────
+  const handleOpenMerge = (job: DrayageJob) => {
+    const rec = getSmartRecommendedAssets(job, false);
+    setMergeJob(job);
+    setMergeVehicleId(job.assignedVehicleId || rec.vehicleId);
+    setMergeDriverId(job.assignedDriverId || rec.driverId);
+    setMergeTrailerId(resolveLinkedTrailerIdForJob(job) || job.assignedTrailerId || rec.trailerId);
+    setMergeToken('');
+    setMergeSlotStartHour(extractStartHourFromJob(job));
+    setMergeWithNextL1(false);
+    setMergeCandidates([]);
+    setMergeExpectedDropAt(null);
+    setMergeReturnTerminal(job.returnTerminalName || job.terminalName || '');
+    setMergeNextL1Id('');
+  };
+
+  openMergeRef.current = handleOpenMerge;
+
+  const closeMerge = () => {
+    if (mergeSubmitting) return;
+    setMergeJob(null);
+  };
+
+  const loadMergeCandidates = useCallback(
+    async (job: DrayageJob, trailerId: string) => {
+      setMergeCandidatesLoading(true);
+      try {
+        const res = await fetch('/api/logistics/drayage', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'get_merge_next_l1_candidates', jobId: job.id, trailerId: trailerId || undefined }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Could not load next L1 options');
+        setMergeCandidates(Array.isArray(data.candidates) ? data.candidates : []);
+        setMergeExpectedDropAt(data.expectedDropAt || null);
+        if (data.returnTerminalName) setMergeReturnTerminal(data.returnTerminalName);
+        setMergeNextL1Id((prev) =>
+          prev && (data.candidates || []).some((c: MergeNextL1Candidate) => c.jobId === prev) ? prev : '',
+        );
+      } catch (err) {
+        setMergeCandidates([]);
+        showToast('error', err instanceof Error ? err.message : 'Could not load next L1 options');
+      } finally {
+        setMergeCandidatesLoading(false);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  useEffect(() => {
+    if (mergeJob && mergeWithNextL1) void loadMergeCandidates(mergeJob, mergeTrailerId);
+  }, [mergeJob, mergeWithNextL1, mergeTrailerId, loadMergeCandidates]);
+
+  const handleConfirmMerge = async () => {
+    if (!mergeJob) return;
+    if (!mergeVehicleId || !mergeDriverId || !mergeTrailerId) {
+      showToast('error', 'Please select a Prime Mover, Driver, and Chassis');
+      return;
+    }
+    if (mergeWithNextL1 && !mergeNextL1Id) {
+      showToast('error', 'Pick the next L1, or untick "Then continue with an L1 import"');
+      return;
+    }
+    const veh = vehicles.find((v) => v.id === mergeVehicleId);
+    const drv = drivers.find((d) => d.id === mergeDriverId);
+    const tr = trailers.find((t) => t.id === mergeTrailerId);
+    const { pcsSlotStart, pcsSlotEnd } = buildSlotWindowIsoPair(mergeSlotStartHour);
+    try {
+      setMergeSubmitting(true);
+      const res = await fetch('/api/logistics/drayage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'merge_reassign_to_l2',
+          jobId: mergeJob.id,
+          vehicleId: mergeVehicleId,
+          vehiclePlate: veh?.plateNumber || '',
+          driverId: mergeDriverId,
+          driverName: drv?.fullName || '',
+          trailerId: mergeTrailerId,
+          trailerPlate: tr?.plateNumber || mergeJob.assignedTrailerPlate || '',
+          tokenNumber: mergeToken.trim() || undefined,
+          pcsSlotStart,
+          pcsSlotEnd,
+          nextL1JobId: mergeWithNextL1 ? mergeNextL1Id : undefined,
+          actor: user?.username || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Merge failed');
+      invalidateDrayageClientCache();
+      showToast(
+        'success',
+        data.nextL1JobCode
+          ? `🔗 Merged ${data.l1JobCode} into ${data.l2JobCode} (ramp → ${data.returnTerminalName}), then ${data.nextL1JobCode} on the same truck`
+          : `🔗 Merged ${data.l1JobCode} into ${data.l2JobCode}: ramp → ${data.returnTerminalName}, no yard shunt`,
+      );
+      setMergeJob(null);
+      await loadData(true);
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Merge failed');
+    } finally {
+      setMergeSubmitting(false);
+    }
   };
 
   // Confirm single / bogie assignment modal
@@ -4355,6 +4497,218 @@ export default function DrayageAssignmentPage() {
       )}
 
       {/* Assignment Modal (Single or Bogie Pair) */}
+      {/* ── Merge Jobs (+ optional Next L1) ─────────────────────────────────── */}
+      {mergeJob && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Merge Jobs"
+        >
+          <div className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl p-6 space-y-4">
+            <div className="flex items-start justify-between border-b border-[var(--border-subtle)] pb-3 gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-[var(--text-main)] flex items-center gap-2">
+                  <Zap className="w-4 h-4 text-teal-400" />
+                  Merge Jobs: {mergeJob.jobCode} → Direct to Port
+                </h3>
+                <p className="text-xs text-[var(--text-muted)] mt-1">
+                  Container <span className="font-mono font-bold text-[var(--text-main)]">{mergeJob.containerNumber}</span> is
+                  collected at the {mergeJob.warehouseName} ramp and taken straight to{' '}
+                  <span className="font-bold text-[var(--text-main)]">{mergeReturnTerminal || mergeJob.terminalName}</span>, with no yard
+                  shunt. The L1 closes and its L2 is created and assigned to this truck now.
+                </p>
+              </div>
+              <button type="button" onClick={closeMerge} className="p-1 rounded-lg hover:bg-[var(--bg-main)]" aria-label="Close">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              <div className="space-y-1">
+                <label className="font-semibold text-[var(--text-muted)]">Prime Mover *</label>
+                <SearchableSelect
+                  value={mergeVehicleId}
+                  onChange={(val) => {
+                    setMergeVehicleId(val);
+                    const veh = vehicles.find((v) => v.id === val);
+                    const drv =
+                      (veh?.assignedDriverId ? drivers.find((d) => d.id === veh.assignedDriverId) : null) ||
+                      drivers.find((d) => d.assignedVehicleId === val);
+                    if (drv) setMergeDriverId(drv.id);
+                  }}
+                  options={primeMovers.map((v) => ({
+                    value: v.id,
+                    label: `${v.plateNumber} · ${v.make} ${v.model}`,
+                    sublabel: v.status === 'ON_DRAYAGE_TRIP' ? 'On a drayage trip' : 'Available',
+                    badge: v.status === 'ON_DRAYAGE_TRIP' ? 'Busy' : 'Free',
+                  }))}
+                  placeholder="Select prime mover"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="font-semibold text-[var(--text-muted)]">Driver *</label>
+                <SearchableSelect
+                  value={mergeDriverId}
+                  onChange={(val) => setMergeDriverId(val)}
+                  options={drivers.map((d) => ({ value: d.id, label: d.fullName, sublabel: d.status, badge: d.complianceOk ? 'OK' : 'Check' }))}
+                  placeholder="Select driver"
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="font-semibold text-[var(--text-muted)]">Chassis / Trailer *</label>
+                <SearchableSelect
+                  value={mergeTrailerId}
+                  onChange={(val) => setMergeTrailerId(val)}
+                  options={trailers.map((t) => ({
+                    value: t.id,
+                    label: `${t.plateNumber} · ${t.trailerType}`,
+                    sublabel: `Master: ${t.masterStatus}`,
+                    badge: t.operationalStatus,
+                  }))}
+                  placeholder="Select chassis"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <label className="font-semibold text-[var(--text-muted)]">Port Token</label>
+                  <input
+                    type="text"
+                    value={mergeToken}
+                    onChange={(e) => setMergeToken(e.target.value.toUpperCase())}
+                    placeholder="Optional"
+                    className="w-full px-3 py-2 rounded-lg bg-[var(--bg-main)] border border-[var(--border-subtle)] text-[var(--text-main)] font-mono outline-none focus:border-teal-500"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="font-semibold text-[var(--text-muted)]">Token Slot (2 hrs)</label>
+                  <select
+                    value={mergeSlotStartHour}
+                    onChange={(e) => setMergeSlotStartHour(Number(e.target.value))}
+                    className="w-full px-3 py-2 rounded-lg bg-[var(--bg-main)] border border-[var(--border-subtle)] text-[var(--text-main)] outline-none focus:border-teal-500"
+                  >
+                    {Array.from({ length: 24 }, (_, hr) => (
+                      <option key={hr} value={hr}>
+                        {formatShortHourAmPm(hr)} ({formatTwoHourWindowLabel(hr)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Optional: Merge + Next L1 */}
+              <label className="flex items-start gap-2 p-3 rounded-xl border border-teal-500/30 bg-teal-500/5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={mergeWithNextL1}
+                  onChange={(e) => setMergeWithNextL1(e.target.checked)}
+                  className="mt-0.5"
+                  data-testid="merge-next-l1-toggle"
+                />
+                <span>
+                  <span className="font-bold text-[var(--text-main)]">Then continue with an L1 import (Merge + Next L1)</span>
+                  <span className="block text-[11px] text-[var(--text-muted)] mt-0.5">
+                    After dropping at {mergeReturnTerminal || 'the terminal'}, the same truck collects the next L1 from that
+                    terminal. Both jobs are linked and leave Smart Analysis.
+                  </span>
+                </span>
+              </label>
+
+              {mergeWithNextL1 && (
+                <div className="space-y-2">
+                  <div className="text-[11px] text-[var(--text-muted)]">
+                    {mergeExpectedDropAt
+                      ? `Expected drop at ${mergeReturnTerminal}: about ${formatAbuDhabiTime(mergeExpectedDropAt)}. Showing unassigned L1s from that terminal that fit this chassis, with a valid DO and a slot after the drop (best first).`
+                      : 'Finding L1s from the same terminal…'}
+                  </div>
+                  {mergeCandidatesLoading ? (
+                    <div className="text-[11px] text-[var(--text-muted)]">Loading…</div>
+                  ) : mergeCandidates.length === 0 ? (
+                    <div className="p-3 rounded-lg border border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)]">
+                      No unassigned L1 from {mergeReturnTerminal || 'this terminal'} fits this chassis with a valid DO and token slot
+                      after the expected drop. You can still merge on its own.
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                      {mergeCandidates.map((c, idx) => (
+                        <label
+                          key={c.jobId}
+                          className={`flex items-start gap-2 p-2.5 rounded-lg border cursor-pointer ${
+                            mergeNextL1Id === c.jobId
+                              ? 'border-teal-500 bg-teal-500/10'
+                              : 'border-[var(--border-subtle)] hover:border-teal-500/50'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="merge-next-l1"
+                            checked={mergeNextL1Id === c.jobId}
+                            onChange={() => setMergeNextL1Id(c.jobId)}
+                            className="mt-0.5"
+                          />
+                          <span className="flex-1 min-w-0">
+                            <span className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-[var(--text-main)]">
+                                {idx === 0 ? '⭐ ' : ''}
+                                {c.jobCode}
+                              </span>
+                              <span className="font-mono text-[11px] text-[var(--text-main)]">
+                                {c.containerNumber} · {c.containerSize} {c.containerType}
+                              </span>
+                            </span>
+                            <span className="block text-[11px] text-[var(--text-muted)] truncate">
+                              {c.terminalName} → {c.warehouseName}
+                              {c.customerName ? ` · ${c.customerName}` : ''}
+                            </span>
+                            <span className="block text-[11px] text-[var(--text-muted)]">
+                              {c.doExpiryDate ? `DO until ${formatAbuDhabiDate(c.doExpiryDate)}` : 'No DO expiry set'}
+                              {c.pcsSlotStart ? ` · Slot ${formatAbuDhabiTime(c.pcsSlotStart)}` : ''}
+                            </span>
+                            {c.reasons.length > 0 && (
+                              <span className="flex flex-wrap gap-1 mt-1">
+                                {c.reasons.map((r) => (
+                                  <span key={r} className="px-1.5 py-0.5 rounded bg-teal-500/15 text-teal-300 text-[10px] font-semibold">
+                                    {r}
+                                  </span>
+                                ))}
+                              </span>
+                            )}
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
+              <button
+                type="button"
+                onClick={closeMerge}
+                disabled={mergeSubmitting}
+                className="px-4 py-2 rounded-lg border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-main)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmMerge()}
+                disabled={mergeSubmitting || (mergeWithNextL1 && !mergeNextL1Id)}
+                data-testid="merge-jobs-confirm"
+                className="px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold disabled:opacity-50"
+              >
+                {mergeSubmitting
+                  ? 'Merging…'
+                  : mergeWithNextL1
+                    ? 'Confirm Merge + Next L1'
+                    : 'Confirm Merge'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {assigningJob && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="w-full max-w-xl rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl p-6 space-y-5">

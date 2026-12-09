@@ -10744,3 +10744,369 @@ export async function getPublicCustomerTrackingByToken(
     },
   };
 }
+
+// =============================================================================
+// MERGE JOBS: fold an L1's MT/FCL "Reassign to Yard" shunt into its L2 (ramp -> port in one movement),
+// optionally followed by the next L1 from the same terminal ("Merge + Next L1"), chained on one truck.
+// =============================================================================
+
+const MERGE_FROM_RAMP_STATUSES = new Set([
+  'PLACED_AT_RAMP',
+  'REASSIGN_PLACED_AT_RAMP',
+  'MT_REASSIGN TO YARD',
+  'FCL_REASSIGN TO YARD',
+  'MT_REASSIGN_TO_YARD',
+  'FCL_REASSIGN_TO_YARD',
+]);
+const MERGE_MID_SHUNT_STATUSES = new Set(['RE-ASSIGNED', 'TRAILER_ATTACHED']);
+
+/**
+ * An L1 can be merged into its L2 while its container is still at the warehouse RAMP: placed there,
+ * waiting for (or flagged for) the Reassign-to-Yard shunt, or with the shunt truck just coupled at the ramp.
+ * Containers already in the yard follow the normal L2 flow, so they aren't offered.
+ */
+export function isMergeableIntoL2(job: {
+  jobPhase?: string | null;
+  status?: string | null;
+  placementLocation?: string | null;
+  l2Activated?: boolean | null;
+}): boolean {
+  if (String(job.jobPhase || '').toUpperCase() !== 'L1' || job.l2Activated) return false;
+  const st = String(job.status || '').trim().toUpperCase();
+  if (MERGE_FROM_RAMP_STATUSES.has(st)) return true;
+  return MERGE_MID_SHUNT_STATUSES.has(st) && String(job.placementLocation || '').toUpperCase() === 'RAMP';
+}
+
+/** Expected drop time at the return terminal for a truck leaving the ramp now (coupling + drive + gate). */
+export function estimateMergeDropAt(distanceKm: number, now: Date = new Date()): Date {
+  const COUPLING_MIN = 15;
+  const GATE_MIN = 20;
+  const AVG_SPEED_KMH = 40;
+  const driveMin = (Math.max(0, distanceKm) / AVG_SPEED_KMH) * 60;
+  return new Date(now.getTime() + (COUPLING_MIN + driveMin + GATE_MIN) * 60_000);
+}
+
+/** Can this chassis carry the container? (20FT fits any; 40/40HC needs a 40/45FT chassis; 45 needs 45FT) */
+export function chassisFitsContainer(trailerType: string | null | undefined, containerSize: string | null | undefined): boolean {
+  const t = String(trailerType || '').toUpperCase();
+  const s = String(containerSize || '').toUpperCase();
+  if (!t) return true; // unknown chassis type: don't block
+  if (s.startsWith('20')) return true;
+  if (s.startsWith('45')) return t.includes('45');
+  return t.includes('40') || t.includes('45') || (!t.includes('20') && (t.includes('SKELETAL') || t.includes('FLATBED')));
+}
+
+export interface MergeNextL1Candidate {
+  jobId: string;
+  jobCode: string;
+  containerNumber: string;
+  containerSize: string;
+  containerType: string;
+  shipmentType: string;
+  customerName: string;
+  warehouseName: string;
+  terminalName: string;
+  doExpiryDate: string | null;
+  pcsSlotStart: string | null;
+  pcsSlotEnd: string | null;
+  tokenNumber: string | null;
+  score: number;
+  reasons: string[];
+}
+
+async function loadMergeContext(db: DrayageDbClient, tenantId: string, l1JobId: string, trailerId?: string | null) {
+  const rows = await db.$queryRawUnsafe<Array<Record<string, unknown>>>(
+    `SELECT * FROM logistics_drayage_jobs WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+    l1JobId,
+    tenantId,
+  );
+  const l1 = rows[0];
+  if (!l1) throw new Error('Job not found');
+  const returnTerminalName = String(l1.return_terminal_name || l1.terminal_name || '').trim();
+  const returnTerminalId = l1.return_terminal_id
+    ? String(l1.return_terminal_id)
+    : l1.terminal_id
+      ? String(l1.terminal_id)
+      : null;
+
+  const termRows = await db
+    .$queryRawUnsafe<Array<{ lat: number | null; lng: number | null }>>(
+      `SELECT lat, lng FROM logistics_drayage_terminals
+        WHERE tenant_id = $1 AND (($2::text IS NOT NULL AND id = $2::text) OR LOWER(TRIM(name)) = LOWER($3))
+        LIMIT 1`,
+      tenantId,
+      returnTerminalId,
+      returnTerminalName,
+    )
+    .catch(() => []);
+  const rampLat = l1.current_lat != null ? Number(l1.current_lat) : NaN;
+  const rampLng = l1.current_lng != null ? Number(l1.current_lng) : NaN;
+  const tLat = termRows[0]?.lat != null ? Number(termRows[0].lat) : NaN;
+  const tLng = termRows[0]?.lng != null ? Number(termRows[0].lng) : NaN;
+  const distanceKm = [rampLat, rampLng, tLat, tLng].every((n) => Number.isFinite(n))
+    ? computeHaversineKm(rampLat, rampLng, tLat, tLng) * 1.25
+    : 25; // road-distance fallback inside the Jebel Ali / JAFZA corridor
+
+  const effectiveTrailerId = trailerId || (l1.assigned_trailer_id ? String(l1.assigned_trailer_id) : null);
+  let trailerType: string | null = null;
+  if (effectiveTrailerId) {
+    const trRows = await db
+      .$queryRawUnsafe<Array<{ trailer_type: string | null }>>(
+        `SELECT trailer_type FROM logistics_drayage_trailers WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+        effectiveTrailerId,
+        tenantId,
+      )
+      .catch(() => []);
+    trailerType = trRows[0]?.trailer_type ?? null;
+  }
+  return { l1, returnTerminalName, returnTerminalId, distanceKm, trailerType };
+}
+
+/**
+ * Next-L1 candidates for "Merge + Next L1": unassigned, unlinked L1s collected at the merged L2's return
+ * terminal, that fit the truck's chassis, whose DO is still valid after the expected drop time, and whose
+ * token slot (if booked) doesn't close before the truck can be there. Ranked; the dispatcher picks.
+ */
+export async function findMergeNextL1Candidates(
+  db: DrayageDbClient,
+  args: { tenantId: string; l1JobId: string; trailerId?: string | null; now?: Date },
+): Promise<{ returnTerminalName: string; expectedDropAt: string; candidates: MergeNextL1Candidate[] }> {
+  await ensureDrayageSchema(db);
+  const ctx = await loadMergeContext(db, args.tenantId, args.l1JobId, args.trailerId);
+  const now = args.now ?? new Date();
+  const expectedDrop = estimateMergeDropAt(ctx.distanceKm, now);
+  const rows = await db.$queryRawUnsafe<Array<Record<string, unknown>>>(
+    `SELECT * FROM logistics_drayage_jobs
+      WHERE tenant_id = $1
+        AND id <> $2
+        AND job_phase = 'L1'
+        AND status = 'PENDING'
+        AND assigned_vehicle_id IS NULL
+        AND street_turn_job_id IS NULL
+        AND bogie_job_id IS NULL
+        AND COALESCE(l2_activated, FALSE) = FALSE
+        AND (($3::text IS NOT NULL AND terminal_id = $3::text) OR LOWER(TRIM(terminal_name)) = LOWER($4))
+      ORDER BY created_at ASC
+      LIMIT 100`,
+    args.tenantId,
+    args.l1JobId,
+    ctx.returnTerminalId,
+    ctx.returnTerminalName,
+  );
+  const mergedLine = String(ctx.l1.container_number || '').slice(0, 4).toUpperCase();
+  const candidates: MergeNextL1Candidate[] = [];
+  for (const r of rows) {
+    const size = String(r.container_size || '40HC');
+    if (!chassisFitsContainer(ctx.trailerType, size)) continue;
+    const doExpiry = r.do_expiry_date ? new Date(String(r.do_expiry_date)) : null;
+    if (doExpiry && doExpiry.getTime() <= expectedDrop.getTime() + 60 * 60_000) continue; // DO must outlive drop + 1h
+    const slotStart = r.pcs_slot_start ? new Date(String(r.pcs_slot_start)) : null;
+    const slotEnd = r.pcs_slot_end ? new Date(String(r.pcs_slot_end)) : null;
+    if (slotEnd && slotEnd.getTime() < expectedDrop.getTime()) continue; // booked slot closes before the truck arrives
+
+    let score = 50;
+    const reasons: string[] = [];
+    if (slotStart && slotEnd && slotStart.getTime() <= expectedDrop.getTime() + 60 * 60_000) {
+      score += 25;
+      reasons.push('Token slot fits the expected drop time');
+    } else if (!slotStart) {
+      reasons.push('No token slot booked yet');
+    }
+    if (doExpiry) {
+      const hoursLeft = (doExpiry.getTime() - now.getTime()) / 3_600_000;
+      if (hoursLeft < 24) {
+        score += 20;
+        reasons.push(`DO expires in ${Math.max(1, Math.round(hoursLeft))}h`);
+      } else if (hoursLeft < 72) {
+        score += 10;
+      }
+    }
+    if (mergedLine && String(r.container_number || '').slice(0, 4).toUpperCase() === mergedLine) {
+      score += 5;
+      reasons.push('Same shipping line');
+    }
+    const priority = String(r.priority || '').toUpperCase();
+    if (priority === 'URGENT') score += 15;
+    else if (priority === 'HIGH') score += 8;
+    candidates.push({
+      jobId: String(r.id),
+      jobCode: String(r.job_code),
+      containerNumber: String(r.container_number || ''),
+      containerSize: size,
+      containerType: String(r.container_type || 'DRY'),
+      shipmentType: String(r.shipment_type || 'IMPORT'),
+      customerName: String(r.customer_name || ''),
+      warehouseName: String(r.warehouse_name || ''),
+      terminalName: String(r.terminal_name || ''),
+      doExpiryDate: doExpiry ? doExpiry.toISOString() : null,
+      pcsSlotStart: slotStart ? slotStart.toISOString() : null,
+      pcsSlotEnd: slotEnd ? slotEnd.toISOString() : null,
+      tokenNumber: r.pcs_token_number ? String(r.pcs_token_number) : r.token_number ? String(r.token_number) : null,
+      score,
+      reasons,
+    });
+  }
+  candidates.sort((a, b) => b.score - a.score);
+  return { returnTerminalName: ctx.returnTerminalName, expectedDropAt: expectedDrop.toISOString(), candidates };
+}
+
+/**
+ * Merge an L1's Reassign-to-Yard shunt into its L2: the truck collects the container at the ramp and takes it
+ * straight to the return terminal (no yard placement). The L1 closes and the L2 is created and assigned in the
+ * same step. With nextL1JobId, the chosen next L1 (same terminal) is chained after the drop as a Port Terminal
+ * Reload on the same truck/driver/chassis, which also takes both jobs out of Smart Analysis.
+ */
+export async function mergeReassignIntoL2(
+  db: DrayageDbClient,
+  args: {
+    tenantId: string;
+    l1JobId: string;
+    vehicleId: string;
+    vehiclePlate: string;
+    driverId: string;
+    driverName: string;
+    trailerId: string;
+    trailerPlate: string;
+    tokenNumber?: string;
+    pcsSlotStart?: string | null;
+    pcsSlotEnd?: string | null;
+    nextL1JobId?: string | null;
+    actor?: string;
+  },
+) {
+  await ensureDrayageSchema(db);
+  const ctx = await loadMergeContext(db, args.tenantId, args.l1JobId, args.trailerId);
+  const l1 = ctx.l1;
+  const l1Code = String(l1.job_code);
+  if (
+    !isMergeableIntoL2({
+      jobPhase: l1.job_phase ? String(l1.job_phase) : null,
+      status: l1.status ? String(l1.status) : null,
+      placementLocation: l1.placement_location ? String(l1.placement_location) : null,
+      l2Activated: Boolean(l1.l2_activated),
+    })
+  ) {
+    throw new Error(
+      `${l1Code} can't be merged: only an L1 whose container is still at the warehouse ramp (placed, or flagged for Reassign to Yard) can go straight to the port.`,
+    );
+  }
+
+  // Validate the next L1 up front so nothing is written if it's no longer eligible
+  if (args.nextL1JobId) {
+    const { candidates } = await findMergeNextL1Candidates(db, {
+      tenantId: args.tenantId,
+      l1JobId: args.l1JobId,
+      trailerId: args.trailerId,
+    });
+    if (!candidates.some((c) => c.jobId === args.nextL1JobId)) {
+      throw new Error(
+        'The selected next L1 is no longer eligible (assigned, linked, a different terminal, or a chassis/DO/slot mismatch). Refresh the list and pick again.',
+      );
+    }
+  }
+
+  const actor = args.actor || 'Dispatch Console';
+  // 1. Close the L1 at the ramp (no yard shunt)
+  await db.$executeRawUnsafe(
+    `UPDATE logistics_drayage_jobs
+        SET status = 'READY_FOR_PICKUP',
+            placement_location = 'RAMP',
+            trailer_detached = TRUE,
+            notes = COALESCE(notes || ' | ', '') || $3,
+            updated_at = NOW()
+      WHERE id = $1 AND tenant_id = $2`,
+    args.l1JobId,
+    args.tenantId,
+    `[MERGED_DIRECT_TO_PORT] Reassign-to-Yard shunt merged into the L2: container collected at the ramp and taken straight to ${ctx.returnTerminalName}`,
+  );
+
+  // 2. Create the L2 (also closes the L1 as COMPLETED / L2 activated)
+  const act = await activateL2EmptyReturnJob(db, {
+    tenantId: args.tenantId,
+    l1JobId: args.l1JobId,
+    preAssignTractor: false,
+    triggerSource: 'MANUAL',
+  });
+  const l2JobId = String(act.l2JobId);
+  const l2JobCode = String(act.l2JobCode);
+  await db.$executeRawUnsafe(
+    `UPDATE logistics_drayage_jobs
+        SET notes = COALESCE(notes || ' | ', '') || $3,
+            updated_at = NOW()
+      WHERE id = $1 AND tenant_id = $2`,
+    l2JobId,
+    args.tenantId,
+    `[MERGED_DIRECT_TO_PORT] Merged from ${l1Code}: collect at the ramp, no yard placement`,
+  );
+
+  // 3. Assign: alone, or chained with the next L1 (Port Terminal Reload links and assigns both)
+  let nextL1JobCode: string | undefined;
+  let chainRef: string | undefined;
+  if (args.nextL1JobId) {
+    const chain = await executeStreetTurnTriangulation(db, {
+      tenantId: args.tenantId,
+      l2JobId,
+      exportJobId: args.nextL1JobId,
+      matchMode: 'PORT_TERMINAL_RELOAD',
+      vehicleId: args.vehicleId,
+      vehiclePlate: args.vehiclePlate,
+      driverId: args.driverId,
+      driverName: args.driverName,
+      trailerId: args.trailerId,
+      trailerPlate: args.trailerPlate,
+      tokenNumber: args.tokenNumber,
+      pcsSlotStart: args.pcsSlotStart ?? null,
+      pcsSlotEnd: args.pcsSlotEnd ?? null,
+      actor,
+    });
+    nextL1JobCode = chain.exportJobCode;
+    chainRef = chain.streetTurnRef;
+  } else {
+    await assignDrayageJob(db, {
+      tenantId: args.tenantId,
+      jobId: l2JobId,
+      vehicleId: args.vehicleId,
+      vehiclePlate: args.vehiclePlate,
+      driverId: args.driverId,
+      driverName: args.driverName,
+      trailerId: args.trailerId,
+      trailerPlate: args.trailerPlate,
+      tokenNumber: args.tokenNumber ?? '',
+      pcsSlotStart: args.pcsSlotStart ?? null,
+      pcsSlotEnd: args.pcsSlotEnd ?? null,
+      actor,
+    });
+  }
+
+  // 4. Audit trail on both jobs
+  const summary = nextL1JobCode
+    ? `Merged ${l1Code} Reassign-to-Yard into ${l2JobCode} (ramp to ${ctx.returnTerminalName}), then ${nextL1JobCode} on the same truck (${chainRef})`
+    : `Merged ${l1Code} Reassign-to-Yard into ${l2JobCode} (ramp to ${ctx.returnTerminalName}), no yard shunt`;
+  const auditTargets: Array<[string, string]> = [
+    [args.l1JobId, l1Code],
+    [l2JobId, l2JobCode],
+  ];
+  for (const [jobId, jobCode] of auditTargets) {
+    await db.$executeRawUnsafe(
+      `INSERT INTO logistics_drayage_status_logs (id, tenant_id, job_id, job_code, status, notes, actor)
+       VALUES ($1, $2, $3, $4, 'JOB_MERGED', $5, $6)`,
+      `log-${crypto.randomUUID().slice(0, 12)}`,
+      args.tenantId,
+      jobId,
+      jobCode,
+      summary,
+      actor,
+    );
+  }
+
+  return {
+    ok: true,
+    l1JobCode: l1Code,
+    l2JobId,
+    l2JobCode,
+    returnTerminalName: ctx.returnTerminalName,
+    nextL1JobId: args.nextL1JobId ?? undefined,
+    nextL1JobCode,
+    chainRef,
+  };
+}
