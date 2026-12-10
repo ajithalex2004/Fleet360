@@ -8377,6 +8377,8 @@ export async function executeStreetTurnTriangulation(
     leg3JobId?: string;
     holdLeg3?: boolean;
     matchMode?: 'INLAND_STREET_TURN' | 'PORT_TERMINAL_RELOAD' | 'DAISY_CHAIN_3LEG';
+    /** Port reload only: the L2 already has this truck and is under way, so link it without re-assigning it. */
+    skipL2Assign?: boolean;
     vehicleId?: string;
     vehiclePlate?: string;
     driverId?: string;
@@ -8504,7 +8506,7 @@ export async function executeStreetTurnTriangulation(
       `Leg #2 of Port Terminal Reload / Daisy-Chain (${streetTurnRef}): 0km Port Reload @ ${exp.terminal_name} after ${l2.job_code} ➜ Deliver to ${exp.warehouse_name}`,
     );
 
-    if (args.vehicleId && args.driverId && args.trailerId) {
+    if (!args.skipL2Assign && args.vehicleId && args.driverId && args.trailerId) {
       await assignDrayageJob(db, {
         tenantId: args.tenantId,
         jobId: args.l2JobId,
@@ -10825,6 +10827,110 @@ export interface MergeNextL1Candidate {
   reasons: string[];
 }
 
+/** A pending L1 that could follow a drop at its terminal: blockers stop it, warnings are timing risks to accept. */
+export interface ChainL1Candidate extends MergeNextL1Candidate {
+  blockers: string[];
+  warnings: string[];
+}
+
+/** Pending, unassigned, unlinked L1s collected at a terminal (by id, or by name when the id is unknown). */
+async function queryPendingL1sAtTerminal(
+  db: DrayageDbClient,
+  tenantId: string,
+  excludeJobId: string,
+  terminalId: string | null,
+  terminalName: string,
+) {
+  return db.$queryRawUnsafe<Array<Record<string, unknown>>>(
+    `SELECT * FROM logistics_drayage_jobs
+      WHERE tenant_id = $1
+        AND id <> $2
+        AND job_phase = 'L1'
+        AND status = 'PENDING'
+        AND assigned_vehicle_id IS NULL
+        AND street_turn_job_id IS NULL
+        AND bogie_job_id IS NULL
+        AND COALESCE(l2_activated, FALSE) = FALSE
+        AND (($3::text IS NOT NULL AND terminal_id = $3::text) OR LOWER(TRIM(terminal_name)) = LOWER($4))
+      ORDER BY created_at ASC
+      LIMIT 100`,
+    tenantId,
+    excludeJobId,
+    terminalId,
+    terminalName,
+  );
+}
+
+/**
+ * Scores one pending L1 as the truck's next job after a drop at its terminal.
+ * Blockers: the chassis can't carry it, or its DO has already expired.
+ * Warnings: its DO expires within an hour of the expected drop, or its booked slot closes before the truck arrives.
+ */
+export function evaluateNextL1Row(
+  r: Record<string, unknown>,
+  ctx: { trailerType: string | null; expectedDrop: Date; now: Date; lineCode: string },
+): ChainL1Candidate {
+  const size = String(r.container_size || '40HC');
+  const doExpiry = r.do_expiry_date ? new Date(String(r.do_expiry_date)) : null;
+  const slotStart = r.pcs_slot_start ? new Date(String(r.pcs_slot_start)) : null;
+  const slotEnd = r.pcs_slot_end ? new Date(String(r.pcs_slot_end)) : null;
+  const blockers: string[] = [];
+  const warnings: string[] = [];
+  if (!chassisFitsContainer(ctx.trailerType, size)) blockers.push(`Chassis can't carry a ${size} container`);
+  if (doExpiry && doExpiry.getTime() <= ctx.now.getTime()) {
+    blockers.push('DO has expired');
+  } else if (doExpiry && doExpiry.getTime() <= ctx.expectedDrop.getTime() + 60 * 60_000) {
+    warnings.push('DO expires within an hour of the expected drop');
+  }
+  if (slotEnd && slotEnd.getTime() < ctx.expectedDrop.getTime()) {
+    warnings.push('Token slot closes before the truck can get there');
+  }
+
+  let score = 50;
+  const reasons: string[] = [];
+  if (slotStart && slotEnd && slotStart.getTime() <= ctx.expectedDrop.getTime() + 60 * 60_000) {
+    score += 25;
+    reasons.push('Token slot fits the expected drop time');
+  } else if (!slotStart) {
+    reasons.push('No token slot booked yet');
+  }
+  if (doExpiry) {
+    const hoursLeft = (doExpiry.getTime() - ctx.now.getTime()) / 3_600_000;
+    if (hoursLeft < 24) {
+      score += 20;
+      reasons.push(`DO expires in ${Math.max(1, Math.round(hoursLeft))}h`);
+    } else if (hoursLeft < 72) {
+      score += 10;
+    }
+  }
+  if (ctx.lineCode && String(r.container_number || '').slice(0, 4).toUpperCase() === ctx.lineCode) {
+    score += 5;
+    reasons.push('Same shipping line');
+  }
+  const priority = String(r.priority || '').toUpperCase();
+  if (priority === 'URGENT') score += 15;
+  else if (priority === 'HIGH') score += 8;
+  return {
+    jobId: String(r.id),
+    jobCode: String(r.job_code),
+    containerNumber: String(r.container_number || ''),
+    containerSize: size,
+    containerType: String(r.container_type || 'DRY'),
+    shipmentType: String(r.shipment_type || 'IMPORT'),
+    customerName: String(r.customer_name || ''),
+    warehouseName: String(r.warehouse_name || ''),
+    terminalName: String(r.terminal_name || ''),
+    doExpiryDate: doExpiry ? doExpiry.toISOString() : null,
+    pcsSlotStart: slotStart ? slotStart.toISOString() : null,
+    pcsSlotEnd: slotEnd ? slotEnd.toISOString() : null,
+    tokenNumber: r.pcs_token_number ? String(r.pcs_token_number) : r.token_number ? String(r.token_number) : null,
+    score,
+    reasons,
+    blockers,
+    warnings,
+  };
+}
+
 async function loadMergeContext(db: DrayageDbClient, tenantId: string, l1JobId: string, trailerId?: string | null) {
   const rows = await db.$queryRawUnsafe<Array<Record<string, unknown>>>(
     `SELECT * FROM logistics_drayage_jobs WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
@@ -10886,76 +10992,17 @@ export async function findMergeNextL1Candidates(
   const ctx = await loadMergeContext(db, args.tenantId, args.l1JobId, args.trailerId);
   const now = args.now ?? new Date();
   const expectedDrop = estimateMergeDropAt(ctx.distanceKm, now);
-  const rows = await db.$queryRawUnsafe<Array<Record<string, unknown>>>(
-    `SELECT * FROM logistics_drayage_jobs
-      WHERE tenant_id = $1
-        AND id <> $2
-        AND job_phase = 'L1'
-        AND status = 'PENDING'
-        AND assigned_vehicle_id IS NULL
-        AND street_turn_job_id IS NULL
-        AND bogie_job_id IS NULL
-        AND COALESCE(l2_activated, FALSE) = FALSE
-        AND (($3::text IS NOT NULL AND terminal_id = $3::text) OR LOWER(TRIM(terminal_name)) = LOWER($4))
-      ORDER BY created_at ASC
-      LIMIT 100`,
-    args.tenantId,
-    args.l1JobId,
-    ctx.returnTerminalId,
-    ctx.returnTerminalName,
-  );
-  const mergedLine = String(ctx.l1.container_number || '').slice(0, 4).toUpperCase();
+  const rows = await queryPendingL1sAtTerminal(db, args.tenantId, args.l1JobId, ctx.returnTerminalId, ctx.returnTerminalName);
+  const lineCode = String(ctx.l1.container_number || '').slice(0, 4).toUpperCase();
   const candidates: MergeNextL1Candidate[] = [];
   for (const r of rows) {
-    const size = String(r.container_size || '40HC');
-    if (!chassisFitsContainer(ctx.trailerType, size)) continue;
-    const doExpiry = r.do_expiry_date ? new Date(String(r.do_expiry_date)) : null;
-    if (doExpiry && doExpiry.getTime() <= expectedDrop.getTime() + 60 * 60_000) continue; // DO must outlive drop + 1h
-    const slotStart = r.pcs_slot_start ? new Date(String(r.pcs_slot_start)) : null;
-    const slotEnd = r.pcs_slot_end ? new Date(String(r.pcs_slot_end)) : null;
-    if (slotEnd && slotEnd.getTime() < expectedDrop.getTime()) continue; // booked slot closes before the truck arrives
-
-    let score = 50;
-    const reasons: string[] = [];
-    if (slotStart && slotEnd && slotStart.getTime() <= expectedDrop.getTime() + 60 * 60_000) {
-      score += 25;
-      reasons.push('Token slot fits the expected drop time');
-    } else if (!slotStart) {
-      reasons.push('No token slot booked yet');
-    }
-    if (doExpiry) {
-      const hoursLeft = (doExpiry.getTime() - now.getTime()) / 3_600_000;
-      if (hoursLeft < 24) {
-        score += 20;
-        reasons.push(`DO expires in ${Math.max(1, Math.round(hoursLeft))}h`);
-      } else if (hoursLeft < 72) {
-        score += 10;
-      }
-    }
-    if (mergedLine && String(r.container_number || '').slice(0, 4).toUpperCase() === mergedLine) {
-      score += 5;
-      reasons.push('Same shipping line');
-    }
-    const priority = String(r.priority || '').toUpperCase();
-    if (priority === 'URGENT') score += 15;
-    else if (priority === 'HIGH') score += 8;
-    candidates.push({
-      jobId: String(r.id),
-      jobCode: String(r.job_code),
-      containerNumber: String(r.container_number || ''),
-      containerSize: size,
-      containerType: String(r.container_type || 'DRY'),
-      shipmentType: String(r.shipment_type || 'IMPORT'),
-      customerName: String(r.customer_name || ''),
-      warehouseName: String(r.warehouse_name || ''),
-      terminalName: String(r.terminal_name || ''),
-      doExpiryDate: doExpiry ? doExpiry.toISOString() : null,
-      pcsSlotStart: slotStart ? slotStart.toISOString() : null,
-      pcsSlotEnd: slotEnd ? slotEnd.toISOString() : null,
-      tokenNumber: r.pcs_token_number ? String(r.pcs_token_number) : r.token_number ? String(r.token_number) : null,
-      score,
-      reasons,
-    });
+    const c = evaluateNextL1Row(r, { trailerType: ctx.trailerType, expectedDrop, now, lineCode });
+    // Merge + Next L1 only offers clean fits (no blockers and no timing risks)
+    if (c.blockers.length > 0 || c.warnings.length > 0) continue;
+    const { blockers: _b, warnings: _w, ...candidate } = c;
+    void _b;
+    void _w;
+    candidates.push(candidate);
   }
   candidates.sort((a, b) => b.score - a.score);
   return { returnTerminalName: ctx.returnTerminalName, expectedDropAt: expectedDrop.toISOString(), candidates };
@@ -11122,6 +11169,226 @@ export async function mergeReassignIntoL2(
   };
 }
 
+
+// =============================================================================
+// CHAIN JOBS (manual): the dispatcher picks an L2 and a pending L1 collected at the terminal where that L2
+// drops its container; both run on one truck (Port Terminal Reload: drop, then load the import at the same port).
+// =============================================================================
+
+/** An L2 can take a chained next L1 until its container is dropped, unless it is already linked to another job. */
+export function isChainableL2(job: {
+  jobPhase?: string | null;
+  jobCode?: string | null;
+  status?: string | null;
+  streetTurnJobId?: string | null;
+  bogieJobId?: string | null;
+  trailerDetached?: boolean | null;
+}): boolean {
+  const isL2 =
+    String(job.jobPhase || '').toUpperCase() === 'L2' || String(job.jobCode || '').toUpperCase().includes('-L2');
+  if (!isL2 || job.streetTurnJobId || job.bogieJobId) return false;
+  const st = String(job.status || '').trim().toUpperCase();
+  if (!st || st === 'CANCELLED' || st === 'REJECTED') return false;
+  return getDrayageOperationalStageIndex(st, Boolean(job.trailerDetached), true) < DRAYAGE_L2_STAGE.DROPPED;
+}
+
+function chainFlagsFromRow(r: Record<string, unknown>) {
+  return {
+    jobPhase: r.job_phase ? String(r.job_phase) : null,
+    jobCode: r.job_code ? String(r.job_code) : null,
+    status: r.status ? String(r.status) : null,
+    streetTurnJobId: r.street_turn_job_id ? String(r.street_turn_job_id) : null,
+    bogieJobId: r.bogie_job_id ? String(r.bogie_job_id) : null,
+    trailerDetached: Boolean(r.trailer_detached),
+  };
+}
+
+export interface ChainAssignedTruck {
+  vehicleId: string;
+  vehiclePlate: string;
+  driverId: string;
+  driverName: string;
+  trailerId: string;
+  trailerPlate: string;
+}
+
+function truckFromL2Row(l2: Record<string, unknown>): ChainAssignedTruck | null {
+  if (!l2.assigned_vehicle_id || !l2.assigned_driver_id || !l2.assigned_trailer_id) return null;
+  return {
+    vehicleId: String(l2.assigned_vehicle_id),
+    vehiclePlate: String(l2.assigned_vehicle_plate || ''),
+    driverId: String(l2.assigned_driver_id),
+    driverName: String(l2.assigned_driver_name || ''),
+    trailerId: String(l2.assigned_trailer_id),
+    trailerPlate: String(l2.assigned_trailer_plate || ''),
+  };
+}
+
+/**
+ * Every pending, unassigned, unlinked L1 collected at the terminal where this L2 drops its container, ranked.
+ * Each one carries its blockers (can't be chosen) and warnings (timing risks the dispatcher may accept).
+ */
+export async function findChainL1Candidates(
+  db: DrayageDbClient,
+  args: { tenantId: string; l2JobId: string; trailerId?: string | null; now?: Date },
+): Promise<{
+  l2JobCode: string;
+  l2ContainerNumber: string;
+  terminalName: string;
+  expectedDropAt: string;
+  assignedTruck: ChainAssignedTruck | null;
+  candidates: ChainL1Candidate[];
+}> {
+  await ensureDrayageSchema(db);
+  const ctx = await loadMergeContext(db, args.tenantId, args.l2JobId, args.trailerId);
+  const l2 = ctx.l1; // the context helper loads whichever job id it is given
+  const l2JobCode = String(l2.job_code || '');
+  if (!isChainableL2(chainFlagsFromRow(l2))) {
+    throw new Error(
+      `${l2JobCode} can't be chained: only an L2 that hasn't dropped its container yet, and isn't already linked to another job, can take a next L1.`,
+    );
+  }
+  const assignedTruck = truckFromL2Row(l2);
+  const now = args.now ?? new Date();
+  const stage = getDrayageOperationalStageIndex(String(l2.status || ''), Boolean(l2.trailer_detached), true);
+  const expectedDrop = estimateMergeDropAt(stage >= DRAYAGE_L2_STAGE.AT_PORT ? 0 : ctx.distanceKm, now);
+  // Chassis check uses the chassis chosen in the window, else the L2's own (an assigned L2 keeps its chassis)
+  let trailerType = ctx.trailerType;
+  if (assignedTruck && assignedTruck.trailerId !== args.trailerId) {
+    trailerType = (await loadMergeContext(db, args.tenantId, args.l2JobId, assignedTruck.trailerId)).trailerType;
+  }
+  const rows = await queryPendingL1sAtTerminal(db, args.tenantId, args.l2JobId, ctx.returnTerminalId, ctx.returnTerminalName);
+  const lineCode = String(l2.container_number || '').slice(0, 4).toUpperCase();
+  const candidates = rows.map((r) => evaluateNextL1Row(r, { trailerType, expectedDrop, now, lineCode }));
+  candidates.sort((a, b) => {
+    const blockedDiff = Number(a.blockers.length > 0) - Number(b.blockers.length > 0);
+    if (blockedDiff !== 0) return blockedDiff;
+    const warnDiff = Number(a.warnings.length > 0) - Number(b.warnings.length > 0);
+    if (warnDiff !== 0) return warnDiff;
+    return b.score - a.score;
+  });
+  return {
+    l2JobCode,
+    l2ContainerNumber: String(l2.container_number || ''),
+    terminalName: ctx.returnTerminalName,
+    expectedDropAt: expectedDrop.toISOString(),
+    assignedTruck,
+    candidates,
+  };
+}
+
+/**
+ * Chain a chosen L1 after an L2 on one truck. If the L2 already has a truck it keeps it (and its progress) and
+ * the L1 is assigned to that same truck, driver and chassis; otherwise both go to the truck chosen here.
+ * Both jobs are linked as a Port Terminal Reload, which also keeps them out of Smart Analysis pairing.
+ */
+export async function chainL2WithNextL1(
+  db: DrayageDbClient,
+  args: {
+    tenantId: string;
+    l2JobId: string;
+    l1JobId: string;
+    vehicleId?: string;
+    vehiclePlate?: string;
+    driverId?: string;
+    driverName?: string;
+    trailerId?: string;
+    trailerPlate?: string;
+    tokenNumber?: string;
+    pcsSlotStart?: string | null;
+    pcsSlotEnd?: string | null;
+    actor?: string;
+  },
+) {
+  await ensureDrayageSchema(db);
+  const actor = args.actor || 'Dispatcher';
+  const l2Rows = await db.$queryRawUnsafe<Array<Record<string, unknown>>>(
+    `SELECT * FROM logistics_drayage_jobs WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+    args.l2JobId,
+    args.tenantId,
+  );
+  const l2 = l2Rows[0];
+  if (!l2) throw new Error('L2 job not found');
+
+  const truckOnL2 = truckFromL2Row(l2);
+  const truck: ChainAssignedTruck | null =
+    truckOnL2 ??
+    (args.vehicleId && args.driverId && args.trailerId
+      ? {
+          vehicleId: args.vehicleId,
+          vehiclePlate: args.vehiclePlate || '',
+          driverId: args.driverId,
+          driverName: args.driverName || '',
+          trailerId: args.trailerId,
+          trailerPlate: args.trailerPlate || '',
+        }
+      : null);
+  if (!truck) throw new Error('Choose a prime mover, driver and chassis for the chained jobs');
+
+  const { l2JobCode, terminalName, candidates } = await findChainL1Candidates(db, {
+    tenantId: args.tenantId,
+    l2JobId: args.l2JobId,
+    trailerId: truck.trailerId,
+  });
+  const pick = candidates.find((c) => c.jobId === args.l1JobId);
+  if (!pick) {
+    throw new Error(
+      `That L1 can't be chained after ${l2JobCode}: it must be a pending, unassigned L1 collected at ${terminalName} and not linked to another job. Refresh and pick again.`,
+    );
+  }
+  if (pick.blockers.length > 0) {
+    throw new Error(`${pick.jobCode} can't be chained: ${pick.blockers.join('; ')}`);
+  }
+
+  const chain = await executeStreetTurnTriangulation(db, {
+    tenantId: args.tenantId,
+    l2JobId: args.l2JobId,
+    exportJobId: args.l1JobId,
+    matchMode: 'PORT_TERMINAL_RELOAD',
+    skipL2Assign: Boolean(truckOnL2),
+    vehicleId: truck.vehicleId,
+    vehiclePlate: truck.vehiclePlate || undefined,
+    driverId: truck.driverId,
+    driverName: truck.driverName || undefined,
+    trailerId: truck.trailerId,
+    trailerPlate: truck.trailerPlate || undefined,
+    tokenNumber: args.tokenNumber?.trim() || pick.tokenNumber || undefined,
+    pcsSlotStart: args.pcsSlotStart ?? pick.pcsSlotStart,
+    pcsSlotEnd: args.pcsSlotEnd ?? pick.pcsSlotEnd,
+    actor,
+  });
+
+  const summary =
+    `Chained ${pick.jobCode} after ${l2JobCode} on ${truck.vehiclePlate || 'the same truck'} ` +
+    `(drop at ${terminalName}, then load ${pick.containerNumber}; ${chain.streetTurnRef})` +
+    (pick.warnings.length > 0 ? `. Accepted risks: ${pick.warnings.join('; ')}` : '');
+  for (const [jobId, jobCode] of [
+    [args.l2JobId, l2JobCode],
+    [args.l1JobId, pick.jobCode],
+  ] as Array<[string, string]>) {
+    await db.$executeRawUnsafe(
+      `INSERT INTO logistics_drayage_status_logs (id, tenant_id, job_id, job_code, status, notes, actor)
+       VALUES ($1, $2, $3, $4, 'JOBS_CHAINED', $5, $6)`,
+      `log-${crypto.randomUUID().slice(0, 12)}`,
+      args.tenantId,
+      jobId,
+      jobCode,
+      summary,
+      actor,
+    );
+  }
+
+  return {
+    ok: true,
+    l2JobCode,
+    l1JobCode: pick.jobCode,
+    terminalName,
+    chainRef: chain.streetTurnRef,
+    vehiclePlate: truck.vehiclePlate,
+    keptExistingTruck: Boolean(truckOnL2),
+    warnings: pick.warnings,
+  };
+}
 
 // =============================================================================
 // DRIVER REJECT: a driver declines a newly assigned job (only if the company allows it)

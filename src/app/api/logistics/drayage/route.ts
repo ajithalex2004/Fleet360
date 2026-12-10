@@ -41,6 +41,8 @@ import {
   executeStreetTurnTriangulation,
   findMergeNextL1Candidates,
   mergeReassignIntoL2,
+  findChainL1Candidates,
+  chainL2WithNextL1,
   findBogiePairCandidates,
   executeBogiePairDispatch,
   consigneeConfirmEmptyReady,
@@ -716,6 +718,34 @@ export async function POST(req: NextRequest) {
             pcsSlotStart: body.pcsSlotStart ? String(body.pcsSlotStart) : null,
             pcsSlotEnd: body.pcsSlotEnd ? String(body.pcsSlotEnd) : null,
             nextL1JobId: body.nextL1JobId ? String(body.nextL1JobId) : null,
+            actor: dispatcherActor,
+          });
+        }
+        // Chain Jobs (manual): an L2 + a pending L1 at the terminal where it drops, on one truck
+        case 'get_chain_l1_candidates': {
+          if (!body.jobId) throw new Error('jobId is required');
+          const res = await findChainL1Candidates(tx, {
+            tenantId,
+            l2JobId: String(body.jobId),
+            trailerId: body.trailerId ? String(body.trailerId) : null,
+          });
+          return { ok: true, ...res };
+        }
+        case 'chain_l2_with_l1': {
+          if (!body.jobId || !body.nextL1JobId) throw new Error('jobId and nextL1JobId are required');
+          return chainL2WithNextL1(tx, {
+            tenantId,
+            l2JobId: String(body.jobId),
+            l1JobId: String(body.nextL1JobId),
+            vehicleId: body.vehicleId ? String(body.vehicleId) : undefined,
+            vehiclePlate: body.vehiclePlate ? String(body.vehiclePlate) : undefined,
+            driverId: body.driverId ? String(body.driverId) : undefined,
+            driverName: body.driverName ? String(body.driverName) : undefined,
+            trailerId: body.trailerId ? String(body.trailerId) : undefined,
+            trailerPlate: body.trailerPlate ? String(body.trailerPlate) : undefined,
+            tokenNumber: body.tokenNumber ? String(body.tokenNumber) : undefined,
+            pcsSlotStart: body.pcsSlotStart ? String(body.pcsSlotStart) : null,
+            pcsSlotEnd: body.pcsSlotEnd ? String(body.pcsSlotEnd) : null,
             actor: dispatcherActor,
           });
         }
