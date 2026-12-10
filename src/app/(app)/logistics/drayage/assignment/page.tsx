@@ -60,6 +60,7 @@ import {
   canChangeDrayageReturnTerminal,
   evaluateDispatcherJobReassignState,
   isDrayageReassignStatus,
+  isDrayageJobCoupled,
   isMergeableIntoL2,
   isChainableL2,
   type ChainAssignedTruck,
@@ -117,6 +118,8 @@ interface DrayageJob {
   doStatus?: string | null;
   placementLocation?: 'RAMP' | 'YARD' | null;
   trailerDetached?: boolean;
+  /** Remain Coupled: truck stays coupled to the container at the customer. */
+  remainCoupled?: boolean;
   l2Activated?: boolean;
   etcTime?: string | null;
   customerPortal?: {
@@ -602,6 +605,25 @@ export default function DrayageAssignmentPage() {
     const isL2 = job.jobPhase === 'L2' || Boolean(job.jobCode && job.jobCode.includes('-L2'));
     const originLoc = (job.placementLocation || '').toUpperCase();
     const requiresInspection = doesJobRequireInspection(job);
+    // Remain Coupled: the same truck finishes the job (no reassign)
+    if (!isL2) {
+      const isExport = job.shipmentType === 'EXPORT';
+      const returnLabel = isExport ? 'Return FCL to Port (becomes the L2)' : 'Return Empty to Port (becomes the L2)';
+      if (st === 'UNLOAD_LOAD_COMPLETE') return { nextStatus: 'RETURN_TO_PORT', label: returnLabel };
+      if (st === 'SHUNTING_TO_YARD') {
+        return { nextStatus: 'REASSIGN_PLACED_AT_YARD', label: 'Placed @ Yard (Coupled Shunt)', placement: 'YARD' };
+      }
+      if (st === 'SHUNTING_TO_RAMP') {
+        return { nextStatus: 'REASSIGN_PLACED_AT_RAMP', label: 'Placed @ Ramp (Coupled Shunt)', placement: 'RAMP' };
+      }
+      if (isDrayageJobCoupled(job)) {
+        if (st === 'PLACED_AT_RAMP' || st === 'REASSIGN_PLACED_AT_RAMP') {
+          return { nextStatus: 'UNLOAD_LOAD_COMPLETE', label: isExport ? 'Loading Complete' : 'Unloading Complete' };
+        }
+        if (st === 'PLACED_AT_YARD') return { nextStatus: 'SHUNTING_TO_RAMP', label: 'Move to Ramp (same driver)' };
+        if (st === 'REASSIGN_PLACED_AT_YARD') return { nextStatus: 'RETURN_TO_PORT', label: returnLabel };
+      }
+    }
     if (st === 'RE-ASSIGNED' || st.includes('REASSIGN TO')) {
       return { nextStatus: 'TRAILER_ATTACHED', label: 'Trailer Attached (Coupled)' };
     }
@@ -2143,6 +2165,9 @@ export default function DrayageAssignmentPage() {
         'REASSIGN_PLACED_AT_RAMP',
         'PLACED_AT_YARD',
         'REASSIGN_PLACED_AT_YARD',
+        'UNLOAD_LOAD_COMPLETE',
+        'SHUNTING_TO_YARD',
+        'SHUNTING_TO_RAMP',
         'TRAILER_DETACHED',
         'REASSIGN_TRAILER_DETACHED',
         'CONTAINER_DETACHED',
@@ -2151,6 +2176,7 @@ export default function DrayageAssignmentPage() {
       ],
       render: (job) => {
         const reassignState = evaluateDispatcherJobReassignState(job);
+        const coupled = job.jobPhase === 'L1' && isDrayageJobCoupled(job);
         return (
           <button
             type="button"
@@ -2162,6 +2188,15 @@ export default function DrayageAssignmentPage() {
             title={`Click to update status for ${job.jobCode} (Syncs automatically with Driver App)`}
           >
             <StatusPill status={reassignState.displayStatus} label={reassignState.displayStatus} />
+            {coupled && (
+              <span
+                data-testid="coupled-badge"
+                className="inline-flex items-center px-1.5 py-0.5 rounded-md border border-teal-500/40 bg-teal-500/15 text-teal-300 text-[10px] font-bold whitespace-nowrap"
+                title={`Remain Coupled: ${job.assignedVehiclePlate || 'the truck'} stays on this job until the container leaves the customer`}
+              >
+                🔗 Coupled
+              </span>
+            )}
             <RefreshCw className="w-3 h-3 text-[var(--text-faint)] group-hover:text-emerald-400 transition-colors shrink-0" />
           </button>
         );
@@ -6273,6 +6308,11 @@ export default function DrayageAssignmentPage() {
                     <option value="TRAILER_ATTACHED">TRAILER_ATTACHED (Reassign Coupled)</option>
                     <option value="REASSIGN_PLACED_AT_RAMP">REASSIGN_PLACED_AT_RAMP (Shunted to Ramp)</option>
                     <option value="REASSIGN_PLACED_AT_YARD">REASSIGN_PLACED_AT_YARD (Shunted to Yard)</option>
+                    <option value="REMAIN_COUPLED">REMAIN_COUPLED (Keep Trailer Coupled at Placement)</option>
+                    <option value="UNLOAD_LOAD_COMPLETE">UNLOAD_LOAD_COMPLETE (Coupled: Unloading / Loading Complete)</option>
+                    <option value="SHUNTING_TO_YARD">SHUNTING_TO_YARD (Coupled: Move to Yard, reason in notes)</option>
+                    <option value="SHUNTING_TO_RAMP">SHUNTING_TO_RAMP (Coupled: Move to Ramp)</option>
+                    <option value="RETURN_TO_PORT">RETURN_TO_PORT (Coupled: Return to Port as L2, same truck)</option>
                     <option value="READY_FOR_PICKUP">READY_FOR_PICKUP (Ready for L2 Return)</option>
                     <option value="EN_ROUTE_TERMINAL">EN_ROUTE_TERMINAL (L2 In Transit to Port)</option>
                     <option value="ARRIVED_AT_PORT">ARRIVED_AT_PORT (L2 Arrived at Port Gate)</option>

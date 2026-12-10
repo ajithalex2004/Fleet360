@@ -205,6 +205,135 @@ export const DRIVER_JOBS_TRANSLATIONS: Record<string, Translation> = {
     ar: '✓ إكمال مباشر من الرصيف (جاهزة للاستلام)',
     hi: '✓ रैंप से सीधा पूर्ण करें (पिकअप के लिए तैयार)',
   },
+
+  // ── Status shown (L1 → L2 Workflow with Remain Coupled) ─────────────────────
+  Assigned: { ar: 'مُسندة', hi: 'असाइन किया गया' },
+  'Re-assigned': { ar: 'أُعيد إسنادها', hi: 'पुनः असाइन' },
+  'Accepted & Moving to Container Location': {
+    ar: 'تم القبول ومتجه إلى موقع الحاوية',
+    hi: 'स्वीकृत और कंटेनर स्थान की ओर जा रहे हैं',
+  },
+  'Reached Terminal & Waiting for Container': {
+    ar: 'وصلت إلى المحطة وبانتظار الحاوية',
+    hi: 'टर्मिनल पहुँचे और कंटेनर की प्रतीक्षा',
+  },
+  'Container Picked (L2)': { ar: 'تم استلام الحاوية (L2)', hi: 'कंटेनर उठाया गया (L2)' },
+  'Trailer Attached & Moving to Ramp': {
+    ar: 'تم ربط المقطورة ومتجه إلى الرصيف',
+    hi: 'ट्रेलर जोड़ा गया और रैंप की ओर जा रहे हैं',
+  },
+  'Trailer attached & Moving to Yard': {
+    ar: 'تم ربط المقطورة ومتجه إلى الساحة',
+    hi: 'ट्रेलर जोड़ा गया और यार्ड की ओर जा रहे हैं',
+  },
+  'Waiting for Inspection': { ar: 'بانتظار الفحص', hi: 'निरीक्षण की प्रतीक्षा' },
+  'Container Picked & En Route to Warehouse': {
+    ar: 'تم استلام الحاوية وفي الطريق إلى المستودع',
+    hi: 'कंटेनर उठाया गया और वेयरहाउस के रास्ते में',
+  },
+  'At Port Terminal': { ar: 'في محطة الميناء', hi: 'पोर्ट टर्मिनल पर' },
+  'Reached Customer Loc, Placed @ Ramp': {
+    ar: 'وصلت إلى موقع العميل، وُضعت على الرصيف',
+    hi: 'ग्राहक स्थान पहुँचे, रैंप पर रखा',
+  },
+  'Reached Customer Loc, Placed @ Yard': {
+    ar: 'وصلت إلى موقع العميل، وُضعت في الساحة',
+    hi: 'ग्राहक स्थान पहुँचे, यार्ड में रखा',
+  },
+  'Coupled, Unloading in Progress': { ar: 'مربوطة، التفريغ جارٍ', hi: 'जुड़ा हुआ, अनलोडिंग जारी' },
+  'Coupled, Loading in Progress': { ar: 'مربوطة، التحميل جارٍ', hi: 'जुड़ा हुआ, लोडिंग जारी' },
+  'Coupled at Yard': { ar: 'مربوطة في الساحة', hi: 'यार्ड में जुड़ा हुआ' },
+  'Coupled at Yard, Awaiting Return': {
+    ar: 'مربوطة في الساحة، بانتظار الإرجاع',
+    hi: 'यार्ड में जुड़ा हुआ, वापसी की प्रतीक्षा',
+  },
+  'Placed @ Ramp (shunted)': { ar: 'وُضعت على الرصيف (منقولة)', hi: 'रैंप पर रखा (शंट किया गया)' },
+  'Placed @ Yard (shunted)': { ar: 'وُضعت في الساحة (منقولة)', hi: 'यार्ड में रखा (शंट किया गया)' },
+  'Unloading Complete, Awaiting Return': {
+    ar: 'اكتمل التفريغ، بانتظار الإرجاع',
+    hi: 'अनलोडिंग पूरी, वापसी की प्रतीक्षा',
+  },
+  'Loading Complete, Awaiting Return': {
+    ar: 'اكتمل التحميل، بانتظار الإرجاع',
+    hi: 'लोडिंग पूरी, वापसी की प्रतीक्षा',
+  },
+  'Shunting to Yard': { ar: 'النقل إلى الساحة', hi: 'यार्ड की ओर शंटिंग' },
+  'Shunting to Ramp': { ar: 'النقل إلى الرصيف', hi: 'रैंप की ओर शंटिंग' },
+  'Trailer Detached, Unloading in Progress': {
+    ar: 'تم فصل المقطورة، التفريغ جارٍ',
+    hi: 'ट्रेलर अलग किया गया, अनलोडिंग जारी',
+  },
+  'Trailer Detached, Loading in Progress': {
+    ar: 'تم فصل المقطورة، التحميل جارٍ',
+    hi: 'ट्रेलर अलग किया गया, लोडिंग जारी',
+  },
+  'Trailer Detached @ Yard': { ar: 'تم فصل المقطورة في الساحة', hi: 'यार्ड में ट्रेलर अलग किया गया' },
+  'Detached at Ramp': { ar: 'فُصلت على الرصيف', hi: 'रैंप पर अलग किया गया' },
+  'Job Completed': { ar: 'اكتملت المهمة', hi: 'जॉब पूरा हुआ' },
+  'MT Reassign to Yard': { ar: 'إعادة إسناد فارغة إلى الساحة', hi: 'खाली (MT) यार्ड के लिए पुनः असाइन' },
+  'FCL Reassign to Yard': { ar: 'إعادة إسناد ممتلئة إلى الساحة', hi: 'भरा (FCL) यार्ड के लिए पुनः असाइन' },
+  'MT Reassign to Ramp': { ar: 'إعادة إسناد فارغة إلى الرصيف', hi: 'खाली (MT) रैंप के लिए पुनः असाइन' },
+  'FCL Reassign to Ramp': { ar: 'إعادة إسناد ممتلئة إلى الرصيف', hi: 'भरा (FCL) रैंप के लिए पुनः असाइन' },
+  'MT Reassign': { ar: 'إعادة إسناد فارغة', hi: 'खाली (MT) पुनः असाइन' },
+  'FCL Reassign': { ar: 'إعادة إسناد ممتلئة', hi: 'भरा (FCL) पुनः असाइन' },
+
+  // ── Remain Coupled buttons, steps and pop-ups ──────────────────────────────
+  'Remain Coupled': { ar: 'البقاء مربوطًا', hi: 'जुड़ा रहने दें' },
+  'Unloading Complete': { ar: 'اكتمل التفريغ', hi: 'अनलोडिंग पूरी' },
+  'Loading Complete': { ar: 'اكتمل التحميل', hi: 'लोडिंग पूरी' },
+  'Return Empty to Port': { ar: 'إرجاع الفارغة إلى الميناء', hi: 'खाली कंटेनर पोर्ट पर लौटाएँ' },
+  'Return FCL to Port': { ar: 'إرجاع الممتلئة إلى الميناء', hi: 'भरा कंटेनर (FCL) पोर्ट पर लौटाएँ' },
+  'Move to Yard': { ar: 'النقل إلى الساحة', hi: 'यार्ड में ले जाएँ' },
+  'Move to Ramp': { ar: 'النقل إلى الرصيف', hi: 'रैंप पर ले जाएँ' },
+  'Tap when the customer has finished unloading the container': {
+    ar: 'اضغط عندما ينتهي العميل من تفريغ الحاوية',
+    hi: 'जब ग्राहक कंटेनर की अनलोडिंग पूरी कर ले, तब टैप करें',
+  },
+  'Tap when the customer has finished loading the container': {
+    ar: 'اضغط عندما ينتهي العميل من تحميل الحاوية',
+    hi: 'जब ग्राहक कंटेनर की लोडिंग पूरी कर ले, तब टैप करें',
+  },
+  'Take the container straight to the port on this truck: the job continues as the L2': {
+    ar: 'خذ الحاوية مباشرة إلى الميناء بهذه الشاحنة: تستمر المهمة كـ L2',
+    hi: 'इसी ट्रक से कंटेनर सीधे पोर्ट ले जाएँ: जॉब L2 के रूप में जारी रहेगा',
+  },
+  'Confirm the container is placed at the Yard': {
+    ar: 'أكّد أن الحاوية وُضعت في الساحة',
+    hi: 'पुष्टि करें कि कंटेनर यार्ड में रखा गया है',
+  },
+  'Confirm the container is placed at the Ramp': {
+    ar: 'أكّد أن الحاوية وُضعت على الرصيف',
+    hi: 'पुष्टि करें कि कंटेनर रैंप पर रखा गया है',
+  },
+  'Move the coupled container from the Yard to the Ramp yourself': {
+    ar: 'انقل الحاوية المربوطة من الساحة إلى الرصيف بنفسك',
+    hi: 'जुड़े हुए कंटेनर को स्वयं यार्ड से रैंप पर ले जाएँ',
+  },
+  'Keep the trailer coupled to the container? Your truck stays on this job until the container leaves.': {
+    ar: 'هل تريد إبقاء المقطورة مربوطة بالحاوية؟ تبقى شاحنتك على هذه المهمة حتى تغادر الحاوية.',
+    hi: 'क्या ट्रेलर को कंटेनर से जुड़ा रहने दें? कंटेनर निकलने तक आपका ट्रक इसी जॉब पर रहेगा।',
+  },
+  'Reason for moving the container to the yard (required)': {
+    ar: 'سبب نقل الحاوية إلى الساحة (مطلوب)',
+    hi: 'कंटेनर को यार्ड में ले जाने का कारण (आवश्यक)',
+  },
+  'A reason is required to move the container to the yard.': {
+    ar: 'يلزم ذكر سبب لنقل الحاوية إلى الساحة.',
+    hi: 'कंटेनर को यार्ड में ले जाने के लिए कारण आवश्यक है।',
+  },
+  'Take the empty container straight to the port on this truck?': {
+    ar: 'هل تأخذ الحاوية الفارغة مباشرة إلى الميناء بهذه الشاحنة؟',
+    hi: 'क्या खाली कंटेनर को इसी ट्रक से सीधे पोर्ट ले जाएँ?',
+  },
+  'Take the loaded container straight to the port on this truck?': {
+    ar: 'هل تأخذ الحاوية المحمّلة مباشرة إلى الميناء بهذه الشاحنة؟',
+    hi: 'क्या भरे हुए कंटेनर को इसी ट्रक से सीधे पोर्ट ले जाएँ?',
+  },
+  'Job continues as the L2 return to port': {
+    ar: 'تستمر المهمة كإرجاع L2 إلى الميناء',
+    hi: 'जॉब L2 पोर्ट वापसी के रूप में जारी है',
+  },
+  'Trailer remains coupled': { ar: 'المقطورة لا تزال مربوطة', hi: 'ट्रेलर जुड़ा हुआ है' },
 };
 
 /** Patterns for text that carries a dynamic part ($1, $2…). */

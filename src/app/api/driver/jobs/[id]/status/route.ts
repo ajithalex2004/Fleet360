@@ -572,6 +572,9 @@ export async function POST(
       jobId,
       status: result.status,
       etcTime: result.etcTime,
+      // Remain Coupled → Return to Port: the job continues as this L2 on the same truck
+      l2JobId: result.l2JobId ?? null,
+      l2JobCode: result.l2JobCode ?? null,
       updatedAt: new Date().toISOString(),
     });
   } catch (err) {
