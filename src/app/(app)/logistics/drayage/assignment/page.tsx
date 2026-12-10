@@ -18,6 +18,7 @@ import {
   Sparkles,
   Key,
   Zap,
+  Link2,
   Clock,
   TrendingUp,
   AlertCircle,
@@ -60,6 +61,9 @@ import {
   evaluateDispatcherJobReassignState,
   isDrayageReassignStatus,
   isMergeableIntoL2,
+  isChainableL2,
+  type ChainAssignedTruck,
+  type ChainL1Candidate,
   type DrayageAutomationConfig,
   type MergeNextL1Candidate,
 } from '@/lib/logistics/drayage-domain';
@@ -757,6 +761,21 @@ export default function DrayageAssignmentPage() {
   const [mergeSubmitting, setMergeSubmitting] = useState(false);
   // The job table's columns are memoised before handleOpenMerge exists; they call it through this ref
   const openMergeRef = useRef<(job: DrayageJob) => void>(() => {});
+  // Chain Jobs (manual): an L2 + a pending L1 at the terminal where it drops, on one truck
+  const [chainJob, setChainJob] = useState<DrayageJob | null>(null);
+  const [chainVehicleId, setChainVehicleId] = useState('');
+  const [chainDriverId, setChainDriverId] = useState('');
+  const [chainTrailerId, setChainTrailerId] = useState('');
+  const [chainToken, setChainToken] = useState('');
+  const [chainCandidates, setChainCandidates] = useState<ChainL1Candidate[]>([]);
+  const [chainLoading, setChainLoading] = useState(false);
+  const [chainExpectedDropAt, setChainExpectedDropAt] = useState<string | null>(null);
+  const [chainTerminal, setChainTerminal] = useState('');
+  const [chainAssignedTruck, setChainAssignedTruck] = useState<ChainAssignedTruck | null>(null);
+  const [chainL1Id, setChainL1Id] = useState('');
+  const [chainAcceptRisk, setChainAcceptRisk] = useState(false);
+  const [chainSubmitting, setChainSubmitting] = useState(false);
+  const openChainRef = useRef<(job: DrayageJob) => void>(() => {});
   const [assignReturnTerminalId, setAssignReturnTerminalId] = useState('');
   const [submittingAssign, setSubmittingAssign] = useState(false);
 
@@ -2221,11 +2240,26 @@ export default function DrayageAssignmentPage() {
           </button>
         ) : null;
 
+        // Chain Jobs: an L2 that hasn't dropped yet can take a pending L1 from its drop terminal on the same truck
+        const chainBtn = isChainableL2(job) ? (
+          <button
+            type="button"
+            onClick={() => openChainRef.current(job)}
+            data-testid="chain-jobs-button"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 text-cyan-300 hover:bg-cyan-500/25 text-[11px] font-bold transition-colors whitespace-nowrap"
+            title="Chain Jobs: after this L2 drops its container at the port, the same truck loads a pending L1 from that terminal"
+          >
+            <Link2 className="w-3 h-3" />
+            <span>Chain Next L1</span>
+          </button>
+        ) : null;
+
         // 1. Unassigned initial PENDING job -> Assign Fleet
         if (stUpper === 'PENDING') {
           return (
             <div className="flex items-center justify-end gap-1.5">
               {editBtn}
+              {chainBtn}
               <button
                 type="button"
                 onClick={() => handleOpenAssign(job)}
@@ -2246,6 +2280,7 @@ export default function DrayageAssignmentPage() {
               {editBtn}
               {updateStatusBtn}
               {mergeBtn}
+              {chainBtn}
               <button
                 type="button"
                 onClick={() => handleOpenAssign(job)}
@@ -2272,6 +2307,7 @@ export default function DrayageAssignmentPage() {
               {editBtn}
               {updateStatusBtn}
               {mergeBtn}
+              {chainBtn}
               <button
                 type="button"
                 disabled
@@ -2293,6 +2329,7 @@ export default function DrayageAssignmentPage() {
             {editBtn}
             {updateStatusBtn}
             {mergeBtn}
+            {chainBtn}
             <button
               type="button"
               onClick={() => handleOpenAssign(job)}
@@ -2984,6 +3021,118 @@ export default function DrayageAssignmentPage() {
       showToast('error', err instanceof Error ? err.message : 'Merge failed');
     } finally {
       setMergeSubmitting(false);
+    }
+  };
+
+  // ── Chain Jobs (manual) ───────────────────────────────────────────────────
+  const handleOpenChain = (job: DrayageJob) => {
+    const rec = getSmartRecommendedAssets(job, false);
+    setChainJob(job);
+    setChainVehicleId(job.assignedVehicleId || rec.vehicleId);
+    setChainDriverId(job.assignedDriverId || rec.driverId);
+    setChainTrailerId(job.assignedTrailerId || rec.trailerId);
+    setChainToken('');
+    setChainCandidates([]);
+    setChainExpectedDropAt(null);
+    setChainTerminal(job.returnTerminalName || job.terminalName || '');
+    setChainAssignedTruck(null);
+    setChainL1Id('');
+    setChainAcceptRisk(false);
+  };
+
+  openChainRef.current = handleOpenChain;
+
+  const closeChain = () => {
+    if (chainSubmitting) return;
+    setChainJob(null);
+  };
+
+  const loadChainCandidates = useCallback(
+    async (job: DrayageJob, trailerId: string) => {
+      setChainLoading(true);
+      try {
+        const res = await fetch('/api/logistics/drayage', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'get_chain_l1_candidates', jobId: job.id, trailerId: trailerId || undefined }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Could not load L1 jobs to chain');
+        const list: ChainL1Candidate[] = Array.isArray(data.candidates) ? data.candidates : [];
+        setChainCandidates(list);
+        setChainExpectedDropAt(data.expectedDropAt || null);
+        if (data.terminalName) setChainTerminal(data.terminalName);
+        setChainAssignedTruck(data.assignedTruck || null);
+        setChainL1Id((prev) => (prev && list.some((c) => c.jobId === prev && c.blockers.length === 0) ? prev : ''));
+      } catch (err) {
+        setChainCandidates([]);
+        showToast('error', err instanceof Error ? err.message : 'Could not load L1 jobs to chain');
+      } finally {
+        setChainLoading(false);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (chainJob) void loadChainCandidates(chainJob, chainTrailerId);
+  }, [chainJob, chainTrailerId, loadChainCandidates]);
+
+  const selectedChainCandidate = chainCandidates.find((c) => c.jobId === chainL1Id) || null;
+  const chainNeedsRiskAck = Boolean(selectedChainCandidate && selectedChainCandidate.warnings.length > 0);
+
+  const handleConfirmChain = async () => {
+    if (!chainJob || !selectedChainCandidate) {
+      showToast('error', 'Pick the L1 to chain after this L2');
+      return;
+    }
+    if (!chainAssignedTruck && (!chainVehicleId || !chainDriverId || !chainTrailerId)) {
+      showToast('error', 'Please select a Prime Mover, Driver, and Chassis');
+      return;
+    }
+    if (chainNeedsRiskAck && !chainAcceptRisk) {
+      showToast('error', 'Tick the box to accept the timing risk, or pick another L1');
+      return;
+    }
+    const veh = vehicles.find((v) => v.id === chainVehicleId);
+    const drv = drivers.find((d) => d.id === chainDriverId);
+    const tr = trailers.find((t) => t.id === chainTrailerId);
+    try {
+      setChainSubmitting(true);
+      const res = await fetch('/api/logistics/drayage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'chain_l2_with_l1',
+          jobId: chainJob.id,
+          nextL1JobId: selectedChainCandidate.jobId,
+          ...(chainAssignedTruck
+            ? {}
+            : {
+                vehicleId: chainVehicleId,
+                vehiclePlate: veh?.plateNumber || '',
+                driverId: chainDriverId,
+                driverName: drv?.fullName || '',
+                trailerId: chainTrailerId,
+                trailerPlate: tr?.plateNumber || '',
+              }),
+          tokenNumber: chainToken.trim() || undefined,
+          actor: user?.username || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Chain failed');
+      invalidateDrayageClientCache();
+      showToast(
+        'success',
+        `🔗 Chained ${data.l1JobCode} after ${data.l2JobCode} on ${data.vehiclePlate || 'the same truck'} (drop at ${data.terminalName}, then load)`,
+      );
+      setChainJob(null);
+      await loadData(true);
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Chain failed');
+    } finally {
+      setChainSubmitting(false);
     }
   };
 
@@ -4703,6 +4852,219 @@ export default function DrayageAssignmentPage() {
                   : mergeWithNextL1
                     ? 'Confirm Merge + Next L1'
                     : 'Confirm Merge'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {chainJob && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Chain Jobs"
+        >
+          <div className="w-full max-w-xl max-h-[90vh] overflow-y-auto rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl p-6 space-y-4">
+            <div className="flex items-start justify-between border-b border-[var(--border-subtle)] pb-3 gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-[var(--text-main)] flex items-center gap-2">
+                  <Link2 className="w-4 h-4 text-cyan-400" />
+                  Chain Jobs: {chainJob.jobCode} + next L1
+                </h3>
+                <p className="text-xs text-[var(--text-muted)] mt-1">
+                  The truck drops <span className="font-mono font-bold text-[var(--text-main)]">{chainJob.containerNumber}</span> at{' '}
+                  <span className="font-bold text-[var(--text-main)]">{chainTerminal || chainJob.terminalName}</span>, then loads the L1
+                  you pick from that same terminal. Both jobs are linked and leave Smart Analysis.
+                </p>
+              </div>
+              <button type="button" onClick={closeChain} className="p-1 rounded-lg hover:bg-[var(--bg-main)]" aria-label="Close">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              {chainAssignedTruck ? (
+                <div className="p-3 rounded-xl border border-cyan-500/30 bg-cyan-500/5 text-[11px] text-[var(--text-muted)]">
+                  <span className="font-bold text-[var(--text-main)]">Same truck as {chainJob.jobCode}:</span>{' '}
+                  {chainAssignedTruck.vehiclePlate || 'Prime mover'} · {chainAssignedTruck.driverName || 'Driver'} ·{' '}
+                  {chainAssignedTruck.trailerPlate || 'Chassis'}. The L2 keeps its progress; the L1 is added to this truck.
+                </div>
+              ) : (
+                <>
+                  <div className="space-y-1">
+                    <label className="font-semibold text-[var(--text-muted)]">Prime Mover *</label>
+                    <SearchableSelect
+                      value={chainVehicleId}
+                      onChange={(val) => {
+                        setChainVehicleId(val);
+                        const veh = vehicles.find((v) => v.id === val);
+                        const drv =
+                          (veh?.assignedDriverId ? drivers.find((d) => d.id === veh.assignedDriverId) : null) ||
+                          drivers.find((d) => d.assignedVehicleId === val);
+                        if (drv) setChainDriverId(drv.id);
+                      }}
+                      options={primeMovers.map((v) => ({
+                        value: v.id,
+                        label: `${v.plateNumber} · ${v.make} ${v.model}`,
+                        sublabel: v.status === 'ON_DRAYAGE_TRIP' ? 'On a drayage trip' : 'Available',
+                        badge: v.status === 'ON_DRAYAGE_TRIP' ? 'Busy' : 'Free',
+                      }))}
+                      placeholder="Select prime mover"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="font-semibold text-[var(--text-muted)]">Driver *</label>
+                    <SearchableSelect
+                      value={chainDriverId}
+                      onChange={(val) => setChainDriverId(val)}
+                      options={drivers.map((d) => ({ value: d.id, label: d.fullName, sublabel: d.status, badge: d.complianceOk ? 'OK' : 'Check' }))}
+                      placeholder="Select driver"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="font-semibold text-[var(--text-muted)]">Chassis / Trailer *</label>
+                    <SearchableSelect
+                      value={chainTrailerId}
+                      onChange={(val) => setChainTrailerId(val)}
+                      options={trailers.map((t) => ({
+                        value: t.id,
+                        label: `${t.plateNumber} · ${t.trailerType}`,
+                        sublabel: `Master: ${t.masterStatus}`,
+                        badge: t.operationalStatus,
+                      }))}
+                      placeholder="Select chassis"
+                    />
+                  </div>
+                </>
+              )}
+              <div className="space-y-1">
+                <label className="font-semibold text-[var(--text-muted)]">Port Token for the L1</label>
+                <input
+                  type="text"
+                  value={chainToken}
+                  onChange={(e) => setChainToken(e.target.value.toUpperCase())}
+                  placeholder="Optional: uses the L1's own token if it has one"
+                  className="w-full px-3 py-2 rounded-lg bg-[var(--bg-main)] border border-[var(--border-subtle)] text-[var(--text-main)] font-mono outline-none focus:border-cyan-500"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <div className="text-[11px] text-[var(--text-muted)]">
+                  {chainExpectedDropAt
+                    ? `Expected drop at ${chainTerminal}: about ${formatAbuDhabiTime(chainExpectedDropAt)}. All pending, unassigned L1s from that terminal (best first). Greyed-out jobs can't go on this truck.`
+                    : 'Finding L1s from the same terminal…'}
+                </div>
+                {chainLoading ? (
+                  <div className="text-[11px] text-[var(--text-muted)]">Loading…</div>
+                ) : chainCandidates.length === 0 ? (
+                  <div className="p-3 rounded-lg border border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)]">
+                    No pending, unassigned L1 is waiting at {chainTerminal || 'this terminal'}.
+                  </div>
+                ) : (
+                  <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1" data-testid="chain-candidates">
+                    {chainCandidates.map((c, idx) => {
+                      const blocked = c.blockers.length > 0;
+                      return (
+                        <label
+                          key={c.jobId}
+                          className={`flex items-start gap-2 p-2.5 rounded-lg border ${
+                            blocked
+                              ? 'border-[var(--border-subtle)] opacity-50 cursor-not-allowed'
+                              : chainL1Id === c.jobId
+                                ? 'border-cyan-500 bg-cyan-500/10 cursor-pointer'
+                                : 'border-[var(--border-subtle)] hover:border-cyan-500/50 cursor-pointer'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="chain-next-l1"
+                            disabled={blocked}
+                            checked={chainL1Id === c.jobId}
+                            onChange={() => {
+                              setChainL1Id(c.jobId);
+                              setChainAcceptRisk(false);
+                            }}
+                            className="mt-0.5"
+                          />
+                          <span className="flex-1 min-w-0">
+                            <span className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-[var(--text-main)]">
+                                {idx === 0 && !blocked && c.warnings.length === 0 ? '⭐ ' : ''}
+                                {c.jobCode}
+                              </span>
+                              <span className="font-mono text-[11px] text-[var(--text-main)]">
+                                {c.containerNumber} · {c.containerSize} {c.containerType}
+                              </span>
+                            </span>
+                            <span className="block text-[11px] text-[var(--text-muted)] truncate">
+                              {c.terminalName} → {c.warehouseName}
+                              {c.customerName ? ` · ${c.customerName}` : ''}
+                            </span>
+                            <span className="block text-[11px] text-[var(--text-muted)]">
+                              {c.doExpiryDate ? `DO until ${formatAbuDhabiDate(c.doExpiryDate)}` : 'No DO expiry set'}
+                              {c.pcsSlotStart ? ` · Slot ${formatAbuDhabiTime(c.pcsSlotStart)}` : ''}
+                            </span>
+                            {(c.blockers.length > 0 || c.warnings.length > 0 || c.reasons.length > 0) && (
+                              <span className="flex flex-wrap gap-1 mt-1">
+                                {c.blockers.map((r) => (
+                                  <span key={r} className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 text-[10px] font-semibold">
+                                    ✕ {r}
+                                  </span>
+                                ))}
+                                {c.warnings.map((r) => (
+                                  <span key={r} className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[10px] font-semibold">
+                                    ⚠ {r}
+                                  </span>
+                                ))}
+                                {!blocked &&
+                                  c.reasons.map((r) => (
+                                    <span key={r} className="px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 text-[10px] font-semibold">
+                                      {r}
+                                    </span>
+                                  ))}
+                              </span>
+                            )}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+                {chainNeedsRiskAck && selectedChainCandidate && (
+                  <label className="flex items-start gap-2 p-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 text-[11px] text-amber-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={chainAcceptRisk}
+                      onChange={(e) => setChainAcceptRisk(e.target.checked)}
+                      className="mt-0.5"
+                      data-testid="chain-accept-risk"
+                    />
+                    <span>
+                      Chain {selectedChainCandidate.jobCode} anyway: {selectedChainCandidate.warnings.join('; ').toLowerCase()}.
+                    </span>
+                  </label>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
+              <button
+                type="button"
+                onClick={closeChain}
+                disabled={chainSubmitting}
+                className="px-4 py-2 rounded-lg border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-main)]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmChain()}
+                disabled={chainSubmitting || !selectedChainCandidate || (chainNeedsRiskAck && !chainAcceptRisk)}
+                data-testid="chain-jobs-confirm"
+                className="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold disabled:opacity-50"
+              >
+                {chainSubmitting ? 'Chaining…' : 'Confirm Chain'}
               </button>
             </div>
           </div>
