@@ -19,6 +19,7 @@ import {
   Key,
   Zap,
   Link2,
+  CalendarClock,
   Clock,
   TrendingUp,
   AlertCircle,
@@ -50,6 +51,7 @@ import {
   subscribeDrayageLiveUpdates,
 } from '@/lib/logistics/drayage-client-cache';
 import { DrayageSuperAdminConfigModal } from '@/components/logistics/drayage/DrayageSuperAdminConfigModal';
+import { PlanNextJobModal } from '@/components/logistics/drayage/PlanNextJobModal';
 import {
   DrayageEditJobModal,
   type EditJobMasterOption,
@@ -61,6 +63,7 @@ import {
   evaluateDispatcherJobReassignState,
   isDrayageReassignStatus,
   isDrayageJobCoupled,
+  canPlanNextJob,
   isMergeableIntoL2,
   isChainableL2,
   type ChainAssignedTruck,
@@ -120,6 +123,10 @@ interface DrayageJob {
   trailerDetached?: boolean;
   /** Remain Coupled: truck stays coupled to the container at the customer. */
   remainCoupled?: boolean;
+  /** Phase 2: L1 planned to follow this job on the same truck after Return to Port. */
+  plannedNextL1Id?: string | null;
+  /** Phase 2: this pending L1 is reserved as the planned next job of that job. */
+  reservedForJobId?: string | null;
   l2Activated?: boolean;
   etcTime?: string | null;
   customerPortal?: {
@@ -798,6 +805,10 @@ export default function DrayageAssignmentPage() {
   const [chainAcceptRisk, setChainAcceptRisk] = useState(false);
   const [chainSubmitting, setChainSubmitting] = useState(false);
   const openChainRef = useRef<(job: DrayageJob) => void>(() => {});
+  // Remain Coupled phase 2: plan the truck's next L1 for after its coupled job returns to the port
+  const [planNextJob, setPlanNextJob] = useState<DrayageJob | null>(null);
+  const openPlanNextRef = useRef<(job: DrayageJob) => void>(() => {});
+  openPlanNextRef.current = (job: DrayageJob) => setPlanNextJob(job);
   const [assignReturnTerminalId, setAssignReturnTerminalId] = useState('');
   const [submittingAssign, setSubmittingAssign] = useState(false);
 
@@ -2289,6 +2300,45 @@ export default function DrayageAssignmentPage() {
           </button>
         ) : null;
 
+        // Remain Coupled phase 2: plan / show the truck's next L1 after Return to Port
+        const plannedNextCode = job.plannedNextL1Id
+          ? jobs.find((j) => j.id === job.plannedNextL1Id)?.jobCode || 'planned L1'
+          : null;
+        const planNextBtn = canPlanNextJob(job) ? (
+          <button
+            type="button"
+            onClick={() => openPlanNextRef.current(job)}
+            data-testid="plan-next-job-button"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-teal-500/40 bg-teal-500/15 text-teal-300 hover:bg-teal-500/25 text-[11px] font-bold transition-colors whitespace-nowrap"
+            title={
+              plannedNextCode
+                ? `Planned next job after Return to Port: ${plannedNextCode} (reserved for this truck). Click to change or clear.`
+                : 'Plan Next Job: reserve the L1 this truck takes after it returns this container to the port'
+            }
+          >
+            <CalendarClock className="w-3 h-3" />
+            <span>{plannedNextCode ? `Next: ${plannedNextCode}` : 'Plan Next'}</span>
+          </button>
+        ) : null;
+
+        // 1a. Pending L1 reserved as another truck's planned next job: no other assignment
+        if (stUpper === 'PENDING' && job.reservedForJobId) {
+          const holder = jobs.find((j) => j.id === job.reservedForJobId);
+          return (
+            <div className="flex items-center justify-end gap-1.5">
+              {editBtn}
+              <span
+                data-testid="reserved-next-job-badge"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-teal-500/40 bg-teal-500/10 text-teal-300 text-[11px] font-bold whitespace-nowrap"
+                title={`Reserved as the planned next job of ${holder?.jobCode || 'another job'} (${holder?.assignedVehiclePlate || 'its truck'}). Clear that plan to assign it elsewhere.`}
+              >
+                <CalendarClock className="w-3 h-3" />
+                <span>Reserved for {holder?.jobCode || 'planned truck'}</span>
+              </span>
+            </div>
+          );
+        }
+
         // 1. Unassigned initial PENDING job -> Assign Fleet
         if (stUpper === 'PENDING') {
           return (
@@ -2343,6 +2393,7 @@ export default function DrayageAssignmentPage() {
               {updateStatusBtn}
               {mergeBtn}
               {chainBtn}
+              {planNextBtn}
               <button
                 type="button"
                 disabled
@@ -2365,6 +2416,7 @@ export default function DrayageAssignmentPage() {
             {updateStatusBtn}
             {mergeBtn}
             {chainBtn}
+            {planNextBtn}
             <button
               type="button"
               onClick={() => handleOpenAssign(job)}
@@ -4891,6 +4943,24 @@ export default function DrayageAssignmentPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {planNextJob && (
+        <PlanNextJobModal
+          job={planNextJob}
+          currentPlanCode={
+            planNextJob.plannedNextL1Id ? jobs.find((j) => j.id === planNextJob.plannedNextL1Id)?.jobCode ?? null : null
+          }
+          actor={user?.username || undefined}
+          onClose={() => setPlanNextJob(null)}
+          onSaved={(message) => {
+            setPlanNextJob(null);
+            invalidateDrayageClientCache();
+            showToast('success', message);
+            void loadData(true);
+          }}
+          onError={(message) => showToast('error', message)}
+        />
       )}
 
       {chainJob && (

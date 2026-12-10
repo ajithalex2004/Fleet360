@@ -575,6 +575,9 @@ export async function POST(
       // Remain Coupled → Return to Port: the job continues as this L2 on the same truck
       l2JobId: result.l2JobId ?? null,
       l2JobCode: result.l2JobCode ?? null,
+      // Phase 2: the planned next L1 chained on the same truck, or why it was released
+      nextL1JobCode: result.nextL1JobCode ?? null,
+      plannedNextReleasedReason: result.plannedNextReleasedReason ?? null,
       updatedAt: new Date().toISOString(),
     });
   } catch (err) {

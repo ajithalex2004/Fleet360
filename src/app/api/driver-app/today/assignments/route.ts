@@ -112,6 +112,8 @@ type DrayageJobRow = {
   podRequired?: boolean;
   /** Remain Coupled: truck stays coupled to the container at the customer. */
   remainCoupled?: boolean | null;
+  /** Remain Coupled phase 2: the L1 planned to follow this job after Return to Port. */
+  plannedNextL1Id?: string | null;
   inspectionStatus?: string | null;
   doStatus?: string | null;
   warehouseId: string | null;
@@ -397,6 +399,7 @@ export async function GET(req: NextRequest) {
               trailer_detached AS "trailerDetached",
               -- read through to_jsonb so this query also works before the Remain Coupled migration
               COALESCE((to_jsonb(logistics_drayage_jobs.*) ->> 'remain_coupled')::boolean, FALSE) AS "remainCoupled",
+              (to_jsonb(logistics_drayage_jobs.*) ->> 'planned_next_l1_id') AS "plannedNextL1Id",
               etc_time AS "etcTime",
               etc_alert_status AS "etcAlertStatus",
               rate_amount_aed AS "rateAmountAed",
@@ -500,6 +503,39 @@ export async function GET(req: NextRequest) {
           ackedBroadcastIds.add(key.slice('BROADCAST_ACK:'.length));
         }
       }
+
+      // Remain Coupled phase 2: the planned next job is shown to the driver before Return to Port
+      const plannedIds = Array.from(
+        new Set(drayageRows.map((j) => (j.plannedNextL1Id ? String(j.plannedNextL1Id) : '')).filter(Boolean)),
+      );
+      const plannedRows =
+        plannedIds.length > 0
+          ? await tx
+              .$queryRawUnsafe<
+                Array<{
+                  id: string;
+                  job_code: string;
+                  container_number: string | null;
+                  terminal_name: string | null;
+                  warehouse_name: string | null;
+                  pcs_slot_start: Date | string | null;
+                  pcs_slot_end: Date | string | null;
+                }>
+              >(
+                `SELECT id, job_code, container_number, terminal_name, warehouse_name, pcs_slot_start, pcs_slot_end
+                   FROM logistics_drayage_jobs
+                  WHERE tenant_id = $1 AND id = ANY($2::text[])`,
+                tenantId,
+                plannedIds,
+              )
+              .catch(() => [])
+          : [];
+      const plannedById = new Map(plannedRows.map((p) => [String(p.id), p]));
+      const toIso = (v: Date | string | null) => {
+        if (!v) return null;
+        const d = new Date(v);
+        return Number.isNaN(d.getTime()) ? null : d.toISOString();
+      };
 
       const parseGeofenceCoords = (raw?: string | null): Array<{ lat: number; lng: number }> => {
         if (!raw) return [];
@@ -685,6 +721,20 @@ export async function GET(req: NextRequest) {
           requiresInspection,
           podRequired: Boolean(j.podRequired),
           remainCoupled: Boolean(j.remainCoupled),
+          plannedNextJob: (() => {
+            const p = j.plannedNextL1Id ? plannedById.get(String(j.plannedNextL1Id)) : undefined;
+            return p
+              ? {
+                  jobId: String(p.id),
+                  jobCode: String(p.job_code),
+                  containerNumber: p.container_number ? String(p.container_number) : '',
+                  terminalName: p.terminal_name ? String(p.terminal_name) : '',
+                  warehouseName: p.warehouse_name ? String(p.warehouse_name) : '',
+                  slotStart: toIso(p.pcs_slot_start),
+                  slotEnd: toIso(p.pcs_slot_end),
+                }
+              : null;
+          })(),
           podStatus: resolveDrayagePodStatus({
             podRequired: Boolean(j.podRequired),
             podSignedAt: j.podSignedAt ? String(j.podSignedAt) : null,

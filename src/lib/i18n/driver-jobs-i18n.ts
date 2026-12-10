@@ -334,6 +334,25 @@ export const DRIVER_JOBS_TRANSLATIONS: Record<string, Translation> = {
     hi: 'जॉब L2 पोर्ट वापसी के रूप में जारी है',
   },
   'Trailer remains coupled': { ar: 'المقطورة لا تزال مربوطة', hi: 'ट्रेलर जुड़ा हुआ है' },
+
+  // ── Remain Coupled phase 2: planned next job ───────────────────────────────
+  'Next job after return to port': { ar: 'المهمة التالية بعد العودة إلى الميناء', hi: 'पोर्ट लौटने के बाद अगला जॉब' },
+  'It starts automatically when you tap Return to Port. Move to Yard or Trailer Detached cancels it.': {
+    ar: 'تبدأ تلقائيًا عند الضغط على "إرجاع إلى الميناء". النقل إلى الساحة أو فصل المقطورة يلغيها.',
+    hi: '"पोर्ट पर लौटाएँ" टैप करते ही यह अपने आप शुरू होगा। यार्ड में ले जाने या ट्रेलर अलग करने पर यह रद्द हो जाएगा।',
+  },
+  'Moving to the yard cancels your planned next job. Continue?': {
+    ar: 'نقل الحاوية إلى الساحة يلغي مهمتك التالية المخططة. هل تريد المتابعة؟',
+    hi: 'यार्ड में ले जाने से आपका योजनाबद्ध अगला जॉब रद्द हो जाएगा। जारी रखें?',
+  },
+  'Job continues as the L2; your planned next job starts after the drop': {
+    ar: 'تستمر المهمة كـ L2؛ تبدأ مهمتك التالية المخططة بعد التنزيل',
+    hi: 'जॉब L2 के रूप में जारी है; कंटेनर उतारने के बाद आपका अगला जॉब शुरू होगा',
+  },
+  'Job continues as the L2. Your planned next job could not start; dispatch will assign your next job.': {
+    ar: 'تستمر المهمة كـ L2. تعذّر بدء مهمتك التالية المخططة؛ سيُسند لك قسم الإرسال مهمتك التالية.',
+    hi: 'जॉब L2 के रूप में जारी है। आपका योजनाबद्ध अगला जॉब शुरू नहीं हो सका; डिस्पैच आपका अगला जॉब असाइन करेगा।',
+  },
 };
 
 /** Patterns for text that carries a dynamic part ($1, $2…). */

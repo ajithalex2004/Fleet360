@@ -239,6 +239,12 @@ export interface DrayageJob {
   remainCoupled?: boolean;
   coupledAt?: string | null;
   unloadCompleteAt?: string | null;
+  /** Phase 2: the L1 planned to follow this job on the same truck after Return to Port. */
+  plannedNextL1Id?: string | null;
+  plannedNextSetAt?: string | null;
+  plannedNextSetBy?: string | null;
+  /** Phase 2: this pending L1 is reserved as the planned next job of that job (nobody else may assign it). */
+  reservedForJobId?: string | null;
   l2Activated: boolean;
   etcTime: string | null;
   etcAlertStatus: string;
@@ -2193,6 +2199,10 @@ export async function getDrayageWorkspaceData(db: DrayageDbClient, tenantId: str
     remainCoupled: Boolean(r.remain_coupled),
     coupledAt: r.coupled_at ? new Date(String(r.coupled_at)).toISOString() : null,
     unloadCompleteAt: r.unload_complete_at ? new Date(String(r.unload_complete_at)).toISOString() : null,
+    plannedNextL1Id: r.planned_next_l1_id ? String(r.planned_next_l1_id) : null,
+    plannedNextSetAt: r.planned_next_set_at ? new Date(String(r.planned_next_set_at)).toISOString() : null,
+    plannedNextSetBy: r.planned_next_set_by ? String(r.planned_next_set_by) : null,
+    reservedForJobId: r.reserved_for_job_id ? String(r.reserved_for_job_id) : null,
     l2Activated: Boolean(r.l2_activated),
     etcTime: r.etc_time ? new Date(String(r.etc_time)).toISOString() : null,
     etcAlertStatus: r.etc_alert_status ? String(r.etc_alert_status) : 'NEW',
@@ -4706,6 +4716,18 @@ export async function assignDrayageJob(
   );
   const job = jobRows[0];
   if (!job) throw new Error('Drayage job not found');
+  if (job.reserved_for_job_id) {
+    const srcRows = await db
+      .$queryRawUnsafe<Array<{ job_code: string }>>(
+        `SELECT job_code FROM logistics_drayage_jobs WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+        String(job.reserved_for_job_id),
+        args.tenantId,
+      )
+      .catch(() => []);
+    throw new Error(
+      `${String(job.job_code)} is reserved as the planned next job of ${srcRows[0]?.job_code ?? 'another job'}. Clear that plan first to assign it to another truck.`,
+    );
+  }
 
   const token = args.tokenNumber?.trim() || `DPW-TKN-${Math.floor(1000 + Math.random() * 9000)}`;
   let resolvedSlotStart: string | null = null;
@@ -5243,6 +5265,10 @@ type DrayageStatusUpdateResult = {
   etcTime: string | null;
   l2JobId?: string;
   l2JobCode?: string;
+  /** Return to Port: the planned next L1 that was chained on the same truck. */
+  nextL1JobCode?: string;
+  /** Return to Port: why the planned next L1 could not be started (it was released instead). */
+  plannedNextReleasedReason?: string;
 };
 
 const REMAIN_COUPLED_ACTIONS = new Set([
@@ -5417,6 +5443,12 @@ async function applyRemainCoupledAction(
       notes: `Move to Yard by the same driver (no reassign) · Reason: ${reason}`,
       actor,
     });
+    await releasePlannedNextJob(db, {
+      tenantId: args.tenantId,
+      sourceJob: job,
+      reason: `${jobCode} moved to the yard instead of returning to the port (${reason})`,
+      actor,
+    });
     return { ok: true, status: DRAYAGE_SHUNTING_TO_YARD, etcTime };
   }
 
@@ -5447,7 +5479,15 @@ async function applyRemainCoupledAction(
 
   // RETURN_TO_PORT
   const res = await returnCoupledJobToPort(db, { tenantId: args.tenantId, l1JobId: args.jobId, actor });
-  return { ok: true, status: 'COMPLETED', etcTime, l2JobId: res.l2JobId, l2JobCode: res.l2JobCode };
+  return {
+    ok: true,
+    status: 'COMPLETED',
+    etcTime,
+    l2JobId: res.l2JobId,
+    l2JobCode: res.l2JobCode,
+    nextL1JobCode: res.nextL1JobCode,
+    plannedNextReleasedReason: res.plannedNextReleasedReason,
+  };
 }
 
 /** Can this coupled L1 go straight back to the port on its own truck (rows 13 and 27)? */
@@ -5501,6 +5541,26 @@ export async function returnCoupledJobToPort(
     throw new Error(`${l1Code} has no truck, driver or chassis on it, so it can't return to the port on the same truck.`);
   }
   const actor = args.actor || 'Driver App';
+
+  // Phase 2: re-check the planned next L1 now (still pending and unassigned, DO valid, chassis fits). If it
+  // still fits it is chained on this truck after the drop; otherwise it is released for normal dispatch.
+  let plannedNextL1Id: string | null = null;
+  let plannedNextReleasedReason: string | undefined;
+  if (l1.planned_next_l1_id) {
+    const check = await recheckPlannedNextL1(db, { tenantId: args.tenantId, sourceJob: l1 });
+    await releasePlannedNextJob(db, {
+      tenantId: args.tenantId,
+      sourceJob: l1,
+      reason: check.ok
+        ? `${l1Code} is returning to the port: starting the planned next job`
+        : `${l1Code} is returning to the port but the planned next job no longer fits: ${check.reason}`,
+      actor,
+      started: check.ok,
+    });
+    if (check.ok) plannedNextL1Id = check.nextL1JobId;
+    else plannedNextReleasedReason = check.reason;
+  }
+
   const merged = await mergeReassignIntoL2(db, {
     tenantId: args.tenantId,
     l1JobId: args.l1JobId,
@@ -5512,6 +5572,8 @@ export async function returnCoupledJobToPort(
     trailerPlate: String(l1.assigned_trailer_plate || ''),
     actor,
     coupledReturn: true,
+    nextL1JobId: plannedNextL1Id,
+    nextL1PreChecked: Boolean(plannedNextL1Id),
   });
 
   // The container is already on this truck's chassis: the L2 starts at Container Picked.
@@ -5538,7 +5600,288 @@ export async function returnCoupledJobToPort(
     notes: `${label} from ${l1Code} (Remain Coupled): container already on the truck, no separate pickup`,
     actor,
   });
-  return { ok: true as const, l1JobCode: l1Code, l2JobId: merged.l2JobId, l2JobCode: merged.l2JobCode };
+  return {
+    ok: true as const,
+    l1JobCode: l1Code,
+    l2JobId: merged.l2JobId,
+    l2JobCode: merged.l2JobCode,
+    nextL1JobCode: merged.nextL1JobCode,
+    plannedNextReleasedReason,
+  };
+}
+
+// =============================================================================
+// REMAIN COUPLED, PHASE 2: PLANNED NEXT JOB. The evening before, dispatch plans the L1 the truck takes after
+// its coupled job returns to the port. The planned L1 is reserved (nobody else can assign it). At Return to
+// Port it is re-checked and chained on the same truck; Move to Yard, a detach or a reassign releases it.
+// =============================================================================
+
+const PLAN_NEXT_ELIGIBLE_STATUSES = new Set([
+  'EN_ROUTE_WAREHOUSE',
+  'IN_TRANSIT',
+  'PLACED_AT_RAMP',
+  'PLACED_AT_YARD',
+  'REASSIGN_PLACED_AT_RAMP',
+  'REASSIGN_PLACED_AT_YARD',
+  DRAYAGE_UNLOAD_LOAD_COMPLETE,
+  DRAYAGE_SHUNTING_TO_RAMP,
+]);
+
+/**
+ * Can dispatch plan this L1's next job? It must still be on its truck at (or on the way to) the customer
+ * with the trailer coupled, so it can still go straight back to the port with Return to Port.
+ */
+export function canPlanNextJob(job: {
+  jobPhase?: string | null;
+  status?: string | null;
+  assignedVehicleId?: string | null;
+  trailerDetached?: boolean | null;
+  l2Activated?: boolean | null;
+}): boolean {
+  if (String(job.jobPhase || '').toUpperCase() !== 'L1' || job.l2Activated) return false;
+  if (!job.assignedVehicleId || job.trailerDetached) return false;
+  return PLAN_NEXT_ELIGIBLE_STATUSES.has(String(job.status || '').trim().toUpperCase());
+}
+
+/** Clears a job's planned next L1 and the reservation on that L1. No-op when nothing is planned. */
+async function releasePlannedNextJob(
+  db: DrayageDbClient,
+  args: { tenantId: string; sourceJob: Record<string, unknown>; reason: string; actor: string; started?: boolean },
+) {
+  const nextId = args.sourceJob.planned_next_l1_id ? String(args.sourceJob.planned_next_l1_id) : '';
+  if (!nextId) return;
+  const sourceId = String(args.sourceJob.id);
+  const nextRows = await db
+    .$queryRawUnsafe<Array<{ job_code: string }>>(
+      `SELECT job_code FROM logistics_drayage_jobs WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+      nextId,
+      args.tenantId,
+    )
+    .catch(() => []);
+  const nextCode = String(nextRows[0]?.job_code || nextId);
+  await db.$executeRawUnsafe(
+    `UPDATE logistics_drayage_jobs
+        SET reserved_for_job_id = NULL, updated_at = NOW()
+      WHERE id = $1 AND tenant_id = $2 AND reserved_for_job_id = $3`,
+    nextId,
+    args.tenantId,
+    sourceId,
+  );
+  await db.$executeRawUnsafe(
+    `UPDATE logistics_drayage_jobs
+        SET planned_next_l1_id = NULL, planned_next_set_at = NULL, planned_next_set_by = NULL, updated_at = NOW()
+      WHERE id = $1 AND tenant_id = $2`,
+    sourceId,
+    args.tenantId,
+  );
+  const status = args.started ? 'NEXT_JOB_STARTED' : 'NEXT_JOB_RELEASED';
+  const notes = args.started ? args.reason : `Planned next job ${nextCode} released: ${args.reason}`;
+  for (const [jobId, jobCode] of [
+    [sourceId, String(args.sourceJob.job_code || '')],
+    [nextId, nextCode],
+  ] as Array<[string, string]>) {
+    await logDrayageStatus(db, { tenantId: args.tenantId, jobId, jobCode, status, notes, actor: args.actor });
+  }
+}
+
+/** Planned-next-job context: return terminal, chassis and the expected drop time (after the ETC if later). */
+async function loadPlanContext(db: DrayageDbClient, tenantId: string, sourceJobId: string, now: Date) {
+  const ctx = await loadMergeContext(db, tenantId, sourceJobId);
+  const etcMs = ctx.l1.etc_time ? new Date(String(ctx.l1.etc_time)).getTime() : NaN;
+  const leaveAt = Number.isFinite(etcMs) && etcMs > now.getTime() ? new Date(etcMs) : now;
+  const expectedDrop = estimateMergeDropAt(ctx.distanceKm, leaveAt);
+  return { ...ctx, expectedDrop };
+}
+
+/**
+ * Re-check the planned next L1 when the driver taps Return to Port: still pending, unassigned and unlinked at
+ * the return terminal, reserved for this job, DO not expired and the chassis fits. Timing warnings don't block
+ * (they were accepted when the plan was made).
+ */
+async function recheckPlannedNextL1(
+  db: DrayageDbClient,
+  args: { tenantId: string; sourceJob: Record<string, unknown>; now?: Date },
+): Promise<{ ok: true; nextL1JobId: string } | { ok: false; reason: string }> {
+  const nextId = String(args.sourceJob.planned_next_l1_id || '');
+  const sourceId = String(args.sourceJob.id);
+  const now = args.now ?? new Date();
+  const ctx = await loadPlanContext(db, args.tenantId, sourceId, now);
+  const rows = await queryPendingL1sAtTerminal(
+    db,
+    args.tenantId,
+    sourceId,
+    ctx.returnTerminalId,
+    ctx.returnTerminalName,
+    sourceId,
+  );
+  const row = rows.find((r) => String(r.id) === nextId);
+  if (!row) {
+    return {
+      ok: false,
+      reason: `it is no longer a pending, unassigned L1 at ${ctx.returnTerminalName} (assigned, linked, cancelled or moved)`,
+    };
+  }
+  const lineCode = String(args.sourceJob.container_number || '').slice(0, 4).toUpperCase();
+  const c = evaluateNextL1Row(row, {
+    trailerType: ctx.trailerType,
+    expectedDrop: estimateMergeDropAt(ctx.distanceKm, now),
+    now,
+    lineCode,
+  });
+  if (c.blockers.length > 0) return { ok: false, reason: c.blockers.join('; ') };
+  return { ok: true, nextL1JobId: nextId };
+}
+
+/** Candidates for the planned next job (with blockers and warnings), plus the current plan if any. */
+export async function findPlannedNextL1Candidates(
+  db: DrayageDbClient,
+  args: { tenantId: string; l1JobId: string; now?: Date },
+): Promise<{
+  jobCode: string;
+  terminalName: string;
+  expectedDropAt: string;
+  currentPlanJobId: string | null;
+  candidates: ChainL1Candidate[];
+}> {
+  await ensureDrayageSchema(db);
+  const now = args.now ?? new Date();
+  const ctx = await loadPlanContext(db, args.tenantId, args.l1JobId, now);
+  const src = ctx.l1;
+  const jobCode = String(src.job_code || '');
+  if (
+    !canPlanNextJob({
+      jobPhase: src.job_phase ? String(src.job_phase) : null,
+      status: src.status ? String(src.status) : null,
+      assignedVehicleId: src.assigned_vehicle_id ? String(src.assigned_vehicle_id) : null,
+      trailerDetached: Boolean(src.trailer_detached),
+      l2Activated: Boolean(src.l2_activated),
+    })
+  ) {
+    throw new Error(
+      `${jobCode} can't have a planned next job: it must be an L1 on its truck at (or on the way to) the customer with the trailer still coupled.`,
+    );
+  }
+  const rows = await queryPendingL1sAtTerminal(
+    db,
+    args.tenantId,
+    args.l1JobId,
+    ctx.returnTerminalId,
+    ctx.returnTerminalName,
+    args.l1JobId,
+  );
+  const lineCode = String(src.container_number || '').slice(0, 4).toUpperCase();
+  const candidates = rows.map((r) =>
+    evaluateNextL1Row(r, { trailerType: ctx.trailerType, expectedDrop: ctx.expectedDrop, now, lineCode }),
+  );
+  candidates.sort((a, b) => {
+    const blockedDiff = Number(a.blockers.length > 0) - Number(b.blockers.length > 0);
+    if (blockedDiff !== 0) return blockedDiff;
+    const warnDiff = Number(a.warnings.length > 0) - Number(b.warnings.length > 0);
+    if (warnDiff !== 0) return warnDiff;
+    return b.score - a.score;
+  });
+  return {
+    jobCode,
+    terminalName: ctx.returnTerminalName,
+    expectedDropAt: ctx.expectedDrop.toISOString(),
+    currentPlanJobId: src.planned_next_l1_id ? String(src.planned_next_l1_id) : null,
+    candidates,
+  };
+}
+
+/** Plan (or change) the next L1 for this job's truck and reserve it. Timing warnings must be accepted. */
+export async function setPlannedNextL1(
+  db: DrayageDbClient,
+  args: { tenantId: string; l1JobId: string; nextL1JobId: string; acceptRisk?: boolean; actor?: string },
+) {
+  const actor = args.actor || 'Dispatcher';
+  const { jobCode, terminalName, candidates, currentPlanJobId } = await findPlannedNextL1Candidates(db, {
+    tenantId: args.tenantId,
+    l1JobId: args.l1JobId,
+  });
+  const pick = candidates.find((c) => c.jobId === args.nextL1JobId);
+  if (!pick) {
+    throw new Error(
+      `That L1 can't be planned after ${jobCode}: it must be a pending, unassigned L1 collected at ${terminalName}, not linked or reserved for another job. Refresh and pick again.`,
+    );
+  }
+  if (pick.blockers.length > 0) throw new Error(`${pick.jobCode} can't be planned: ${pick.blockers.join('; ')}`);
+  if (pick.warnings.length > 0 && !args.acceptRisk) {
+    throw new Error(`${pick.jobCode} has timing risks (${pick.warnings.join('; ')}). Accept the risk or pick another L1.`);
+  }
+
+  if (currentPlanJobId && currentPlanJobId !== args.nextL1JobId) {
+    const srcRows = await db.$queryRawUnsafe<Array<Record<string, unknown>>>(
+      `SELECT * FROM logistics_drayage_jobs WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+      args.l1JobId,
+      args.tenantId,
+    );
+    if (srcRows[0]) {
+      await releasePlannedNextJob(db, {
+        tenantId: args.tenantId,
+        sourceJob: srcRows[0],
+        reason: `replaced by ${pick.jobCode}`,
+        actor,
+      });
+    }
+  }
+
+  const reserved = await db.$queryRawUnsafe<Array<{ id: string }>>(
+    `UPDATE logistics_drayage_jobs
+        SET reserved_for_job_id = $3, updated_at = NOW()
+      WHERE id = $1 AND tenant_id = $2
+        AND status = 'PENDING' AND assigned_vehicle_id IS NULL
+        AND (reserved_for_job_id IS NULL OR reserved_for_job_id = $3)
+      RETURNING id`,
+    args.nextL1JobId,
+    args.tenantId,
+    args.l1JobId,
+  );
+  if (reserved.length === 0) {
+    throw new Error(`${pick.jobCode} was just assigned or reserved by someone else. Refresh and pick again.`);
+  }
+  await db.$executeRawUnsafe(
+    `UPDATE logistics_drayage_jobs
+        SET planned_next_l1_id = $3, planned_next_set_at = NOW(), planned_next_set_by = $4, updated_at = NOW()
+      WHERE id = $1 AND tenant_id = $2`,
+    args.l1JobId,
+    args.tenantId,
+    args.nextL1JobId,
+    actor,
+  );
+  const notes =
+    `Planned next job after ${jobCode} returns to ${terminalName}: ${pick.jobCode} (${pick.containerNumber}), reserved for this truck` +
+    (pick.warnings.length > 0 ? `. Accepted risks: ${pick.warnings.join('; ')}` : '');
+  for (const [jobId, code] of [
+    [args.l1JobId, jobCode],
+    [args.nextL1JobId, pick.jobCode],
+  ] as Array<[string, string]>) {
+    await logDrayageStatus(db, { tenantId: args.tenantId, jobId, jobCode: code, status: 'NEXT_JOB_PLANNED', notes, actor });
+  }
+  return { ok: true as const, jobCode, nextL1JobCode: pick.jobCode, terminalName, warnings: pick.warnings };
+}
+
+/** Dispatcher removes the plan: the reserved L1 goes back to normal dispatch. */
+export async function clearPlannedNextL1(
+  db: DrayageDbClient,
+  args: { tenantId: string; l1JobId: string; actor?: string; reason?: string },
+) {
+  await ensureDrayageSchema(db);
+  const rows = await db.$queryRawUnsafe<Array<Record<string, unknown>>>(
+    `SELECT * FROM logistics_drayage_jobs WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+    args.l1JobId,
+    args.tenantId,
+  );
+  const src = rows[0];
+  if (!src) throw new Error('Drayage job not found');
+  if (!src.planned_next_l1_id) return { ok: true as const, cleared: false };
+  await releasePlannedNextJob(db, {
+    tenantId: args.tenantId,
+    sourceJob: src,
+    reason: args.reason?.trim() || 'plan cleared by dispatch',
+    actor: args.actor || 'Dispatcher',
+  });
+  return { ok: true as const, cleared: true };
 }
 
 export async function updateDrayageJobExecutionStatus(
@@ -5574,7 +5917,8 @@ export async function updateDrayageJobExecutionStatus(
             'GPS_BREADCRUMB', 'EPOD_SIGNED', 'POD_SIGNED', 'EPOD_CAPTURED',
             'POD_SIGNED / EPOD_CAPTURED', 'RETURN_TERMINAL_CHANGED', 'JOB_EDITED',
             'DRIVER_EXPENSE_RECEIPT', 'REMAIN_COUPLED', 'UNLOAD_LOAD_COMPLETE',
-            'SHUNTING_TO_YARD', 'SHUNTING_TO_RAMP', 'COUPLED_TRUCK_OVERDUE'
+            'SHUNTING_TO_YARD', 'SHUNTING_TO_RAMP', 'COUPLED_TRUCK_OVERDUE',
+            'NEXT_JOB_PLANNED', 'NEXT_JOB_RELEASED', 'NEXT_JOB_STARTED'
           )
         ORDER BY created_at DESC
         LIMIT 1`,
@@ -5862,6 +6206,21 @@ export async function updateDrayageJobExecutionStatus(
     effectiveEtcAlertStatus,
     isExitingInspectionStage,
   );
+
+  // Phase 2: a detach, a Reassign or a completion other than Return to Port releases the planned next job.
+  if (
+    job.planned_next_l1_id &&
+    (detached ||
+      isDrayageReassignStatus(effectiveStatus) ||
+      ['READY_FOR_PICKUP', 'COMPLETED', 'CANCELLED'].includes(effectiveStatus))
+  ) {
+    await releasePlannedNextJob(db, {
+      tenantId: args.tenantId,
+      sourceJob: job,
+      reason: `${String(job.job_code)} ${detached ? 'was detached' : `moved to ${effectiveStatus}`} instead of returning to the port`,
+      actor: args.actor || 'Dispatch Console',
+    });
+  }
 
   // Placing after a coupled shunt, detaching, or completing ends the coupling. Only touched when the job
   // was coupled, so jobs keep updating on databases where the Remain Coupled migration isn't applied yet.
@@ -11311,8 +11670,10 @@ async function queryPendingL1sAtTerminal(
   excludeJobId: string,
   terminalId: string | null,
   terminalName: string,
+  /** Also return L1s reserved as the planned next job of this job (all other reserved L1s are hidden). */
+  reservedForJobId?: string | null,
 ) {
-  return db.$queryRawUnsafe<Array<Record<string, unknown>>>(
+  const rows = await db.$queryRawUnsafe<Array<Record<string, unknown>>>(
     `SELECT * FROM logistics_drayage_jobs
       WHERE tenant_id = $1
         AND id <> $2
@@ -11330,6 +11691,8 @@ async function queryPendingL1sAtTerminal(
     terminalId,
     terminalName,
   );
+  // SELECT * so this works before the planned-next-job migration (reserved_for_job_id simply absent)
+  return rows.filter((r) => !r.reserved_for_job_id || String(r.reserved_for_job_id) === String(reservedForJobId || ''));
 }
 
 /**
@@ -11503,6 +11866,8 @@ export async function mergeReassignIntoL2(
     actor?: string;
     /** Remain Coupled → Return to Port: the job's own truck takes it from the coupled ramp / second yard placement. */
     coupledReturn?: boolean;
+    /** The next L1 was already re-checked (planned next job): skip the strict Merge + Next L1 list check. */
+    nextL1PreChecked?: boolean;
   },
 ) {
   await ensureDrayageSchema(db);
@@ -11526,7 +11891,7 @@ export async function mergeReassignIntoL2(
   }
 
   // Validate the next L1 up front so nothing is written if it's no longer eligible
-  if (args.nextL1JobId) {
+  if (args.nextL1JobId && !args.nextL1PreChecked) {
     const { candidates } = await findMergeNextL1Candidates(db, {
       tenantId: args.tenantId,
       l1JobId: args.l1JobId,
