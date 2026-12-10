@@ -393,11 +393,14 @@ function getNextStep(job: DrayageAssignment): NextStepMeta | null {
           isReassign: true,
         };
       case 'REASSIGN_PLACED_AT_YARD':
+        // Second yard placement (shunted back from the Ramp): the driver must confirm the
+        // trailer is uncoupled before the container counts as Ready for Pickup. The server
+        // resolves REASSIGN_TRAILER_DETACHED here to READY_FOR_PICKUP and activates the L2.
         return {
-          nextStatus: 'READY_FOR_PICKUP',
-          label: 'Ready for Pickup',
-          description: 'Confirm container is positioned in yard and ready for pickup',
-          color: '#10b981',
+          nextStatus: 'REASSIGN_TRAILER_DETACHED',
+          label: 'Trailer Detached',
+          description: 'Confirm trailer is uncoupled at the yard so the container is ready for pickup',
+          color: '#7c3aed',
           isReassign: true,
         };
       default:
