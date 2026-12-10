@@ -43,6 +43,9 @@ import {
   mergeReassignIntoL2,
   findChainL1Candidates,
   chainL2WithNextL1,
+  findPlannedNextL1Candidates,
+  setPlannedNextL1,
+  clearPlannedNextL1,
   findBogiePairCandidates,
   executeBogiePairDispatch,
   consigneeConfirmEmptyReady,
@@ -746,6 +749,31 @@ export async function POST(req: NextRequest) {
             tokenNumber: body.tokenNumber ? String(body.tokenNumber) : undefined,
             pcsSlotStart: body.pcsSlotStart ? String(body.pcsSlotStart) : null,
             pcsSlotEnd: body.pcsSlotEnd ? String(body.pcsSlotEnd) : null,
+            actor: dispatcherActor,
+          });
+        }
+        // Remain Coupled, phase 2: plan the truck's next L1 for after its coupled job returns to the port
+        case 'get_planned_next_candidates': {
+          if (!body.jobId) throw new Error('jobId is required');
+          const res = await findPlannedNextL1Candidates(tx, { tenantId, l1JobId: String(body.jobId) });
+          return { ok: true, ...res };
+        }
+        case 'set_planned_next_l1': {
+          if (!body.jobId || !body.nextL1JobId) throw new Error('jobId and nextL1JobId are required');
+          return setPlannedNextL1(tx, {
+            tenantId,
+            l1JobId: String(body.jobId),
+            nextL1JobId: String(body.nextL1JobId),
+            acceptRisk: Boolean(body.acceptRisk),
+            actor: dispatcherActor,
+          });
+        }
+        case 'clear_planned_next_l1': {
+          if (!body.jobId) throw new Error('jobId is required');
+          return clearPlannedNextL1(tx, {
+            tenantId,
+            l1JobId: String(body.jobId),
+            reason: body.reason ? String(body.reason) : undefined,
             actor: dispatcherActor,
           });
         }

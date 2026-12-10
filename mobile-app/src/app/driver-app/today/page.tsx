@@ -215,6 +215,16 @@ interface DrayageAssignment {
   podStatus?: 'NOT_REQUIRED' | 'PENDING' | 'CAPTURED' | string;
   /** Remain Coupled: the truck stays coupled to the container at the customer. */
   remainCoupled?: boolean | null;
+  /** Remain Coupled phase 2: the L1 planned for this truck after Return to Port. */
+  plannedNextJob?: {
+    jobId: string;
+    jobCode: string;
+    containerNumber: string;
+    terminalName: string;
+    warehouseName: string;
+    slotStart?: string | null;
+    slotEnd?: string | null;
+  } | null;
   assignedDriverId?: string | null;
   assignedDriverName?: string | null;
   assignedVehiclePlate: string | null;
@@ -2193,7 +2203,13 @@ export default function DriverTodayPage() {
         const okData = await res.json().catch(() => ({}));
         if (isReturnToPort) {
           // The same truck now carries this container as the L2: open it straight away
-          showToast(tr('Job continues as the L2 return to port'));
+          showToast(
+            okData?.nextL1JobCode
+              ? tr('Job continues as the L2; your planned next job starts after the drop')
+              : okData?.plannedNextReleasedReason
+              ? tr('Job continues as the L2. Your planned next job could not start; dispatch will assign your next job.')
+              : tr('Job continues as the L2 return to port'),
+          );
           setSelectedJobId(okData?.l2JobId ? String(okData.l2JobId) : null);
         } else if (isRemainCoupled) {
           showToast(tr('Trailer remains coupled'));
@@ -2277,6 +2293,12 @@ export default function DriverTodayPage() {
       return;
     }
     if (upper === 'SHUNTING_TO_YARD') {
+      if (
+        job.plannedNextJob &&
+        !window.confirm(tr('Moving to the yard cancels your planned next job. Continue?'))
+      ) {
+        return;
+      }
       const reason = window.prompt(tr('Reason for moving the container to the yard (required)'), '');
       if (reason === null) return;
       if (!reason.trim()) {
@@ -2921,6 +2943,27 @@ export default function DriverTodayPage() {
                       )}
                     </div>
                   )}
+
+                {selectedJob.plannedNextJob && !isL2Selected && (
+                  <div
+                    data-testid="driver-planned-next-job"
+                    className="rounded-xl border border-teal-300 bg-teal-50 px-3 py-2 text-[11px] text-teal-900"
+                  >
+                    <div className="font-extrabold">📅 {tr('Next job after return to port')}</div>
+                    <div className="font-bold mt-0.5">
+                      {selectedJob.plannedNextJob.jobCode} · {selectedJob.plannedNextJob.containerNumber}
+                    </div>
+                    <div className="font-semibold">
+                      {selectedJob.plannedNextJob.terminalName} → {selectedJob.plannedNextJob.warehouseName}
+                      {selectedJob.plannedNextJob.slotStart
+                        ? ` · ${formatAbuDhabiTime(new Date(selectedJob.plannedNextJob.slotStart), { hour12: true })}`
+                        : ''}
+                    </div>
+                    <div className="mt-0.5 text-teal-800">
+                      {tr('It starts automatically when you tap Return to Port. Move to Yard or Trailer Detached cancels it.')}
+                    </div>
+                  </div>
+                )}
 
                 {isStatusActionLocked && (
                   <div
