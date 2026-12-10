@@ -8051,14 +8051,40 @@ export async function updateDrayageReturnTerminal(
   };
 }
 
+/** Maximum a single ETC change may push the ETC ahead of now (48 hours). */
+const MAX_ETC_AHEAD_MS = 48 * 3_600_000;
+const RAMP_REASSIGN_STATUSES = new Set(['MT_REASSIGN TO YARD', 'FCL_REASSIGN TO YARD', 'MT_REASSIGN_TO_YARD', 'FCL_REASSIGN_TO_YARD']);
+
+/** Can dispatch see / change the offloading ETC of this job? (L1 still at the customer, not completed.) */
+export function canEditDrayageEtc(job: {
+  jobPhase?: string | null;
+  status?: string | null;
+  l2Activated?: boolean | null;
+  etcTime?: string | null;
+}): boolean {
+  if (String(job.jobPhase || '').toUpperCase() !== 'L1' || job.l2Activated) return false;
+  const st = String(job.status || '').trim().toUpperCase();
+  if (['COMPLETED', 'CANCELLED', 'READY_FOR_PICKUP', 'CONTAINER_DROPPED', 'EMPTY_DEPOSITED'].includes(st)) return false;
+  return Boolean(job.etcTime) || ['PLACED_AT_RAMP', 'REASSIGN_PLACED_AT_RAMP'].includes(st);
+}
+
+/**
+ * Extend (or set) the offloading ETC. With minutesToAdd the time is added to the current ETC, or to now when
+ * the ETC has already passed. With newEtcTime the ETC is set to that exact time (must be in the future).
+ * If the ETC had already moved a detached ramp job to MT/FCL Reassign to Yard and no truck has been assigned
+ * yet, the job goes back to its detached-at-ramp status so the new ETC counts again.
+ */
 export async function extendDrayageJobEtcTime(
   db: DrayageDbClient,
   args: {
     tenantId: string;
     jobId: string;
-    minutesToAdd: number;
+    minutesToAdd?: number;
+    /** Set the ETC to this exact time instead of adding minutes. */
+    newEtcTime?: string | null;
     reason?: string;
     actor?: string;
+    now?: Date;
   },
 ) {
   await ensureDrayageSchema(db);
@@ -8069,33 +8095,102 @@ export async function extendDrayageJobEtcTime(
   );
   const job = jobRows[0];
   if (!job) throw new Error('Drayage job not found');
+  const jobCode = String(job.job_code);
+  const status = String(job.status || '').trim();
+  const statusUpper = status.toUpperCase();
+  const oldEtcIso = job.etc_time ? new Date(String(job.etc_time)).toISOString() : null;
+  if (
+    !canEditDrayageEtc({
+      jobPhase: job.job_phase ? String(job.job_phase) : 'L1',
+      status,
+      l2Activated: Boolean(job.l2_activated),
+      etcTime: oldEtcIso,
+    })
+  ) {
+    throw new Error(`${jobCode}: the ETC can only be changed on an L1 still at the customer (now ${status || 'unknown'}).`);
+  }
 
-  const baseTime = job.etc_time ? new Date(String(job.etc_time)).getTime() : Date.now();
-  const newEtc = new Date(baseTime + args.minutesToAdd * 60000).toISOString();
+  const nowMs = (args.now ?? new Date()).getTime();
+  let newEtcMs: number;
+  if (args.newEtcTime) {
+    newEtcMs = new Date(args.newEtcTime).getTime();
+    if (!Number.isFinite(newEtcMs)) throw new Error('The new ETC is not a valid date and time.');
+    if (newEtcMs <= nowMs) throw new Error('The new ETC must be later than now.');
+  } else {
+    const minutes = Math.round(Number(args.minutesToAdd ?? 60));
+    if (!Number.isFinite(minutes) || minutes < 1 || minutes > 24 * 60) {
+      throw new Error('Extend the ETC by 1 minute to 24 hours.');
+    }
+    const oldMs = oldEtcIso ? new Date(oldEtcIso).getTime() : NaN;
+    // An ETC that has already passed is extended from now, not from the old time
+    const baseMs = Number.isFinite(oldMs) && oldMs > nowMs ? oldMs : nowMs;
+    newEtcMs = baseMs + minutes * 60_000;
+  }
+  if (newEtcMs - nowMs > MAX_ETC_AHEAD_MS) throw new Error('The new ETC can be at most 48 hours from now.');
+  const newEtc = new Date(newEtcMs).toISOString();
+
+  // Undo the automatic Reassign to Yard when the truck already left (detached) and nobody was assigned yet
+  let revertedTo: string | null = null;
+  if (RAMP_REASSIGN_STATUSES.has(statusUpper) && Boolean(job.trailer_detached) && !job.assigned_vehicle_id) {
+    const lastDetach = await db
+      .$queryRawUnsafe<Array<{ status: string }>>(
+        `SELECT status FROM logistics_drayage_status_logs
+          WHERE job_id = $1 AND tenant_id = $2
+            AND status IN ('TRAILER_DETACHED', 'REASSIGN_TRAILER_DETACHED', 'CONTAINER_DETACHED')
+          ORDER BY created_at DESC
+          LIMIT 1`,
+        args.jobId,
+        args.tenantId,
+      )
+      .catch(() => []);
+    revertedTo = String(lastDetach[0]?.status || 'TRAILER_DETACHED').toUpperCase();
+  }
 
   await db.$executeRawUnsafe(
     `UPDATE logistics_drayage_jobs
         SET etc_time = $3::timestamptz,
             etc_alert_status = 'NEW',
+            status = COALESCE($4, status),
+            placement_location = CASE WHEN $4::text IS NOT NULL THEN 'RAMP' ELSE placement_location END,
             updated_at = NOW()
       WHERE id = $1 AND tenant_id = $2`,
     args.jobId,
     args.tenantId,
     newEtc,
+    revertedTo,
   );
 
+  const fmt = (iso: string) =>
+    new Date(iso).toLocaleString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+      timeZone: 'Asia/Dubai',
+    });
+  const change = args.newEtcTime
+    ? 'set'
+    : `extended by +${Math.round(Number(args.minutesToAdd ?? 60))}m`;
+  const notes = [
+    `Offloading ETC ${change}: ${oldEtcIso ? fmt(oldEtcIso) : 'none'} → ${fmt(newEtc)} (Dubai)`,
+    revertedTo ? `${status} undone; back to ${revertedTo.replace(/_/g, ' ')} at the ramp` : '',
+    args.reason?.trim() ? `Reason: ${args.reason.trim()}` : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
   await db.$executeRawUnsafe(
     `INSERT INTO logistics_drayage_status_logs (id, tenant_id, job_id, job_code, status, notes, actor)
      VALUES ($1, $2, $3, $4, 'ETC_EXTENDED', $5, $6)`,
     `log-${crypto.randomUUID().slice(0, 12)}`,
     args.tenantId,
     args.jobId,
-    String(job.job_code),
-    `Offloading ETC extended by +${args.minutesToAdd}m to ${new Date(newEtc).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai' })}${args.reason ? ` (${args.reason})` : ''}`,
+    jobCode,
+    notes,
     args.actor || 'Dispatch Console',
   );
 
-  return { ok: true, etcTime: newEtc };
+  return { ok: true, etcTime: newEtc, previousEtcTime: oldEtcIso, status: revertedTo ?? status, revertedTo };
 }
 
 export async function checkAndAutoActivateExpiredEtcJobs(
