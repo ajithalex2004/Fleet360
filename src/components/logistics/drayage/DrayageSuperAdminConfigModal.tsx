@@ -1021,6 +1021,50 @@ export function DrayageSuperAdminConfigModal({
               <span style={{ fontSize: '0.74rem', color: '#475569' }}>minutes after ETC</span>
             </div>
           </div>
+
+          {/* Section 7: Smart Analysis chain length */}
+          <div
+            style={{
+              padding: '1rem 1.1rem',
+              borderRadius: '12px',
+              background: '#f8fafc',
+              border: '1px solid #e2e8f0',
+            }}
+          >
+            <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#0f172a', marginBottom: '0.3rem' }}>
+              7. Smart Analysis: Chain Length
+            </div>
+            <div style={{ fontSize: '0.74rem', color: '#475569', marginBottom: '0.6rem' }}>
+              <b>2 legs</b> proposes only an L2 empty return followed by an L1 on the same truck. <b>3 legs</b> may
+              also add a second L2 from the L1&apos;s warehouse (3-Leg Daisy-Chain).
+            </div>
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
+              {[2, 3].map((legs) => {
+                const active = (draft.smartAnalysisMaxLegs ?? 3) === legs;
+                return (
+                  <button
+                    key={legs}
+                    type="button"
+                    data-testid={`cfg-smart-legs-${legs}`}
+                    onClick={() => setDraft((prev) => ({ ...prev, smartAnalysisMaxLegs: legs }))}
+                    style={{
+                      flex: 1,
+                      padding: '7px 10px',
+                      borderRadius: '8px',
+                      fontSize: '0.74rem',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                      background: active ? '#0f172a' : '#ffffff',
+                      color: active ? '#ffffff' : '#334155',
+                      border: active ? '1px solid #0f172a' : '1px solid #cbd5e1',
+                    }}
+                  >
+                    {legs === 2 ? '2 Legs (L2 + L1 only)' : '3 Legs (allow Daisy-Chain)'}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
         {/* Footer */}

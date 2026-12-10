@@ -372,6 +372,8 @@ export interface DrayageAutomationConfig {
   driverJobRejectEnabled: boolean;
   /** Remain Coupled: minutes after the ETC before dispatch is alerted that a truck is still coupled at the ramp. */
   coupledAlertGraceMinutes: number;
+  /** Smart Analysis: longest chain it may propose. 2 = L2 + L1 only; 3 also allows the 3-Leg Daisy-Chain. */
+  smartAnalysisMaxLegs: number;
   updatedAt?: string;
   updatedBy?: string;
 }
@@ -390,6 +392,7 @@ export const DEFAULT_DRAYAGE_AUTOMATION_CONFIG: DrayageAutomationConfig = {
   criticalRiskWindowHours: 24,
   driverJobRejectEnabled: false,
   coupledAlertGraceMinutes: 30,
+  smartAnalysisMaxLegs: 3,
 };
 
 export interface StreetTurnMatch {
@@ -7099,6 +7102,11 @@ export function computeHaversineKm(lat1: number, lon1: number, lat2: number, lon
   return R * c;
 }
 
+/** Smart Analysis chain length: 2 (L2 + L1 only) or 3 (also the 3-Leg Daisy-Chain). Anything else → 3. */
+export function clampSmartAnalysisMaxLegs(value: unknown): number {
+  return Number(value) === 2 ? 2 : 3;
+}
+
 /** Coupled-truck alert grace: 5 minutes to 4 hours, whole minutes. */
 export function clampCoupledAlertGraceMinutes(value: unknown): number {
   const n = Math.round(Number(value));
@@ -7204,6 +7212,9 @@ export async function getTenantAutomationConfig(
     coupledAlertGraceMinutes: clampCoupledAlertGraceMinutes(
       parsed.coupledAlertGraceMinutes ?? DEFAULT_DRAYAGE_AUTOMATION_CONFIG.coupledAlertGraceMinutes,
     ),
+    smartAnalysisMaxLegs: clampSmartAnalysisMaxLegs(
+      parsed.smartAnalysisMaxLegs ?? DEFAULT_DRAYAGE_AUTOMATION_CONFIG.smartAnalysisMaxLegs,
+    ),
     updatedAt: logRows[0]?.created_at ? new Date(String(logRows[0].created_at)).toISOString() : undefined,
     updatedBy: logRows[0]?.actor ? String(logRows[0].actor) : undefined,
   };
@@ -7278,6 +7289,7 @@ export async function saveTenantAutomationConfig(
     coupledAlertGraceMinutes: clampCoupledAlertGraceMinutes(
       args.config.coupledAlertGraceMinutes ?? current.coupledAlertGraceMinutes,
     ),
+    smartAnalysisMaxLegs: clampSmartAnalysisMaxLegs(args.config.smartAnalysisMaxLegs ?? current.smartAnalysisMaxLegs),
     updatedAt: new Date().toISOString(),
     updatedBy: args.actor || 'Super Admin',
   };
@@ -9314,6 +9326,14 @@ export async function executeStreetTurnTriangulation(
 ) {
   await ensureDrayageSchema(db);
 
+  if (args.leg3JobId) {
+    const cfg = await getTenantAutomationConfig(db, args.tenantId);
+    if (cfg.smartAnalysisMaxLegs < 3) {
+      throw new Error(
+        'Your company allows only 2-leg chains (L2 + L1). Dispatch the L2 and L1 without the third leg.',
+      );
+    }
+  }
   const lookupIds = [args.l2JobId, args.exportJobId, ...(args.leg3JobId ? [args.leg3JobId] : [])];
   const rows = await db.$queryRawUnsafe<Array<Record<string, unknown>>>(
     `SELECT * FROM logistics_drayage_jobs WHERE id = ANY($1::text[]) AND tenant_id = $2`,

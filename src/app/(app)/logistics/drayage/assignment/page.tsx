@@ -1488,7 +1488,9 @@ export default function DrayageAssignmentPage() {
         let leg3HasBackhaul = false;
         let holdLeg3Recommended = false;
 
-        for (const j3 of l2Inbound) {
+        // Company setting: 2-leg only (L2 + L1) never proposes a 3rd leg
+        const allowThirdLeg = (automationConfig.smartAnalysisMaxLegs ?? 3) >= 3;
+        for (const j3 of allowThirdLeg ? l2Inbound : []) {
           if (j3.id === j2.id || j3.id === j1.id) continue;
           if (j3.jobPhase !== 'L2') continue;
           const zoneL3 = getWarehouseZone(j3.warehouseName, j3.warehouseId);
