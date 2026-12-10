@@ -958,6 +958,69 @@ export function DrayageSuperAdminConfigModal({
               </button>
             </div>
           </div>
+
+          {/* Section 6: Remain Coupled */}
+          <div
+            style={{
+              padding: '1rem 1.1rem',
+              borderRadius: '12px',
+              background: '#f8fafc',
+              border: '1px solid #e2e8f0',
+            }}
+          >
+            <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#0f172a', marginBottom: '0.3rem' }}>
+              6. Remain Coupled: Dispatcher Alert
+            </div>
+            <div style={{ fontSize: '0.74rem', color: '#475569', marginBottom: '0.6rem' }}>
+              When a driver keeps the trailer <b>coupled</b> at the ramp (live unload / load), the ETC no longer frees
+              the truck. Dispatch is alerted once the truck is still coupled this many minutes after the ETC
+              (5 to 240 minutes).
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              {[15, 30, 60].map((min) => (
+                <button
+                  key={min}
+                  type="button"
+                  onClick={() => setDraft((prev) => ({ ...prev, coupledAlertGraceMinutes: min }))}
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: '8px',
+                    fontSize: '0.74rem',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    background: draft.coupledAlertGraceMinutes === min ? '#0f766e' : '#f1f5f9',
+                    color: draft.coupledAlertGraceMinutes === min ? '#ffffff' : '#0f172a',
+                    border: '1px solid #cbd5e1',
+                  }}
+                >
+                  ETC + {min} min
+                </button>
+              ))}
+              <input
+                type="number"
+                min={5}
+                max={240}
+                data-testid="cfg-coupled-alert-grace"
+                value={draft.coupledAlertGraceMinutes ?? 30}
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    coupledAlertGraceMinutes: Math.max(5, Math.min(240, Number(e.target.value) || 30)),
+                  }))
+                }
+                style={{
+                  width: '80px',
+                  padding: '6px 8px',
+                  borderRadius: '8px',
+                  border: '1px solid #cbd5e1',
+                  fontSize: '0.76rem',
+                  fontWeight: 800,
+                  color: '#0f172a',
+                }}
+              />
+              <span style={{ fontSize: '0.74rem', color: '#475569' }}>minutes after ETC</span>
+            </div>
+          </div>
         </div>
 
         {/* Footer */}

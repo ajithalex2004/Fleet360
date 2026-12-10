@@ -235,6 +235,10 @@ export interface DrayageJob {
   assignedTrailerPlate: string | null;
   placementLocation: 'RAMP' | 'YARD' | null;
   trailerDetached: boolean;
+  /** Remain Coupled: the truck stays coupled to the container at the customer (live unload / load). */
+  remainCoupled?: boolean;
+  coupledAt?: string | null;
+  unloadCompleteAt?: string | null;
   l2Activated: boolean;
   etcTime: string | null;
   etcAlertStatus: string;
@@ -360,6 +364,8 @@ export interface DrayageAutomationConfig {
   criticalRiskWindowHours: number;
   /** Driver app: show a working "Reject" next to "Accept" on newly assigned jobs. Off by default. */
   driverJobRejectEnabled: boolean;
+  /** Remain Coupled: minutes after the ETC before dispatch is alerted that a truck is still coupled at the ramp. */
+  coupledAlertGraceMinutes: number;
   updatedAt?: string;
   updatedBy?: string;
 }
@@ -377,6 +383,7 @@ export const DEFAULT_DRAYAGE_AUTOMATION_CONFIG: DrayageAutomationConfig = {
   bogieMaxPayloadKg: 36000,
   criticalRiskWindowHours: 24,
   driverJobRejectEnabled: false,
+  coupledAlertGraceMinutes: 30,
 };
 
 export interface StreetTurnMatch {
@@ -504,6 +511,61 @@ export function isDrayageReassignStatus(status?: string | null): boolean {
   return DIRECTIONAL_REASSIGN_STATUS_UPPER_SET.has(s);
 }
 
+// =============================================================================
+// REMAIN COUPLED: the driver keeps the truck and chassis coupled to the container at the customer
+// (live unload / load) instead of detaching. The truck stays on the job, the ETC timer never frees it,
+// and the job leaves the customer with the same truck: Return to Port (becomes the L2), or a shunt.
+// =============================================================================
+
+/** Driver action: keep the trailer coupled at the current placement (status is unchanged, flag is set). */
+export const DRAYAGE_REMAIN_COUPLED = 'REMAIN_COUPLED';
+/** Coupled at the ramp and the customer has finished unloading (import) / loading (export). */
+export const DRAYAGE_UNLOAD_LOAD_COMPLETE = 'UNLOAD_LOAD_COMPLETE';
+/** Same driver moves the coupled container ramp → yard (reason recorded). */
+export const DRAYAGE_SHUNTING_TO_YARD = 'SHUNTING_TO_YARD';
+/** Same driver moves the coupled container yard → ramp. */
+export const DRAYAGE_SHUNTING_TO_RAMP = 'SHUNTING_TO_RAMP';
+/** Driver action: take the coupled container straight back to the port; the job becomes the L2 on the same truck. */
+export const DRAYAGE_RETURN_TO_PORT = 'RETURN_TO_PORT';
+
+/** Default grace after the ETC before dispatch is alerted about a truck still coupled at the ramp. */
+export const DEFAULT_COUPLED_ALERT_GRACE_MINUTES = 30;
+
+const COUPLED_PLACEMENT_STATUSES = new Set([
+  'PLACED_AT_RAMP',
+  'PLACED_AT_YARD',
+  'REASSIGN_PLACED_AT_RAMP',
+  'REASSIGN_PLACED_AT_YARD',
+]);
+const COUPLED_MOVEMENT_STATUSES = new Set([
+  DRAYAGE_UNLOAD_LOAD_COMPLETE,
+  DRAYAGE_SHUNTING_TO_YARD,
+  DRAYAGE_SHUNTING_TO_RAMP,
+]);
+
+/**
+ * Is the truck still coupled to this container at the customer? True while the Remain Coupled flag is on
+ * at a placement, and during the coupled-only steps (Unloading/Loading Complete, Shunting to Yard/Ramp).
+ */
+export function isDrayageJobCoupled(job: {
+  status?: string | null;
+  remainCoupled?: boolean | null;
+  remain_coupled?: unknown;
+  trailerDetached?: boolean | null;
+  trailer_detached?: unknown;
+}): boolean {
+  const s = String(job.status || '').trim().toUpperCase();
+  if (COUPLED_MOVEMENT_STATUSES.has(s)) return true;
+  const flag = Boolean(job.remainCoupled ?? job.remain_coupled);
+  const detached = Boolean(job.trailerDetached ?? job.trailer_detached);
+  return flag && !detached && COUPLED_PLACEMENT_STATUSES.has(s);
+}
+
+/** Return to Port label for a coupled L1: an import goes back empty, an export goes back full. */
+export function resolveCoupledReturnLabel(shipmentType?: string | null): 'Return Empty to Port' | 'Return FCL to Port' {
+  return String(shipmentType || 'IMPORT').trim().toUpperCase() === 'EXPORT' ? 'Return FCL to Port' : 'Return Empty to Port';
+}
+
 /**
  * Resolves the directional Reassign status label based on origin placement (Ramp vs Yard)
  * and shipmentType (IMPORT vs EXPORT):
@@ -542,6 +604,7 @@ export function evaluateDispatcherJobReassignState(
     shipmentType?: 'IMPORT' | 'EXPORT' | string | null;
     placementLocation?: 'RAMP' | 'YARD' | string | null;
     trailerDetached?: boolean;
+    remainCoupled?: boolean;
     etcTime?: string | null;
     etcAlertStatus?: string | null;
   },
@@ -564,6 +627,19 @@ export function evaluateDispatcherJobReassignState(
     alertUpper === 'T15_WARNING' ||
     alertUpper === 'EXPIRED' ||
     (minsLeft !== null && minsLeft <= 15);
+
+  // Remain Coupled: the job's own truck is still on the container, so there is nothing to reassign.
+  if (isDrayageJobCoupled(job)) {
+    return {
+      canReassign: false,
+      isWaitingForFirstRampAlert: false,
+      reassignLabel: null,
+      displayStatus: rawStatus,
+      originLocation: locUpper === 'YARD' ? 'YARD' : locUpper === 'RAMP' ? 'RAMP' : null,
+      firstAlertReached,
+      minsLeft,
+    };
+  }
 
   if (s === 'MT_REASSIGN TO YARD' || s === 'MT_REASSIGN_TO_YARD') {
     return {
@@ -782,6 +858,10 @@ const MAJOR_OPERATIONAL_MILESTONE_STATUSES = new Set([
   'PLACED_AT_YARD',
   'REASSIGN_PLACED_AT_RAMP',
   'REASSIGN_PLACED_AT_YARD',
+  'REMAIN_COUPLED',
+  'UNLOAD_LOAD_COMPLETE',
+  'SHUNTING_TO_YARD',
+  'SHUNTING_TO_RAMP',
   'EPOD_SIGNED',
   'TRAILER_DETACHED',
   'CONTAINER_DETACHED',
@@ -1116,7 +1196,8 @@ export interface DrayageAlertItem {
     | 'DETACHED_TRAILER'
     | 'PORT_TOKEN_PENDING'
     | 'REASSIGN_ETC_T15'
-    | 'REASSIGN_ETC_EXPIRED';
+    | 'REASSIGN_ETC_EXPIRED'
+    | 'COUPLED_TRUCK_OVERDUE';
   severity: 'URGENT' | 'CRITICAL' | 'WARNING';
   title: string;
   message: string;
@@ -2109,6 +2190,9 @@ export async function getDrayageWorkspaceData(db: DrayageDbClient, tenantId: str
     assignedTrailerPlate: r.assigned_trailer_plate ? String(r.assigned_trailer_plate) : null,
     placementLocation: r.placement_location ? (String(r.placement_location) as 'RAMP' | 'YARD') : null,
     trailerDetached: Boolean(r.trailer_detached),
+    remainCoupled: Boolean(r.remain_coupled),
+    coupledAt: r.coupled_at ? new Date(String(r.coupled_at)).toISOString() : null,
+    unloadCompleteAt: r.unload_complete_at ? new Date(String(r.unload_complete_at)).toISOString() : null,
     l2Activated: Boolean(r.l2_activated),
     etcTime: r.etc_time ? new Date(String(r.etc_time)).toISOString() : null,
     etcAlertStatus: r.etc_alert_status ? String(r.etc_alert_status) : 'NEW',
@@ -3058,13 +3142,14 @@ export async function getDrayageWorkspaceData(db: DrayageDbClient, tenantId: str
       if (isNaN(etcMs)) continue;
       const minsLeft = Math.ceil((etcMs - nowMs) / 60000);
 
+      // A truck that remains coupled stays on the job: the ETC never moves it to Reassign or clears it.
       const isRampStatusEligibleForReassign = [
         'PLACED_AT_RAMP',
         'REASSIGN_PLACED_AT_RAMP',
         'TRAILER_DETACHED',
         'CONTAINER_DETACHED',
         'REASSIGN_TRAILER_DETACHED',
-      ].includes(st) && locUpper !== 'YARD';
+      ].includes(st) && locUpper !== 'YARD' && !isDrayageJobCoupled(j);
 
       const isDetachedAtRamp =
         isRampStatusEligibleForReassign &&
@@ -3695,6 +3780,37 @@ export async function getDrayageWorkspaceData(db: DrayageDbClient, tenantId: str
       !isExpired &&
       ((minsRemaining !== null && minsRemaining > 0 && minsRemaining <= 15) ||
         String(j.etcAlertStatus || '').toUpperCase() === 'T15_WARNING');
+
+    if (j.jobPhase === 'L1' && !j.l2Activated && st !== 'COMPLETED' && isDrayageJobCoupled(j)) {
+      // Remain Coupled: no Reassign alerts (the truck is still on the job). Dispatch is alerted once a
+      // coupled ramp job runs past its ETC + the company's grace minutes.
+      const graceMin = clampCoupledAlertGraceMinutes(
+        automationConfig.coupledAlertGraceMinutes ?? DEFAULT_COUPLED_ALERT_GRACE_MINUTES,
+      );
+      const atRamp = st === 'PLACED_AT_RAMP' || st === 'REASSIGN_PLACED_AT_RAMP';
+      if (atRamp && minsRemaining !== null && minsRemaining <= -graceMin) {
+        const key = `coupled-over-${j.id}`;
+        const overBy = Math.abs(minsRemaining);
+        alerts.push({
+          id: key,
+          tenantId,
+          type: 'COUPLED_TRUCK_OVERDUE',
+          severity: 'CRITICAL',
+          title: `🔗 Truck still coupled ${overBy} min past ETC — ${j.jobCode} (${j.containerNumber})`,
+          message: `${j.assignedVehiclePlate ?? 'The truck'} (${j.assignedDriverName ?? 'driver'}) remains coupled at ${j.warehouseName} (RAMP), ${overBy} min past the ETC. ${j.shipmentType === 'EXPORT' ? 'Loading' : 'Unloading'} is not marked complete yet: check with the customer or the driver.`,
+          terminalName: j.terminalName,
+          containerId: j.containerId,
+          containerNumber: j.containerNumber,
+          jobId: j.id,
+          jobCode: j.jobCode,
+          driverName: j.assignedDriverName,
+          driverPhone: null,
+          acknowledged: ackSet.has(key),
+          createdAt: j.updatedAt,
+        });
+      }
+      continue;
+    }
 
     if (j.jobPhase === 'L1' && !j.l2Activated && st !== 'COMPLETED') {
       const actionLabel = reassignEval.reassignLabel || resolveDirectionalReassignStatus({
@@ -5075,6 +5191,10 @@ export function getDrayageOperationalStageIndex(
   if (['PLACED_AT_RAMP', 'REASSIGN_PLACED_AT_RAMP', 'PLACED_AT_YARD', 'REASSIGN_PLACED_AT_YARD'].includes(s)) {
     return trailerDetached ? DRAYAGE_L1_STAGE.DONE : DRAYAGE_L1_STAGE.PLACED;
   }
+  // Remain Coupled steps happen at the customer, after the placement
+  if (COUPLED_MOVEMENT_STATUSES.has(s)) {
+    return DRAYAGE_L1_STAGE.PLACED;
+  }
   if (['IN_TRANSIT', 'EN_ROUTE_WAREHOUSE', 'EN_ROUTE_TERMINAL', 'EMPTY_AT_PORT'].includes(s)) {
     return DRAYAGE_L1_STAGE.EN_ROUTE_WAREHOUSE;
   }
@@ -5102,23 +5222,329 @@ export function toDrayageCustomerMilestoneStage(l1Stage: number): number {
   return l1Stage <= DRAYAGE_L1_STAGE.ACCEPTED ? l1Stage : l1Stage - 1;
 }
 
+type DrayageStatusUpdateArgs = {
+  tenantId: string;
+  jobId: string;
+  status: string;
+  placementLocation?: 'RAMP' | 'YARD' | null;
+  detachTrailer?: boolean;
+  etcTime?: string | null;
+  notes?: string;
+  actor?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  location?: string | null;
+  operatorOverride?: boolean;
+};
+
+type DrayageStatusUpdateResult = {
+  ok: true;
+  status: string;
+  etcTime: string | null;
+  l2JobId?: string;
+  l2JobCode?: string;
+};
+
+const REMAIN_COUPLED_ACTIONS = new Set([
+  DRAYAGE_REMAIN_COUPLED,
+  DRAYAGE_UNLOAD_LOAD_COMPLETE,
+  DRAYAGE_SHUNTING_TO_YARD,
+  DRAYAGE_SHUNTING_TO_RAMP,
+  DRAYAGE_RETURN_TO_PORT,
+]);
+
+/** Minutes the truck has been coupled at the customer (null when the coupling time is unknown). */
+function minutesCoupledSince(coupledAt: unknown, now: Date = new Date()): number | null {
+  if (!coupledAt) return null;
+  const t = new Date(String(coupledAt)).getTime();
+  if (!Number.isFinite(t)) return null;
+  return Math.max(0, Math.round((now.getTime() - t) / 60000));
+}
+
+async function logDrayageStatus(
+  db: DrayageDbClient,
+  args: { tenantId: string; jobId: string; jobCode: string; status: string; notes: string; actor: string },
+) {
+  await db.$executeRawUnsafe(
+    `INSERT INTO logistics_drayage_status_logs (id, tenant_id, job_id, job_code, status, notes, actor)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    `log-${crypto.randomUUID().slice(0, 12)}`,
+    args.tenantId,
+    args.jobId,
+    args.jobCode,
+    args.status,
+    args.notes,
+    args.actor,
+  );
+}
+
+/**
+ * Remain Coupled actions on an L1 at the customer. Returns null for any other status, which then goes
+ * through the regular state machine. Rules (L1 → L2 Workflow with Remain Coupled):
+ * - REMAIN_COUPLED: at a placement (Placed @ Ramp / Yard, first or shunted), instead of Trailer Detached.
+ *   The status stays; the flag keeps the truck, driver and chassis on the job and the ETC never frees them.
+ * - UNLOAD_LOAD_COMPLETE: coupled at the ramp and the customer is done. Waiting time is recorded.
+ * - SHUNTING_TO_YARD (Move to Yard): after Unloading/Loading Complete, same driver, a reason is required.
+ * - SHUNTING_TO_RAMP (Move to Ramp): coupled at the first yard placement, same driver.
+ * - RETURN_TO_PORT: after Unloading/Loading Complete, or coupled at the second yard placement. The job
+ *   becomes the L2 on the same truck, already at Container Picked.
+ */
+async function applyRemainCoupledAction(
+  db: DrayageDbClient,
+  args: DrayageStatusUpdateArgs,
+  job: Record<string, unknown>,
+): Promise<DrayageStatusUpdateResult | null> {
+  const action = String(args.status || '').trim().toUpperCase();
+  if (!REMAIN_COUPLED_ACTIONS.has(action)) return null;
+
+  const jobCode = String(job.job_code || '');
+  const isL2 =
+    String(job.job_phase || '').toUpperCase() === 'L2' || jobCode.toUpperCase().includes('-L2');
+  if (isL2) {
+    throw new Error(`${jobCode}: Remain Coupled steps only apply to the L1 delivery to the customer.`);
+  }
+  const current = String(job.status || '').trim().toUpperCase();
+  const coupled = isDrayageJobCoupled(job);
+  const isExport = String(job.shipment_type || 'IMPORT').toUpperCase() === 'EXPORT';
+  const work = isExport ? 'loading' : 'unloading';
+  const actor = args.actor || 'Dispatch Console';
+  const etcTime = job.etc_time ? new Date(String(job.etc_time)).toISOString() : null;
+  const reason = String(args.notes || '').trim();
+
+  if (action === DRAYAGE_REMAIN_COUPLED) {
+    if (!COUPLED_PLACEMENT_STATUSES.has(current)) {
+      throw new Error(`${jobCode} can only remain coupled when it has just been placed at the ramp or yard (now ${current}).`);
+    }
+    if (Boolean(job.trailer_detached)) {
+      throw new Error(`${jobCode}: the trailer is already detached, so it can't remain coupled.`);
+    }
+    if (coupled) return { ok: true, status: current, etcTime };
+    const atYard = current === 'PLACED_AT_YARD' || current === 'REASSIGN_PLACED_AT_YARD';
+    await db.$executeRawUnsafe(
+      `UPDATE logistics_drayage_jobs
+          SET remain_coupled = TRUE,
+              coupled_at = NOW(),
+              trailer_detached = FALSE,
+              updated_at = NOW()
+        WHERE id = $1 AND tenant_id = $2`,
+      args.jobId,
+      args.tenantId,
+    );
+    if (job.assigned_trailer_id) {
+      await db.$executeRawUnsafe(
+        `UPDATE logistics_drayage_trailers
+            SET master_status = 'IN_USE',
+                operational_status = $3,
+                updated_at = NOW()
+          WHERE id = $1 AND tenant_id = $2`,
+        String(job.assigned_trailer_id),
+        args.tenantId,
+        atYard ? 'COUPLED_AT_YARD' : 'COUPLED_AT_RAMP',
+      );
+    }
+    await logDrayageStatus(db, {
+      tenantId: args.tenantId,
+      jobId: args.jobId,
+      jobCode,
+      status: DRAYAGE_REMAIN_COUPLED,
+      notes: [
+        atYard
+          ? 'Trailer remains coupled at the yard: truck, driver and chassis stay on this job'
+          : `Trailer remains coupled at the ramp (live ${work}): truck, driver and chassis stay on this job`,
+        reason,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      actor,
+    });
+    return { ok: true, status: current, etcTime };
+  }
+
+  if (action === DRAYAGE_UNLOAD_LOAD_COMPLETE) {
+    if (!coupled || !['PLACED_AT_RAMP', 'REASSIGN_PLACED_AT_RAMP'].includes(current)) {
+      throw new Error(`${jobCode}: ${isExport ? 'Loading' : 'Unloading'} Complete is only for a container that remains coupled at the ramp.`);
+    }
+    const waited = minutesCoupledSince(job.coupled_at);
+    await db.$executeRawUnsafe(
+      `UPDATE logistics_drayage_jobs
+          SET status = $3,
+              placement_location = 'RAMP',
+              unload_complete_at = NOW(),
+              updated_at = NOW()
+        WHERE id = $1 AND tenant_id = $2`,
+      args.jobId,
+      args.tenantId,
+      DRAYAGE_UNLOAD_LOAD_COMPLETE,
+    );
+    await logDrayageStatus(db, {
+      tenantId: args.tenantId,
+      jobId: args.jobId,
+      jobCode,
+      status: DRAYAGE_UNLOAD_LOAD_COMPLETE,
+      notes: [
+        `${isExport ? 'Loading' : 'Unloading'} complete while coupled${waited !== null ? ` (waited ${waited} min at the ramp)` : ''}; awaiting return`,
+        reason,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      actor,
+    });
+    return { ok: true, status: DRAYAGE_UNLOAD_LOAD_COMPLETE, etcTime };
+  }
+
+  if (action === DRAYAGE_SHUNTING_TO_YARD) {
+    if (current !== DRAYAGE_UNLOAD_LOAD_COMPLETE) {
+      throw new Error(`${jobCode}: Move to Yard is only available after ${isExport ? 'Loading' : 'Unloading'} Complete.`);
+    }
+    if (!reason) {
+      throw new Error('Give a reason for moving the container to the yard instead of returning it to the port.');
+    }
+    await db.$executeRawUnsafe(
+      `UPDATE logistics_drayage_jobs
+          SET status = $3,
+              placement_location = 'RAMP',
+              updated_at = NOW()
+        WHERE id = $1 AND tenant_id = $2`,
+      args.jobId,
+      args.tenantId,
+      DRAYAGE_SHUNTING_TO_YARD,
+    );
+    await logDrayageStatus(db, {
+      tenantId: args.tenantId,
+      jobId: args.jobId,
+      jobCode,
+      status: DRAYAGE_SHUNTING_TO_YARD,
+      notes: `Move to Yard by the same driver (no reassign) · Reason: ${reason}`,
+      actor,
+    });
+    return { ok: true, status: DRAYAGE_SHUNTING_TO_YARD, etcTime };
+  }
+
+  if (action === DRAYAGE_SHUNTING_TO_RAMP) {
+    if (!coupled || current !== 'PLACED_AT_YARD') {
+      throw new Error(`${jobCode}: Move to Ramp is only for a container that remains coupled at the yard.`);
+    }
+    await db.$executeRawUnsafe(
+      `UPDATE logistics_drayage_jobs
+          SET status = $3,
+              placement_location = 'YARD',
+              updated_at = NOW()
+        WHERE id = $1 AND tenant_id = $2`,
+      args.jobId,
+      args.tenantId,
+      DRAYAGE_SHUNTING_TO_RAMP,
+    );
+    await logDrayageStatus(db, {
+      tenantId: args.tenantId,
+      jobId: args.jobId,
+      jobCode,
+      status: DRAYAGE_SHUNTING_TO_RAMP,
+      notes: ['Move to Ramp by the same driver (no reassign)', reason].filter(Boolean).join(' · '),
+      actor,
+    });
+    return { ok: true, status: DRAYAGE_SHUNTING_TO_RAMP, etcTime };
+  }
+
+  // RETURN_TO_PORT
+  const res = await returnCoupledJobToPort(db, { tenantId: args.tenantId, l1JobId: args.jobId, actor });
+  return { ok: true, status: 'COMPLETED', etcTime, l2JobId: res.l2JobId, l2JobCode: res.l2JobCode };
+}
+
+/** Can this coupled L1 go straight back to the port on its own truck (rows 13 and 27)? */
+export function canReturnCoupledJobToPort(job: {
+  jobPhase?: string | null;
+  status?: string | null;
+  remainCoupled?: boolean | null;
+  trailerDetached?: boolean | null;
+  l2Activated?: boolean | null;
+}): boolean {
+  if (String(job.jobPhase || '').toUpperCase() !== 'L1' || job.l2Activated) return false;
+  const st = String(job.status || '').trim().toUpperCase();
+  if (st === DRAYAGE_UNLOAD_LOAD_COMPLETE) return true;
+  return st === 'REASSIGN_PLACED_AT_YARD' && isDrayageJobCoupled(job);
+}
+
+/**
+ * Remain Coupled → Return Empty / FCL to Port: Merge → Port on the job's own truck, driver and chassis.
+ * The L1 closes, the L2 is created and assigned to the same truck, and starts at Container Picked because
+ * the container is already on the chassis (no separate pickup at the ramp).
+ */
+export async function returnCoupledJobToPort(
+  db: DrayageDbClient,
+  args: { tenantId: string; l1JobId: string; actor?: string },
+) {
+  await ensureDrayageSchema(db);
+  const rows = await db.$queryRawUnsafe<Array<Record<string, unknown>>>(
+    `SELECT * FROM logistics_drayage_jobs WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+    args.l1JobId,
+    args.tenantId,
+  );
+  const l1 = rows[0];
+  if (!l1) throw new Error('Drayage job not found');
+  const l1Code = String(l1.job_code || '');
+  if (
+    !canReturnCoupledJobToPort({
+      jobPhase: l1.job_phase ? String(l1.job_phase) : null,
+      status: l1.status ? String(l1.status) : null,
+      remainCoupled: Boolean(l1.remain_coupled),
+      trailerDetached: Boolean(l1.trailer_detached),
+      l2Activated: Boolean(l1.l2_activated),
+    })
+  ) {
+    throw new Error(
+      `${l1Code} can't return to the port yet: it must be coupled and ${
+        String(l1.shipment_type || '').toUpperCase() === 'EXPORT' ? 'loading' : 'unloading'
+      } must be complete (or it must remain coupled at the yard).`,
+    );
+  }
+  if (!l1.assigned_vehicle_id || !l1.assigned_driver_id || !l1.assigned_trailer_id) {
+    throw new Error(`${l1Code} has no truck, driver or chassis on it, so it can't return to the port on the same truck.`);
+  }
+  const actor = args.actor || 'Driver App';
+  const merged = await mergeReassignIntoL2(db, {
+    tenantId: args.tenantId,
+    l1JobId: args.l1JobId,
+    vehicleId: String(l1.assigned_vehicle_id),
+    vehiclePlate: String(l1.assigned_vehicle_plate || ''),
+    driverId: String(l1.assigned_driver_id),
+    driverName: String(l1.assigned_driver_name || ''),
+    trailerId: String(l1.assigned_trailer_id),
+    trailerPlate: String(l1.assigned_trailer_plate || ''),
+    actor,
+    coupledReturn: true,
+  });
+
+  // The container is already on this truck's chassis: the L2 starts at Container Picked.
+  await db.$executeRawUnsafe(
+    `UPDATE logistics_drayage_jobs
+        SET status = 'CONTAINER_PICKED',
+            trailer_detached = FALSE,
+            updated_at = NOW()
+      WHERE id = $1 AND tenant_id = $2`,
+    merged.l2JobId,
+    args.tenantId,
+  );
+  await db.$executeRawUnsafe(
+    `UPDATE logistics_drayage_jobs SET remain_coupled = FALSE, updated_at = NOW() WHERE id = $1 AND tenant_id = $2`,
+    args.l1JobId,
+    args.tenantId,
+  );
+  const label = resolveCoupledReturnLabel(l1.shipment_type ? String(l1.shipment_type) : null);
+  await logDrayageStatus(db, {
+    tenantId: args.tenantId,
+    jobId: merged.l2JobId,
+    jobCode: merged.l2JobCode,
+    status: 'CONTAINER_PICKED',
+    notes: `${label} from ${l1Code} (Remain Coupled): container already on the truck, no separate pickup`,
+    actor,
+  });
+  return { ok: true as const, l1JobCode: l1Code, l2JobId: merged.l2JobId, l2JobCode: merged.l2JobCode };
+}
+
 export async function updateDrayageJobExecutionStatus(
   db: DrayageDbClient,
-  args: {
-    tenantId: string;
-    jobId: string;
-    status: string;
-    placementLocation?: 'RAMP' | 'YARD' | null;
-    detachTrailer?: boolean;
-    etcTime?: string | null;
-    notes?: string;
-    actor?: string;
-    latitude?: number | null;
-    longitude?: number | null;
-    location?: string | null;
-    operatorOverride?: boolean;
-  },
-) {
+  args: DrayageStatusUpdateArgs,
+): Promise<DrayageStatusUpdateResult> {
   await ensureDrayageSchema(db);
   const jobRows = await db.$queryRawUnsafe<Array<Record<string, unknown>>>(
     `SELECT * FROM logistics_drayage_jobs WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
@@ -5147,7 +5573,8 @@ export async function updateDrayageJobExecutionStatus(
             'RE-ASSIGNED', 'ASSIGNED', 'L2_ACTIVATED', 'ETC_EXTENDED',
             'GPS_BREADCRUMB', 'EPOD_SIGNED', 'POD_SIGNED', 'EPOD_CAPTURED',
             'POD_SIGNED / EPOD_CAPTURED', 'RETURN_TERMINAL_CHANGED', 'JOB_EDITED',
-            'DRIVER_EXPENSE_RECEIPT'
+            'DRIVER_EXPENSE_RECEIPT', 'REMAIN_COUPLED', 'UNLOAD_LOAD_COMPLETE',
+            'SHUNTING_TO_YARD', 'SHUNTING_TO_RAMP', 'COUPLED_TRUCK_OVERDUE'
           )
         ORDER BY created_at DESC
         LIMIT 1`,
@@ -5156,6 +5583,12 @@ export async function updateDrayageJobExecutionStatus(
     )
     .catch(() => []);
   const prevOriginStatus = String(prevOriginRows[0]?.status || currentStatusUpper).toUpperCase();
+
+  // Remain Coupled actions (Remain Coupled, Unloading/Loading Complete, Move to Yard/Ramp, Return to Port)
+  // have their own rules and never go through the detach / ETC reassign state machine below.
+  const coupledResult = await applyRemainCoupledAction(db, args, job);
+  if (coupledResult) return coupledResult;
+  const wasCoupled = isDrayageJobCoupled(job);
 
   const isReassignTransition =
     isDrayageReassignStatus(currentStatusUpper) ||
@@ -5327,9 +5760,12 @@ export async function updateDrayageJobExecutionStatus(
     } else {
       effectiveEtcAlertStatus = 'NEW';
     }
+    // A truck that remains coupled is never freed by the ETC: dispatch gets the coupled-truck alert instead.
+    const staysCoupled = wasCoupled && !detached;
     if (
       String(job.job_phase || 'L1') === 'L1' &&
       isRampPlacement &&
+      !staysCoupled &&
       minsLeft <= 15 &&
       (detached || minsLeft <= 0)
     ) {
@@ -5426,6 +5862,17 @@ export async function updateDrayageJobExecutionStatus(
     effectiveEtcAlertStatus,
     isExitingInspectionStage,
   );
+
+  // Placing after a coupled shunt, detaching, or completing ends the coupling. Only touched when the job
+  // was coupled, so jobs keep updating on databases where the Remain Coupled migration isn't applied yet.
+  const keepsCoupling = wasCoupled && !detached && effectiveStatus === currentStatusUpper;
+  if ((wasCoupled || Boolean(job.remain_coupled)) && !keepsCoupling) {
+    await db.$executeRawUnsafe(
+      `UPDATE logistics_drayage_jobs SET remain_coupled = FALSE, updated_at = NOW() WHERE id = $1 AND tenant_id = $2`,
+      args.jobId,
+      args.tenantId,
+    );
+  }
 
   if (hasLiveCoords && job.assigned_vehicle_id) {
     const vId = String(job.assigned_vehicle_id);
@@ -6293,6 +6740,13 @@ export function computeHaversineKm(lat1: number, lon1: number, lat2: number, lon
   return R * c;
 }
 
+/** Coupled-truck alert grace: 5 minutes to 4 hours, whole minutes. */
+export function clampCoupledAlertGraceMinutes(value: unknown): number {
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n)) return DEFAULT_COUPLED_ALERT_GRACE_MINUTES;
+  return Math.min(240, Math.max(5, n));
+}
+
 export async function getTenantAutomationConfig(
   db: DrayageDbClient,
   tenantId: string,
@@ -6388,6 +6842,9 @@ export async function getTenantAutomationConfig(
       typeof parsed.driverJobRejectEnabled === 'boolean'
         ? parsed.driverJobRejectEnabled
         : DEFAULT_DRAYAGE_AUTOMATION_CONFIG.driverJobRejectEnabled,
+    coupledAlertGraceMinutes: clampCoupledAlertGraceMinutes(
+      parsed.coupledAlertGraceMinutes ?? DEFAULT_DRAYAGE_AUTOMATION_CONFIG.coupledAlertGraceMinutes,
+    ),
     updatedAt: logRows[0]?.created_at ? new Date(String(logRows[0].created_at)).toISOString() : undefined,
     updatedBy: logRows[0]?.actor ? String(logRows[0].actor) : undefined,
   };
@@ -6459,6 +6916,9 @@ export async function saveTenantAutomationConfig(
       typeof args.config.driverJobRejectEnabled === 'boolean'
         ? args.config.driverJobRejectEnabled
         : current.driverJobRejectEnabled,
+    coupledAlertGraceMinutes: clampCoupledAlertGraceMinutes(
+      args.config.coupledAlertGraceMinutes ?? current.coupledAlertGraceMinutes,
+    ),
     updatedAt: new Date().toISOString(),
     updatedBy: args.actor || 'Super Admin',
   };
@@ -7327,9 +7787,11 @@ export async function checkAndAutoActivateExpiredEtcJobs(
       placement_location: string | null;
       trailer_detached: boolean;
       etc_time: Date | null;
+      remain_coupled?: boolean | null;
     }>
   >(
-    `SELECT id, tenant_id, job_code, shipment_type, status, placement_location, trailer_detached, etc_time FROM logistics_drayage_jobs WHERE ${whereClause} LIMIT 25`,
+    // SELECT * so remain_coupled is read when the column exists (and simply absent before the migration)
+    `SELECT * FROM logistics_drayage_jobs WHERE ${whereClause} LIMIT 25`,
     ...params,
   );
 
@@ -7354,6 +7816,11 @@ export async function checkAndAutoActivateExpiredEtcJobs(
       const jobStatus = String(job.status || '').toUpperCase();
       const stage = getDrayageOperationalStageIndex(jobStatus, Boolean(job.trailer_detached));
       if (stage < DRAYAGE_L1_STAGE.PLACED) continue;
+      // Remain Coupled: the truck is still on the container, so the ETC never frees it (dispatch gets the
+      // coupled-truck alert on the dashboard instead).
+      if (isDrayageJobCoupled({ status: jobStatus, remain_coupled: job.remain_coupled, trailer_detached: job.trailer_detached })) {
+        continue;
+      }
 
       // 1. First Alert (<= 15m) or ETC Expiry on Ramp / Yard / Detached jobs transitions to directional Reassign status
       const isEtcAlertForReassign = [
@@ -10783,8 +11250,12 @@ export function isMergeableIntoL2(job: {
   status?: string | null;
   placementLocation?: string | null;
   l2Activated?: boolean | null;
+  remainCoupled?: boolean | null;
+  trailerDetached?: boolean | null;
 }): boolean {
   if (String(job.jobPhase || '').toUpperCase() !== 'L1' || job.l2Activated) return false;
+  // A coupled job leaves on its own truck (driver's Return to Port), never on another truck.
+  if (isDrayageJobCoupled(job)) return false;
   const st = String(job.status || '').trim().toUpperCase();
   if (MERGE_FROM_RAMP_STATUSES.has(st)) return true;
   return MERGE_MID_SHUNT_STATUSES.has(st) && String(job.placementLocation || '').toUpperCase() === 'RAMP';
@@ -11030,20 +11501,25 @@ export async function mergeReassignIntoL2(
     pcsSlotEnd?: string | null;
     nextL1JobId?: string | null;
     actor?: string;
+    /** Remain Coupled → Return to Port: the job's own truck takes it from the coupled ramp / second yard placement. */
+    coupledReturn?: boolean;
   },
 ) {
   await ensureDrayageSchema(db);
   const ctx = await loadMergeContext(db, args.tenantId, args.l1JobId, args.trailerId);
   const l1 = ctx.l1;
   const l1Code = String(l1.job_code);
-  if (
-    !isMergeableIntoL2({
-      jobPhase: l1.job_phase ? String(l1.job_phase) : null,
-      status: l1.status ? String(l1.status) : null,
-      placementLocation: l1.placement_location ? String(l1.placement_location) : null,
-      l2Activated: Boolean(l1.l2_activated),
-    })
-  ) {
+  const l1Flags = {
+    jobPhase: l1.job_phase ? String(l1.job_phase) : null,
+    status: l1.status ? String(l1.status) : null,
+    placementLocation: l1.placement_location ? String(l1.placement_location) : null,
+    l2Activated: Boolean(l1.l2_activated),
+    remainCoupled: Boolean(l1.remain_coupled),
+    trailerDetached: Boolean(l1.trailer_detached),
+  };
+  const fromCoupledYard =
+    Boolean(args.coupledReturn) && String(l1.status || '').toUpperCase() === 'REASSIGN_PLACED_AT_YARD';
+  if (args.coupledReturn ? !canReturnCoupledJobToPort(l1Flags) : !isMergeableIntoL2(l1Flags)) {
     throw new Error(
       `${l1Code} can't be merged: only an L1 whose container is still at the warehouse ramp (placed, or flagged for Reassign to Yard) can go straight to the port.`,
     );
@@ -11064,18 +11540,21 @@ export async function mergeReassignIntoL2(
   }
 
   const actor = args.actor || 'Dispatch Console';
-  // 1. Close the L1 at the ramp (no yard shunt)
+  // 1. Close the L1 at the ramp (no yard shunt), or at the yard for a coupled second yard placement
   await db.$executeRawUnsafe(
     `UPDATE logistics_drayage_jobs
         SET status = 'READY_FOR_PICKUP',
-            placement_location = 'RAMP',
+            placement_location = $4,
             trailer_detached = TRUE,
             notes = COALESCE(notes || ' | ', '') || $3,
             updated_at = NOW()
       WHERE id = $1 AND tenant_id = $2`,
     args.l1JobId,
     args.tenantId,
-    `[MERGED_DIRECT_TO_PORT] Reassign-to-Yard shunt merged into the L2: container collected at the ramp and taken straight to ${ctx.returnTerminalName}`,
+    args.coupledReturn
+      ? `[MERGED_DIRECT_TO_PORT] Remain Coupled: container stayed on the truck and went straight from the ${fromCoupledYard ? 'yard' : 'ramp'} to ${ctx.returnTerminalName}`
+      : `[MERGED_DIRECT_TO_PORT] Reassign-to-Yard shunt merged into the L2: container collected at the ramp and taken straight to ${ctx.returnTerminalName}`,
+    fromCoupledYard ? 'YARD' : 'RAMP',
   );
 
   // 2. Create the L2 (also closes the L1 as COMPLETED / L2 activated)

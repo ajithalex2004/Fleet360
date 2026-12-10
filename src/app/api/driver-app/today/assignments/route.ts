@@ -110,6 +110,8 @@ type DrayageJobRow = {
   mercInspection?: boolean;
   boxcareInspection?: boolean;
   podRequired?: boolean;
+  /** Remain Coupled: truck stays coupled to the container at the customer. */
+  remainCoupled?: boolean | null;
   inspectionStatus?: string | null;
   doStatus?: string | null;
   warehouseId: string | null;
@@ -393,6 +395,8 @@ export async function GET(req: NextRequest) {
               assigned_trailer_plate AS "assignedTrailerPlate",
               placement_location AS "placementLocation",
               trailer_detached AS "trailerDetached",
+              -- read through to_jsonb so this query also works before the Remain Coupled migration
+              COALESCE((to_jsonb(logistics_drayage_jobs.*) ->> 'remain_coupled')::boolean, FALSE) AS "remainCoupled",
               etc_time AS "etcTime",
               etc_alert_status AS "etcAlertStatus",
               rate_amount_aed AS "rateAmountAed",
@@ -411,7 +415,7 @@ export async function GET(req: NextRequest) {
             ORDER BY
               CASE
                 WHEN job_phase = 'L2' AND status NOT IN ('COMPLETED', 'EMPTY_DEPOSITED', 'CONTAINER_DROPPED') THEN 0
-                WHEN status IN ('RE-ASSIGNED', 'TRAILER_ATTACHED', 'REASSIGN_PLACED_AT_RAMP', 'REASSIGN_PLACED_AT_YARD') THEN 1
+                WHEN status IN ('RE-ASSIGNED', 'TRAILER_ATTACHED', 'REASSIGN_PLACED_AT_RAMP', 'REASSIGN_PLACED_AT_YARD', 'UNLOAD_LOAD_COMPLETE', 'SHUNTING_TO_YARD', 'SHUNTING_TO_RAMP') THEN 1
                 WHEN status IN ('ASSIGNED', 'ACCEPTED', 'AWAITING_CONTAINER', 'CONTAINER_PICKED', 'AT_PORT', 'UNDER_INSPECTION', 'LOADED', 'IN_TRANSIT', 'EN_ROUTE_WAREHOUSE', 'EN_ROUTE_TERMINAL', 'ARRIVED_AT_PORT', 'PLACED_AT_RAMP', 'PLACED_AT_YARD') THEN 2
                 ELSE 3
               END,
@@ -680,6 +684,7 @@ export async function GET(req: NextRequest) {
           inspectionStatus: resolvedInspectionStatus,
           requiresInspection,
           podRequired: Boolean(j.podRequired),
+          remainCoupled: Boolean(j.remainCoupled),
           podStatus: resolveDrayagePodStatus({
             podRequired: Boolean(j.podRequired),
             podSignedAt: j.podSignedAt ? String(j.podSignedAt) : null,

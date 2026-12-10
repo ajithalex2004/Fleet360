@@ -53,6 +53,7 @@ import {
   DEFAULT_DRAYAGE_AUTOMATION_CONFIG,
   canChangeDrayageReturnTerminal,
   evaluateDispatcherJobReassignState,
+  isDrayageJobCoupled,
   isDrayageReassignStatus,
   resolveDirectionalReassignStatus,
   resolveOperationalMilestoneLocation,
@@ -818,6 +819,7 @@ export default function DrayageJobTrackingPage() {
     placement?: 'RAMP' | 'YARD',
     detach?: boolean,
     etcTime?: string | null,
+    notes?: string,
   ) => {
     if (!activeJob) return;
     try {
@@ -832,6 +834,7 @@ export default function DrayageJobTrackingPage() {
           placementLocation: placement,
           detachTrailer: detach,
           etcTime: etcTime || undefined,
+          notes: notes || undefined,
           actor: user?.username || undefined,
           operatorOverride: true,
         }),
@@ -2343,6 +2346,102 @@ export default function DrayageJobTrackingPage() {
                     (['RE-ASSIGNED', 'TRAILER_ATTACHED'].includes(statusUpper) &&
                       (activeJob.placementLocation || '').toUpperCase() === 'YARD');
 
+                  // Remain Coupled: the same truck stays on the container; its own steps replace the stepper
+                  if (!isL2Job && isDrayageJobCoupled(activeJob)) {
+                    const isExport = activeJob.shipmentType === 'EXPORT';
+                    const work = isExport ? 'Loading' : 'Unloading';
+                    const returnLabel = isExport ? 'Return FCL to Port' : 'Return Empty to Port';
+                    const stateLabel =
+                      statusUpper === 'PLACED_AT_RAMP' || statusUpper === 'REASSIGN_PLACED_AT_RAMP'
+                        ? `Coupled, ${work} in Progress`
+                        : statusUpper === 'PLACED_AT_YARD'
+                        ? 'Coupled at Yard'
+                        : statusUpper === 'REASSIGN_PLACED_AT_YARD'
+                        ? 'Coupled at Yard, Awaiting Return'
+                        : statusUpper === 'UNLOAD_LOAD_COMPLETE'
+                        ? `${work} Complete, Awaiting Return`
+                        : statusUpper === 'SHUNTING_TO_YARD'
+                        ? 'Shunting to Yard (same driver)'
+                        : 'Shunting to Ramp (same driver)';
+                    const returnToPort = () => {
+                      if (
+                        window.confirm(
+                          `${returnLabel}: ${activeJob.jobCode} becomes its L2 on the same truck (${activeJob.assignedVehiclePlate || 'assigned truck'}) at Container Picked. Continue?`,
+                        )
+                      ) {
+                        void handleUpdateStatus('RETURN_TO_PORT');
+                      }
+                    };
+                    const moveToYard = () => {
+                      const reason = window.prompt('Reason for moving the container to the yard (required)', '');
+                      if (reason === null) return;
+                      if (!reason.trim()) {
+                        showToast('error', 'A reason is required to move the container to the yard.');
+                        return;
+                      }
+                      void handleUpdateStatus('SHUNTING_TO_YARD', undefined, undefined, undefined, reason.trim());
+                    };
+                    const coupledActions: Array<{ key: string; label: string; onClick: () => void }> =
+                      statusUpper === 'PLACED_AT_RAMP' || statusUpper === 'REASSIGN_PLACED_AT_RAMP'
+                        ? [{ key: 'rc-complete', label: `${work} Complete`, onClick: () => void handleUpdateStatus('UNLOAD_LOAD_COMPLETE') }]
+                        : statusUpper === 'UNLOAD_LOAD_COMPLETE'
+                        ? [
+                            { key: 'rc-return', label: returnLabel, onClick: returnToPort },
+                            { key: 'rc-move-yard', label: 'Move to Yard', onClick: moveToYard },
+                          ]
+                        : statusUpper === 'SHUNTING_TO_YARD'
+                        ? [
+                            {
+                              key: 'rc-placed-yard',
+                              label: 'Placed @ Yard',
+                              onClick: () => void handleUpdateStatus('REASSIGN_PLACED_AT_YARD', 'YARD', false),
+                            },
+                          ]
+                        : statusUpper === 'PLACED_AT_YARD'
+                        ? [{ key: 'rc-move-ramp', label: 'Move to Ramp', onClick: () => void handleUpdateStatus('SHUNTING_TO_RAMP') }]
+                        : statusUpper === 'SHUNTING_TO_RAMP'
+                        ? [
+                            {
+                              key: 'rc-placed-ramp',
+                              label: 'Placed @ Ramp',
+                              onClick: () => {
+                                setTargetStatusForEtc('REASSIGN_PLACED_AT_RAMP');
+                                setEtcModalOpen(true);
+                              },
+                            },
+                          ]
+                        : statusUpper === 'REASSIGN_PLACED_AT_YARD'
+                        ? [{ key: 'rc-return', label: returnLabel, onClick: returnToPort }]
+                        : [];
+                    return (
+                      <div className="pt-2" data-testid="remain-coupled-actions">
+                        <div className="text-[11px] font-bold text-[var(--text-main)] mb-2 flex items-center justify-between gap-2">
+                          <span>Operational Stage Actions (Remain Coupled):</span>
+                          <span className="px-2 py-0.5 rounded-md border border-teal-500/40 bg-teal-500/15 text-teal-300 text-[10px] font-bold">
+                            🔗 {stateLabel}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-[var(--text-muted)] mb-2">
+                          {activeJob.assignedVehiclePlate || 'The truck'} stays coupled on this job: the ETC does not free it,
+                          and it leaves the customer with the same driver.
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {coupledActions.map((a) => (
+                            <button
+                              key={a.key}
+                              type="button"
+                              onClick={a.onClick}
+                              disabled={updatingStatus}
+                              className="px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all inline-flex items-center gap-1.5 bg-amber-100 hover:bg-amber-200 text-amber-900 border-amber-300 dark:bg-amber-400/20 dark:hover:bg-amber-400/30 dark:text-amber-200 dark:border-amber-400/50 shadow-sm cursor-pointer disabled:opacity-50"
+                            >
+                              {a.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  }
+
                   const currentStage = isReassignFlow
                     ? getReassignStageIndex(activeJob.status, activeJob.trailerDetached)
                     : getOperationalStageIndex(
@@ -2669,6 +2768,24 @@ export default function DrayageJobTrackingPage() {
                           );
                         })}
                       </div>
+                      {!isL2Job &&
+                        !activeJob.trailerDetached &&
+                        ['PLACED_AT_RAMP', 'PLACED_AT_YARD', 'REASSIGN_PLACED_AT_RAMP', 'REASSIGN_PLACED_AT_YARD'].includes(
+                          statusUpper,
+                        ) && (
+                          <div className="mt-2 flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              data-testid="remain-coupled-button"
+                              disabled={updatingStatus}
+                              onClick={() => void handleUpdateStatus('REMAIN_COUPLED')}
+                              title="Keep the trailer coupled (live unload / load): the truck, driver and chassis stay on this job and the ETC does not free them"
+                              className="px-3 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 border-teal-400/40 dark:text-teal-300 cursor-pointer disabled:opacity-50"
+                            >
+                              🔗 Remain Coupled (instead of Trailer Detached)
+                            </button>
+                          </div>
+                        )}
                     </div>
                   );
                 })()}
