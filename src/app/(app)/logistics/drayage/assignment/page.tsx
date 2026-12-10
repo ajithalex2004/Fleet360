@@ -615,7 +615,7 @@ export default function DrayageAssignmentPage() {
       return { nextStatus: 'REASSIGN_TRAILER_DETACHED', label: 'Trailer Detached @ Ramp', placement: 'RAMP' };
     }
     if (st === 'REASSIGN_PLACED_AT_YARD') {
-      return { nextStatus: 'READY_FOR_PICKUP', label: 'Ready for Pickup (L2 Ready)', placement: 'YARD' };
+      return { nextStatus: 'REASSIGN_TRAILER_DETACHED', label: 'Trailer Detached @ Yard (L2 Ready)', placement: 'YARD' };
     }
     if (isL2) {
       switch (st) {

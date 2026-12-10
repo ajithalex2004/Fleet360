@@ -2488,10 +2488,10 @@ export default function DrayageJobTrackingPage() {
                               onClick: () => handleUpdateStatus('REASSIGN_TRAILER_DETACHED', 'RAMP', true),
                             }
                           : {
-                              key: 're-3-ready',
+                              key: 're-3-yard-detach',
                               stageNum: 3,
-                              label: '3. Ready for Pickup',
-                              onClick: () => handleUpdateStatus('READY_FOR_PICKUP', 'YARD', true),
+                              label: '3. Trailer Detached @ Yard',
+                              onClick: () => handleUpdateStatus('REASSIGN_TRAILER_DETACHED', 'YARD', true),
                             },
                       ]
                     : [

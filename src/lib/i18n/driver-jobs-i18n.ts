@@ -139,6 +139,10 @@ export const DRIVER_JOBS_TRANSLATIONS: Record<string, Translation> = {
     ar: 'أكّد فصل المقطورة عند الرصيف لإنهاء مهمتك',
     hi: 'जॉब पूरा करने के लिए रैंप पर ट्रेलर अलग करने की पुष्टि करें',
   },
+  'Confirm trailer is uncoupled at the yard so the container is ready for pickup': {
+    ar: 'أكّد فصل المقطورة في الساحة لتصبح الحاوية جاهزة للاستلام',
+    hi: 'पुष्टि करें कि यार्ड में ट्रेलर अलग कर दिया गया है ताकि कंटेनर पिकअप के लिए तैयार हो',
+  },
   'Confirm container is positioned in yard and ready for pickup': {
     ar: 'أكّد أن الحاوية في الساحة وجاهزة للاستلام',
     hi: 'पुष्टि करें कि कंटेनर यार्ड में है और पिकअप के लिए तैयार है',
