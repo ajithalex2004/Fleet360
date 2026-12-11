@@ -1215,7 +1215,8 @@ export interface DrayageAlertItem {
     | 'REASSIGN_ETC_T15'
     | 'REASSIGN_ETC_EXPIRED'
     | 'COUPLED_TRUCK_OVERDUE'
-    | 'NEEDS_NEXT_L1';
+    | 'NEEDS_NEXT_L1'
+    | 'TOKEN_MISSING';
   severity: 'URGENT' | 'CRITICAL' | 'WARNING';
   title: string;
   message: string;
@@ -3803,6 +3804,28 @@ export async function getDrayageWorkspaceData(db: DrayageDbClient, tenantId: str
       ((minsRemaining !== null && minsRemaining > 0 && minsRemaining <= 15) ||
         String(j.etcAlertStatus || '').toUpperCase() === 'T15_WARNING');
 
+    // Driver / system-started job with only a placeholder port token → dispatch must book the real one
+    if (isDrayageTokenMissing(j)) {
+      const key = `token-missing-${j.id}`;
+      alerts.push({
+        id: key,
+        tenantId,
+        type: 'TOKEN_MISSING',
+        severity: 'CRITICAL',
+        title: `🎫 Port token missing — ${j.jobCode} (${j.containerNumber})`,
+        message: `${j.jobCode} on ${j.assignedVehiclePlate ?? 'the truck'} (${j.assignedDriverName ?? 'driver'}) was started without a real port token at ${j.jobPhase === 'L2' ? j.returnTerminalName || j.terminalName : j.terminalName}. Book the token (⋮ → Book Port Token).`,
+        terminalName: j.returnTerminalName || j.terminalName,
+        containerId: j.containerId,
+        containerNumber: j.containerNumber,
+        jobId: j.id,
+        jobCode: j.jobCode,
+        driverName: j.assignedDriverName,
+        driverPhone: null,
+        acknowledged: ackSet.has(key),
+        createdAt: j.updatedAt,
+      });
+    }
+
     // Phase 3: an L2 on its way to the port with a truck but no next job → dispatch should chain an L1
     if (needsNextL1(j)) {
       const key = `needs-next-${j.id}`;
@@ -5615,6 +5638,19 @@ export async function returnCoupledJobToPort(
     }
   }
 
+  // Keep the next L1's own booked token (if any) instead of a placeholder
+  let nextL1OwnToken = '';
+  if (plannedNextL1Id) {
+    const nextRows = await db
+      .$queryRawUnsafe<Array<{ token_number: string | null; pcs_token_number: string | null }>>(
+        `SELECT token_number, pcs_token_number FROM logistics_drayage_jobs WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+        plannedNextL1Id,
+        args.tenantId,
+      )
+      .catch(() => []);
+    nextL1OwnToken = String(nextRows[0]?.pcs_token_number || nextRows[0]?.token_number || '').trim();
+  }
+
   const merged = await mergeReassignIntoL2(db, {
     tenantId: args.tenantId,
     l1JobId: args.l1JobId,
@@ -5628,7 +5664,24 @@ export async function returnCoupledJobToPort(
     coupledReturn: true,
     nextL1JobId: plannedNextL1Id,
     nextL1PreChecked: Boolean(plannedNextL1Id),
+    nextL1TokenNumber: nextL1OwnToken || undefined,
   });
+
+  // Nobody typed a port token: flag the new L2 (and a chained L1 without its own token) for dispatch to book
+  await db.$executeRawUnsafe(
+    `UPDATE logistics_drayage_jobs SET pcs_token_status = $3, updated_at = NOW() WHERE id = $1 AND tenant_id = $2`,
+    merged.l2JobId,
+    args.tenantId,
+    DRAYAGE_TOKEN_MISSING,
+  );
+  if (plannedNextL1Id && merged.nextL1JobCode && !nextL1OwnToken) {
+    await db.$executeRawUnsafe(
+      `UPDATE logistics_drayage_jobs SET pcs_token_status = $3, updated_at = NOW() WHERE id = $1 AND tenant_id = $2`,
+      plannedNextL1Id,
+      args.tenantId,
+      DRAYAGE_TOKEN_MISSING,
+    );
+  }
 
   // The container is already on this truck's chassis: the L2 starts at Container Picked.
   await db.$executeRawUnsafe(
@@ -5974,6 +6027,66 @@ export async function clearPlannedNextL1(
 // decision can be undone until the L1's container is picked up, and dispatch sees trucks without a next job.
 // =============================================================================
 
+/** pcs_token_status for a job a driver or the system started without a real port token (dispatch must book it). */
+export const DRAYAGE_TOKEN_MISSING = 'MISSING';
+
+/** Has this job a truck but only a placeholder port token (driver's Return to Port or a system chain)? */
+export function isDrayageTokenMissing(job: {
+  pcsTokenStatus?: string | null;
+  assignedVehicleId?: string | null;
+  status?: string | null;
+}): boolean {
+  if (!job.assignedVehicleId) return false;
+  if (String(job.pcsTokenStatus || '').toUpperCase() !== DRAYAGE_TOKEN_MISSING) return false;
+  const st = String(job.status || '').toUpperCase();
+  return !['COMPLETED', 'CANCELLED', 'CONTAINER_DROPPED', 'EMPTY_DEPOSITED', 'STREET_TURNED'].includes(st);
+}
+
+/** Dispatch books the real port token on a job (clears the "token missing" flag). */
+export async function bookDrayageJobToken(
+  db: DrayageDbClient,
+  args: { tenantId: string; jobId: string; tokenNumber: string; actor?: string },
+) {
+  await ensureDrayageSchema(db);
+  const token = String(args.tokenNumber || '').trim().toUpperCase();
+  if (!token) throw new Error('Enter the port token.');
+  const rows = await db.$queryRawUnsafe<Array<Record<string, unknown>>>(
+    `SELECT * FROM logistics_drayage_jobs WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+    args.jobId,
+    args.tenantId,
+  );
+  const job = rows[0];
+  if (!job) throw new Error('Drayage job not found');
+  const previous = String(job.token_number || '').trim();
+  await db.$executeRawUnsafe(
+    `UPDATE logistics_drayage_jobs
+        SET token_number = $3, pcs_token_number = $3, pcs_token_status = 'BOOKED', updated_at = NOW()
+      WHERE id = $1 AND tenant_id = $2`,
+    args.jobId,
+    args.tenantId,
+    token,
+  );
+  if (job.container_id) {
+    await db.$executeRawUnsafe(
+      `UPDATE logistics_drayage_containers
+          SET pcs_token_number = $3, pcs_token_status = 'BOOKED', updated_at = NOW()
+        WHERE id = $1 AND tenant_id = $2`,
+      String(job.container_id),
+      args.tenantId,
+      token,
+    );
+  }
+  await logDrayageStatus(db, {
+    tenantId: args.tenantId,
+    jobId: args.jobId,
+    jobCode: String(job.job_code || ''),
+    status: 'TOKEN_BOOKED',
+    notes: `Port token booked: ${token}${previous && previous !== token ? ` (replaces ${previous})` : ''}`,
+    actor: args.actor || 'Dispatcher',
+  });
+  return { ok: true as const, jobCode: String(job.job_code || ''), tokenNumber: token };
+}
+
 /**
  * "Needs next L1": an L2 with a truck, not yet dropped, and not chained to a next job — from the moment it is
  * assigned (e.g. straight after Merge → Port) until the drop. Its truck becomes free at the terminal, so dispatch
@@ -6014,6 +6127,8 @@ export interface OvernightChainDecision {
   driverName: string | null;
   canUndo: boolean;
   undone: boolean;
+  /** The chained L1 has no real port token yet. */
+  tokenMissing: boolean;
 }
 
 /** Automatic chains made outside dispatcher hours in the last `hours` hours, newest first, with undo state. */
@@ -6087,6 +6202,7 @@ export async function listOvernightChainDecisions(
             streetTurnJobId: l2Id,
           }),
         undone,
+        tokenMissing: String(j.pcs_token_status || '').toUpperCase() === DRAYAGE_TOKEN_MISSING,
       },
     ];
   });
@@ -6275,7 +6391,7 @@ export async function updateDrayageJobExecutionStatus(
             'DRIVER_EXPENSE_RECEIPT', 'REMAIN_COUPLED', 'UNLOAD_LOAD_COMPLETE',
             'SHUNTING_TO_YARD', 'SHUNTING_TO_RAMP', 'COUPLED_TRUCK_OVERDUE',
             'NEXT_JOB_PLANNED', 'NEXT_JOB_RELEASED', 'NEXT_JOB_STARTED',
-            'NEXT_JOB_AUTO_CHAINED', 'NEXT_JOB_UNDONE', 'NEXT_JOB_NOT_FOUND'
+            'NEXT_JOB_AUTO_CHAINED', 'NEXT_JOB_UNDONE', 'NEXT_JOB_NOT_FOUND', 'TOKEN_BOOKED'
           )
         ORDER BY created_at DESC
         LIMIT 1`,

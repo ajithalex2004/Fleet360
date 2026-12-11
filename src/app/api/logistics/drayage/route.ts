@@ -48,6 +48,7 @@ import {
   clearPlannedNextL1,
   undoChainedNextL1,
   listOvernightChainDecisions,
+  bookDrayageJobToken,
   findBogiePairCandidates,
   executeBogiePairDispatch,
   consigneeConfirmEmptyReady,
@@ -787,6 +788,15 @@ export async function POST(req: NextRequest) {
             hours: body.hours !== undefined ? Number(body.hours) : 24,
           });
           return { ok: true, decisions };
+        }
+        case 'book_job_token': {
+          if (!body.jobId || !body.tokenNumber) throw new Error('jobId and tokenNumber are required');
+          return bookDrayageJobToken(tx, {
+            tenantId,
+            jobId: String(body.jobId),
+            tokenNumber: String(body.tokenNumber),
+            actor: dispatcherActor,
+          });
         }
         case 'undo_chained_next_l1': {
           if (!body.jobId) throw new Error('jobId is required');
