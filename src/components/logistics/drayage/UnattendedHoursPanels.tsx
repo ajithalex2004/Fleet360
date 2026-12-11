@@ -13,6 +13,7 @@ interface NeedsNextJob {
   returnTerminalName?: string | null;
   assignedVehiclePlate: string | null;
   assignedDriverName: string | null;
+  pcsTokenStatus?: string | null;
 }
 
 export interface UnattendedHoursPanelsProps<T extends NeedsNextJob> {
@@ -126,6 +127,11 @@ export function UnattendedHoursPanels<T extends NeedsNextJob>({
                   <div className="text-[var(--text-muted)] truncate">
                     {d.terminalName} ➔ {d.warehouseName} · {d.undone ? 'Undone' : d.l1Status.replace(/_/g, ' ')}
                   </div>
+                  {d.tokenMissing && !d.undone && (
+                    <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 text-[10px] font-bold">
+                      🎫 Token missing: book it on {d.l1JobCode}
+                    </span>
+                  )}
                 </div>
                 {d.canUndo ? (
                   <button
@@ -170,6 +176,11 @@ export function UnattendedHoursPanels<T extends NeedsNextJob>({
                     {j.jobCode} <span className="font-mono">{j.containerNumber}</span> ➔ {j.returnTerminalName || j.terminalName} ·{' '}
                     {j.status.replace(/_/g, ' ')}
                   </div>
+                  {String(j.pcsTokenStatus || '').toUpperCase() === 'MISSING' && (
+                    <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 text-[10px] font-bold">
+                      🎫 Token missing
+                    </span>
+                  )}
                 </div>
                 <button
                   type="button"

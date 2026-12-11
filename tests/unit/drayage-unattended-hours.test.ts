@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  bookDrayageJobToken,
   canUndoChainedNextL1,
+  isDrayageTokenMissing,
   isWithinDispatcherHours,
   needsNextL1,
   normalizeClockTime,
@@ -213,5 +215,45 @@ describe('Needs next L1', () => {
     expect(needsNextL1({ ...base, status: 'ACCEPTED' })).toBe(true);
     expect(needsNextL1({ ...base, status: 'EN_ROUTE_TERMINAL', streetTurnJobId: 'job-next' })).toBe(false);
     expect(needsNextL1({ ...base, status: 'EN_ROUTE_TERMINAL', assignedVehicleId: null })).toBe(false);
+  });
+});
+
+describe('Token missing on driver / system-started jobs', () => {
+  const flagged = (executed: Array<{ sql: string; params: unknown[] }>, id: string) =>
+    executed.some((q) => q.sql.includes('SET pcs_token_status = $3') && q.params[0] === id && q.params[2] === 'MISSING');
+
+  it('flags the new L2 after a driver Return to Port (nobody typed a token)', async () => {
+    const { db, executed } = mockDb([sourceRow()], { autoChainOffHours: false });
+    const res = await returnToPort(db);
+    expect(flagged(executed, String(res.l2JobId))).toBe(true);
+  });
+
+  it('flags an auto-chained L1 that has no token of its own', async () => {
+    const { db, executed } = mockDb([sourceRow(), pendingL1()], { autoChainOffHours: true, ...offHoursWindow() });
+    await returnToPort(db);
+    expect(flagged(executed, 'job-next')).toBe(true);
+  });
+
+  it('keeps the chained L1’s own booked token and does not flag it', async () => {
+    const { db, executed } = mockDb([sourceRow(), pendingL1({ pcs_token_number: 'DPW-T2-77001' })], {
+      autoChainOffHours: true,
+      ...offHoursWindow(),
+    });
+    await returnToPort(db);
+    const l1Assign = executed.find((q) => q.sql.includes('assigned_vehicle_id = $3') && q.params[0] === 'job-next');
+    expect(l1Assign?.params[8]).toBe('DPW-T2-77001');
+    expect(flagged(executed, 'job-next')).toBe(false);
+  });
+
+  it('shows the flag only while the job is active with a truck, and booking clears it', async () => {
+    expect(isDrayageTokenMissing({ pcsTokenStatus: 'MISSING', assignedVehicleId: 'veh-1', status: 'ASSIGNED' })).toBe(true);
+    expect(isDrayageTokenMissing({ pcsTokenStatus: 'MISSING', assignedVehicleId: null, status: 'ASSIGNED' })).toBe(false);
+    expect(isDrayageTokenMissing({ pcsTokenStatus: 'MISSING', assignedVehicleId: 'veh-1', status: 'COMPLETED' })).toBe(false);
+    expect(isDrayageTokenMissing({ pcsTokenStatus: 'BOOKED', assignedVehicleId: 'veh-1', status: 'ASSIGNED' })).toBe(false);
+    const { db, executed } = mockDb([pendingL1({ status: 'ACCEPTED', assigned_vehicle_id: 'veh-1', pcs_token_status: 'MISSING' })], {});
+    const res = await bookDrayageJobToken(db, { tenantId: 'tenant-1', jobId: 'job-next', tokenNumber: 'dpw-t2-88002' });
+    expect(res.tokenNumber).toBe('DPW-T2-88002');
+    expect(executed.some((q) => q.sql.includes("pcs_token_status = 'BOOKED'") && q.params[0] === 'job-next')).toBe(true);
+    await expect(bookDrayageJobToken(db, { tenantId: 'tenant-1', jobId: 'job-next', tokenNumber: ' ' })).rejects.toThrow(/Enter the port token/);
   });
 });
