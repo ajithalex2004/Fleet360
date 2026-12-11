@@ -372,7 +372,7 @@ export interface DrayageAutomationConfig {
   driverJobRejectEnabled: boolean;
   /** Remain Coupled: minutes after the ETC before dispatch is alerted that a truck is still coupled at the ramp. */
   coupledAlertGraceMinutes: number;
-  /** Smart Analysis: longest chain it may propose. 2 = L2 + L1 only; 3 also allows the 3-Leg Daisy-Chain. */
+  /** Smart Analysis: longest chain it may propose (2–6). 2 = L2 + L1 only; 3 = 3-Leg Daisy-Chain; 4–6 = longer chains. */
   smartAnalysisMaxLegs: number;
   updatedAt?: string;
   updatedBy?: string;
@@ -7102,9 +7102,14 @@ export function computeHaversineKm(lat1: number, lon1: number, lat2: number, lon
   return R * c;
 }
 
-/** Smart Analysis chain length: 2 (L2 + L1 only) or 3 (also the 3-Leg Daisy-Chain). Anything else → 3. */
+/** Longest Smart Analysis chain a company may choose. */
+export const SMART_ANALYSIS_MAX_LEGS_LIMIT = 6;
+
+/** Smart Analysis chain length: whole number 2–6 (2 = L2 + L1 only). Missing or invalid → 3 (the old default). */
 export function clampSmartAnalysisMaxLegs(value: unknown): number {
-  return Number(value) === 2 ? 2 : 3;
+  const n = Math.round(Number(value));
+  if (!Number.isFinite(n) || value === null || value === undefined || value === '') return 3;
+  return Math.min(SMART_ANALYSIS_MAX_LEGS_LIMIT, Math.max(2, n));
 }
 
 /** Coupled-truck alert grace: 5 minutes to 4 hours, whole minutes. */
@@ -9309,7 +9314,9 @@ export async function executeStreetTurnTriangulation(
     exportJobId: string;
     leg3JobId?: string;
     holdLeg3?: boolean;
-    matchMode?: 'INLAND_STREET_TURN' | 'PORT_TERMINAL_RELOAD' | 'DAISY_CHAIN_3LEG';
+    /** Multi-leg chains: legs 4..N after leg 3, alternating L1 import / L2 empty return, on the same truck. */
+    extraLegJobIds?: string[];
+    matchMode?: 'INLAND_STREET_TURN' | 'PORT_TERMINAL_RELOAD' | 'DAISY_CHAIN_3LEG' | 'MULTI_LEG_CHAIN';
     /** Port reload only: the L2 already has this truck and is under way, so link it without re-assigning it. */
     skipL2Assign?: boolean;
     vehicleId?: string;
@@ -9326,15 +9333,22 @@ export async function executeStreetTurnTriangulation(
 ) {
   await ensureDrayageSchema(db);
 
-  if (args.leg3JobId) {
+  const extraLegIds = (args.extraLegJobIds ?? []).map(String).filter(Boolean);
+  if (extraLegIds.length > 0 && (!args.leg3JobId || args.holdLeg3)) {
+    throw new Error('Legs 4 and later need leg 3 dispatched on the same truck (not held).');
+  }
+  const totalLegs = 2 + (args.leg3JobId ? 1 : 0) + extraLegIds.length;
+  if (totalLegs > 2) {
     const cfg = await getTenantAutomationConfig(db, args.tenantId);
-    if (cfg.smartAnalysisMaxLegs < 3) {
+    if (totalLegs > cfg.smartAnalysisMaxLegs) {
       throw new Error(
-        'Your company allows only 2-leg chains (L2 + L1). Dispatch the L2 and L1 without the third leg.',
+        cfg.smartAnalysisMaxLegs <= 2
+          ? 'Your company allows only 2-leg chains (L2 + L1). Dispatch the L2 and L1 without the third leg.'
+          : `Your company allows chains of up to ${cfg.smartAnalysisMaxLegs} legs; this one has ${totalLegs}.`,
       );
     }
   }
-  const lookupIds = [args.l2JobId, args.exportJobId, ...(args.leg3JobId ? [args.leg3JobId] : [])];
+  const lookupIds = [args.l2JobId, args.exportJobId, ...(args.leg3JobId ? [args.leg3JobId] : []), ...extraLegIds];
   const rows = await db.$queryRawUnsafe<Array<Record<string, unknown>>>(
     `SELECT * FROM logistics_drayage_jobs WHERE id = ANY($1::text[]) AND tenant_id = $2`,
     lookupIds,
@@ -9364,8 +9378,17 @@ export async function executeStreetTurnTriangulation(
     );
   }
 
+  const extraLegs = extraLegIds.map((id) => {
+    const r = rows.find((row) => String(row.id) === id);
+    if (!r) throw new Error(`Chain leg job ${id} not found`);
+    if (String(r.status || '').toUpperCase() !== 'PENDING' || r.assigned_vehicle_id) {
+      throw new Error(`${String(r.job_code)} is no longer pending and unassigned. Refresh Smart Analysis and try again.`);
+    }
+    return r;
+  });
+
   const streetTurnRef = args.leg3JobId
-    ? `DC3-${Math.floor(1000 + Math.random() * 9000)}`
+    ? `DC${totalLegs}-${Math.floor(1000 + Math.random() * 9000)}`
     : isExportBoxReuse
       ? `ST-${Math.floor(1000 + Math.random() * 9000)}`
       : `PR-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -9522,6 +9545,43 @@ export async function executeStreetTurnTriangulation(
     }
   }
 
+  // 3b. Multi-leg chains: legs 4..N each follow the previous leg on the same truck, driver and chassis
+  let prevLegId = args.leg3JobId || '';
+  let prevLegCode = leg3 ? String(leg3.job_code) : '';
+  for (const [i, legRow] of extraLegs.entries()) {
+    const legId = String(legRow.id);
+    const legNo = 4 + i;
+    await db.$executeRawUnsafe(
+      `UPDATE logistics_drayage_jobs
+          SET street_turn_job_id = $3,
+              priority = 'HIGH',
+              notes = COALESCE(notes || ' | ', '') || $4,
+              updated_at = NOW()
+        WHERE id = $1 AND tenant_id = $2`,
+      legId,
+      args.tenantId,
+      prevLegId,
+      `Leg #${legNo} of ${totalLegs}-Leg Chain (${streetTurnRef}): after ${prevLegCode} on the same truck ➜ ${String(legRow.job_phase) === 'L2' ? `${legRow.warehouse_name} ➜ ${legRow.return_terminal_name || legRow.terminal_name}` : `${legRow.terminal_name} ➜ ${legRow.warehouse_name}`}`,
+    );
+    if (args.vehicleId && args.driverId && args.trailerId) {
+      await assignDrayageJob(db, {
+        tenantId: args.tenantId,
+        jobId: legId,
+        vehicleId: args.vehicleId,
+        vehiclePlate: args.vehiclePlate || 'DXB-TRACTOR',
+        driverId: args.driverId,
+        driverName: args.driverName || 'Assigned Driver',
+        trailerId: args.trailerId,
+        trailerPlate: args.trailerPlate || 'DXB-TR-9901',
+        tokenNumber: token,
+        pcsSlotStart: args.pcsSlotStart,
+        pcsSlotEnd: args.pcsSlotEnd,
+      });
+    }
+    prevLegId = legId;
+    prevLegCode = String(legRow.job_code);
+  }
+
   // 4. Log status event
   await db.$executeRawUnsafe(
     `INSERT INTO logistics_drayage_status_logs (id, tenant_id, job_id, job_code, status, notes, actor)
@@ -9530,7 +9590,9 @@ export async function executeStreetTurnTriangulation(
     args.tenantId,
     args.exportJobId,
     String(exp.job_code),
-    args.leg3JobId
+    extraLegs.length > 0
+      ? `${totalLegs}-Leg Chain (${streetTurnRef}) executed on one truck: ${[l2, exp, leg3, ...extraLegs].map((r) => String(r?.job_code || '')).join(' ➜ ')}.`
+      : args.leg3JobId
       ? `3-Leg Daisy-Chain (${streetTurnRef}) executed across ${l2.job_code} ➜ ${exp.job_code} ➜ ${leg3?.job_code || args.leg3JobId} (${args.holdLeg3 ? 'Leg 3 placed on Smart Backhaul Hold' : 'All 3 legs dispatched'}).`
       : isExportBoxReuse
         ? `Triangulation Street-Turn executed with ${l2.job_code}. Container ${containerNum} repositioned inland from ${l2.warehouse_name} to ${exp.warehouse_name}.`
@@ -9593,6 +9655,8 @@ export async function executeStreetTurnTriangulation(
     exportJobCode: String(exp.job_code),
     leg3JobCode: leg3 ? String(leg3.job_code) : undefined,
     leg3Held: Boolean(args.holdLeg3),
+    extraLegJobCodes: extraLegs.map((r) => String(r.job_code)),
+    totalLegs,
     containerNumber: containerNum,
     deadheadKmSaved,
     co2SavedKg,
