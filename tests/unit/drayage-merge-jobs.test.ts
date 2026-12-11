@@ -108,6 +108,15 @@ describe('Merge Jobs — eligibility and helpers', () => {
     expect(isMergeableIntoL2({ jobPhase: 'L1', status: 'CONTAINER_PICKED' })).toBe(false);
   });
 
+  it('offers a job detached at the ramp straight away (before the ETC flips it to Reassign)', () => {
+    expect(isMergeableIntoL2({ jobPhase: 'L1', status: 'TRAILER_DETACHED', placementLocation: 'RAMP' })).toBe(true);
+    expect(isMergeableIntoL2({ jobPhase: 'L1', status: 'REASSIGN_TRAILER_DETACHED', placementLocation: 'RAMP' })).toBe(true);
+    expect(isMergeableIntoL2({ jobPhase: 'L1', status: 'CONTAINER_DETACHED', placementLocation: 'RAMP' })).toBe(true);
+    // detached at the yard follows the normal L2 flow
+    expect(isMergeableIntoL2({ jobPhase: 'L1', status: 'TRAILER_DETACHED', placementLocation: 'YARD' })).toBe(false);
+    expect(isMergeableIntoL2({ jobPhase: 'L1', status: 'TRAILER_DETACHED', placementLocation: 'RAMP', l2Activated: true })).toBe(false);
+  });
+
   it('checks chassis fit by container size', () => {
     expect(chassisFitsContainer('40FT_SKELETAL', '40HC')).toBe(true);
     expect(chassisFitsContainer('40FT_SKELETAL', '20FT')).toBe(true);
@@ -175,6 +184,15 @@ describe('Merge Jobs — mergeReassignIntoL2', () => {
     const assign = executed.find((q) => q.sql.includes('assigned_vehicle_id = $3') && q.params[0] === res.l2JobId);
     expect(assign?.params[2]).toBe('veh-19412');
     expect(executed.filter((q) => q.sql.includes("'JOB_MERGED'")).length).toBe(2);
+  });
+
+  it('merges a job that is Trailer Detached at the ramp, before its ETC', async () => {
+    const { db, executed } = mockDb({ l1: { ...l1Row, status: 'TRAILER_DETACHED', placement_location: 'RAMP', trailer_detached: true } });
+    const res = await mergeReassignIntoL2(db, assets);
+    expect(res.ok).toBe(true);
+    expect(executed.some((q) => q.sql.includes("SET status = 'READY_FOR_PICKUP'") && q.params[0] === 'job-3363')).toBe(true);
+    const assign = executed.find((q) => q.sql.includes('assigned_vehicle_id = $3') && q.params[0] === res.l2JobId);
+    expect(assign?.params[2]).toBe('veh-19412');
   });
 
   it('merges + chains the next L1 from the same terminal on the same truck', async () => {

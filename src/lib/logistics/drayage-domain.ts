@@ -11777,10 +11777,12 @@ const MERGE_FROM_RAMP_STATUSES = new Set([
   'FCL_REASSIGN_TO_YARD',
 ]);
 const MERGE_MID_SHUNT_STATUSES = new Set(['RE-ASSIGNED', 'TRAILER_ATTACHED']);
+/** Trailer detached at the ramp, waiting for the ETC: the container is still at the ramp, so it can be merged. */
+const MERGE_DETACHED_AT_RAMP_STATUSES = new Set(['TRAILER_DETACHED', 'CONTAINER_DETACHED', 'REASSIGN_TRAILER_DETACHED']);
 
 /**
- * An L1 can be merged into its L2 while its container is still at the warehouse RAMP: placed there,
- * waiting for (or flagged for) the Reassign-to-Yard shunt, or with the shunt truck just coupled at the ramp.
+ * An L1 can be merged into its L2 while its container is still at the warehouse RAMP: placed there, detached there
+ * and waiting for the ETC, flagged for the Reassign-to-Yard shunt, or with the shunt truck just coupled at the ramp.
  * Containers already in the yard follow the normal L2 flow, so they aren't offered.
  */
 export function isMergeableIntoL2(job: {
@@ -11796,7 +11798,9 @@ export function isMergeableIntoL2(job: {
   if (isDrayageJobCoupled(job)) return false;
   const st = String(job.status || '').trim().toUpperCase();
   if (MERGE_FROM_RAMP_STATUSES.has(st)) return true;
-  return MERGE_MID_SHUNT_STATUSES.has(st) && String(job.placementLocation || '').toUpperCase() === 'RAMP';
+  const atRamp = String(job.placementLocation || '').toUpperCase() === 'RAMP';
+  // Detached at the ramp: mergeable straight away, so dispatch can plan it before the ETC flips the job to Reassign
+  return (MERGE_MID_SHUNT_STATUSES.has(st) || MERGE_DETACHED_AT_RAMP_STATUSES.has(st)) && atRamp;
 }
 
 /** Expected drop time at the return terminal for a truck leaving the ramp now (coupling + drive + gate). */
