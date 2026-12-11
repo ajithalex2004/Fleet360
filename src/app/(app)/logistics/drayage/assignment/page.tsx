@@ -33,7 +33,6 @@ import {
   Share2,
   MessageSquare,
   Mail,
-  MoreVertical,
   Pencil,
   Lock,
   Eye,
@@ -437,12 +436,7 @@ export default function DrayageAssignmentPage() {
   const [shareWhatsAppInput, setShareWhatsAppInput] = useState('');
   const [shareEmailInput, setShareEmailInput] = useState('');
   const [sendingShareAlert, setSendingShareAlert] = useState(false);
-  const [copiedJobId, setCopiedJobId] = useState<string | null>(null);
-  const [portalMenuState, setPortalMenuState] = useState<{
-    job: DrayageJob;
-    top: number;
-    right: number;
-  } | null>(null);
+  const [, setCopiedJobId] = useState<string | null>(null);
 
   const isJobAssignedActive = useCallback((job: DrayageJob) => {
     if (job.customerPortal?.customerLinkActive !== undefined) {
@@ -827,6 +821,19 @@ export default function DrayageAssignmentPage() {
   const [etcJob, setEtcJob] = useState<DrayageJob | null>(null);
   const openEtcRef = useRef<(job: DrayageJob) => void>(() => {});
   openEtcRef.current = (job: DrayageJob) => setEtcJob(job);
+  // Tracking portal actions live in the row ⋮ menu (the Tracking Portal column was removed)
+  const trackingActionsRef = useRef({
+    isActive: isJobAssignedActive,
+    path: getJobShareablePath,
+    copy: handleCopyJobTrackingLink,
+    share: handleOpenShareTrackingModal,
+  });
+  trackingActionsRef.current = {
+    isActive: isJobAssignedActive,
+    path: getJobShareablePath,
+    copy: handleCopyJobTrackingLink,
+    share: handleOpenShareTrackingModal,
+  };
   const openPlanNextRef = useRef<(job: DrayageJob) => void>(() => {});
   openPlanNextRef.current = (job: DrayageJob) => setPlanNextJob(job);
   const [assignReturnTerminalId, setAssignReturnTerminalId] = useState('');
@@ -2378,6 +2385,7 @@ export default function DrayageAssignmentPage() {
             label: 'Edit Job',
             icon: <Pencil className="w-3.5 h-3.5" />,
             testId: 'row-action-edit',
+            tone: 'blue',
             onSelect: () => setEditJobTarget(job),
           },
           {
@@ -2386,6 +2394,7 @@ export default function DrayageAssignmentPage() {
             hint: 'Syncs with the driver app',
             icon: <RefreshCw className="w-3.5 h-3.5" />,
             testId: 'row-action-update-status',
+            tone: 'emerald',
             onSelect: () => handleOpenStatusUpdate(job),
           },
         ];
@@ -2397,17 +2406,8 @@ export default function DrayageAssignmentPage() {
             hint: missing ? 'Token missing: started without one' : job.tokenNumber ? `Current: ${job.tokenNumber}` : undefined,
             icon: <Key className="w-3.5 h-3.5" />,
             testId: 'row-action-book-token',
+            tone: missing ? 'rose' : 'amber',
             onSelect: () => void handleBookToken(job),
-          });
-        }
-        if (!completed && canEditDrayageEtc(job)) {
-          menuItems.push({
-            key: 'etc',
-            label: job.etcTime ? 'Extend ETC' : 'Set ETC',
-            hint: job.etcTime ? `ETC ${formatEtcDubai(job.etcTime)}` : undefined,
-            icon: <Clock className="w-3.5 h-3.5" />,
-            testId: 'row-action-extend-etc',
-            onSelect: () => openEtcRef.current(job),
           });
         }
         if (!completed && canPlanNextJob(job)) {
@@ -2417,19 +2417,48 @@ export default function DrayageAssignmentPage() {
             hint: plannedNextCode ? `Planned: ${plannedNextCode} (reserved)` : 'Reserve the L1 for after Return to Port',
             icon: <CalendarClock className="w-3.5 h-3.5" />,
             testId: 'plan-next-job-button',
+            tone: 'violet',
             onSelect: () => openPlanNextRef.current(job),
           });
         }
-        if (!completed && isChainableL2(job)) {
-          menuItems.push({
-            key: 'chain',
-            label: 'Chain Next L1',
-            hint: 'Same truck loads an L1 at the drop terminal',
-            icon: <Link2 className="w-3.5 h-3.5" />,
-            testId: 'chain-jobs-button',
-            onSelect: () => openChainRef.current(job),
-          });
-        }
+        // Tracking portal (moved here from its own column)
+        const trackingActive = trackingActionsRef.current.isActive(job);
+        const trackingOff = 'Customer and client links activate once a truck and driver are assigned';
+        menuItems.push(
+          {
+            key: 'track-copy',
+            label: 'Copy Tracking Link',
+            hint: trackingActive ? 'Customer no-login tracking link' : trackingOff,
+            icon: <Copy className="w-3.5 h-3.5" />,
+            testId: 'row-action-copy-tracking',
+            tone: 'teal',
+            disabled: !trackingActive,
+            title: trackingActive ? undefined : trackingOff,
+            onSelect: () => trackingActionsRef.current.copy(job, 'CUSTOMER'),
+          },
+          {
+            key: 'track-open',
+            label: 'Open Tracking Portal',
+            hint: trackingActive ? 'Opens in a new tab' : trackingOff,
+            icon: <ExternalLink className="w-3.5 h-3.5" />,
+            testId: 'row-action-open-tracking',
+            tone: 'sky',
+            disabled: !trackingActive,
+            title: trackingActive ? undefined : trackingOff,
+            onSelect: () => {
+              window.open(trackingActionsRef.current.path(job, 'CUSTOMER'), '_blank', 'noopener,noreferrer');
+            },
+          },
+          {
+            key: 'track-share',
+            label: 'Share Tracking Links',
+            hint: 'Customer, client and ramp links',
+            icon: <Share2 className="w-3.5 h-3.5" />,
+            testId: 'row-action-share-tracking',
+            tone: 'pink',
+            onSelect: () => trackingActionsRef.current.share(job),
+          },
+        );
         const menu = <RowActionsMenu items={menuItems} label={`More actions for ${job.jobCode}`} />;
 
         // Merge Jobs stays visible: container still at the ramp -> straight to the port as the L2
@@ -2444,6 +2473,34 @@ export default function DrayageAssignmentPage() {
             >
               <Zap className="w-3 h-3" />
               <span>Merge → Port</span>
+            </button>
+          ) : null;
+
+        // Chain Next L1 and Extend ETC are kept out of the menu too: they're the most used actions
+        const chainBtn =
+          !completed && isChainableL2(job) ? (
+            <button
+              type="button"
+              onClick={() => openChainRef.current(job)}
+              data-testid="chain-jobs-button"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 text-cyan-400 hover:bg-cyan-500/25 text-[11px] font-bold transition-colors whitespace-nowrap"
+              title="Chain Next L1: the same truck loads an L1 at the drop terminal"
+            >
+              <Link2 className="w-3 h-3" />
+              <span>Chain L1</span>
+            </button>
+          ) : null;
+        const etcBtn =
+          !completed && canEditDrayageEtc(job) ? (
+            <button
+              type="button"
+              onClick={() => openEtcRef.current(job)}
+              data-testid="row-action-extend-etc"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-orange-500/40 bg-orange-500/15 text-orange-400 hover:bg-orange-500/25 text-[11px] font-bold transition-colors whitespace-nowrap"
+              title={job.etcTime ? `Extend ETC (now ${formatEtcDubai(job.etcTime)})` : 'Set an ETC for this job'}
+            >
+              <Clock className="w-3 h-3" />
+              <span>{job.etcTime ? 'Extend ETC' : 'Set ETC'}</span>
             </button>
           ) : null;
 
@@ -2532,52 +2589,15 @@ export default function DrayageAssignmentPage() {
           <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
             {primary}
             {mergeBtn}
+            {chainBtn}
+            {etcBtn}
             {menu}
-          </div>
-        );
-      },
-    },
-    {
-      key: 'trackingPortal',
-      header: 'Tracking Portal',
-      align: 'center',
-      sortable: false,
-      filter: false,
-      render: (job) => {
-        const isMenuOpen = portalMenuState?.job.id === job.id;
-        return (
-          <div className="flex items-center justify-center">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                if (isMenuOpen) {
-                  setPortalMenuState(null);
-                } else {
-                  const rect = e.currentTarget.getBoundingClientRect();
-                  setPortalMenuState({
-                    job,
-                    top: rect.bottom + 6,
-                    right: Math.max(12, window.innerWidth - rect.right),
-                  });
-                }
-              }}
-              title="Tracking Portal Options (Copy Link, Portal, Share)"
-              className={`inline-flex items-center justify-center w-8 h-8 rounded-lg border transition-colors ${
-                isMenuOpen
-                  ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-400'
-                  : 'bg-[var(--bg-main)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-main)] hover:border-[var(--border-strong)]'
-              }`}
-            >
-              <MoreVertical className="w-4 h-4" />
-            </button>
           </div>
         );
       },
     },
   ], [
     getDemurrageRisk,
-    portalMenuState?.job.id,
     handleOpenAssign,
     handleOpenChangeReturnTerminal,
     handleOpenStatusUpdate,
@@ -6213,91 +6233,6 @@ export default function DrayageAssignmentPage() {
         </div>
       )}
 
-      {/* 3-Dot Tracking Portal Dropdown Menu */}
-      {portalMenuState && (() => {
-        const menuJob = portalMenuState.job;
-        const isLinkActive = isJobAssignedActive(menuJob);
-        const sharePath = getJobShareablePath(menuJob, 'CUSTOMER');
-        const isCopied = copiedJobId === `${menuJob.id}:CUSTOMER` || copiedJobId === menuJob.id;
-
-        return (
-          <>
-            <div
-              className="fixed inset-0 z-40"
-              onClick={() => setPortalMenuState(null)}
-            />
-            <div
-              style={{
-                top: `${portalMenuState.top}px`,
-                right: `${portalMenuState.right}px`,
-              }}
-              className="fixed z-50 w-52 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl p-2 space-y-1.5"
-            >
-              <div className="px-2 py-1 border-b border-[var(--border-subtle)] mb-1">
-                <div className="text-[11px] font-bold text-[var(--text-main)] font-mono">
-                  {menuJob.jobCode}
-                </div>
-                <div className="text-[10px] text-[var(--text-muted)] truncate">
-                  {menuJob.containerNumber} · {isLinkActive ? 'Link Active' : 'Activates at Assign'}
-                </div>
-              </div>
-
-              <button
-                type="button"
-                disabled={!isLinkActive}
-                onClick={() => {
-                  handleCopyJobTrackingLink(menuJob, 'CUSTOMER');
-                  setPortalMenuState(null);
-                }}
-                title={
-                  isLinkActive
-                    ? 'Copy Customer Tracking Link'
-                    : 'Customer & Client Links activate upon Vehicle & Driver Assignment (ASSIGNED)'
-                }
-                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/25 text-xs font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                <Copy className="w-3.5 h-3.5 shrink-0" />
-                <span>{isCopied ? 'Copied!' : 'Copy Link'}</span>
-              </button>
-
-              {isLinkActive ? (
-                <a
-                  href={sharePath}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => setPortalMenuState(null)}
-                  title="Open No-Login Customer Tracking Portal in a new tab"
-                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg bg-sky-500/15 border border-sky-500/30 text-sky-400 hover:bg-sky-500/25 text-xs font-semibold transition-colors"
-                >
-                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                  <span>Portal</span>
-                </a>
-              ) : (
-                <div
-                  title="Customer & Client Links activate upon Vehicle & Driver Assignment (ASSIGNED)"
-                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg bg-slate-500/10 border border-slate-500/20 text-slate-500 text-xs font-semibold opacity-50 cursor-not-allowed"
-                >
-                  <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                  <span>Portal</span>
-                </div>
-              )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  setPortalMenuState(null);
-                  handleOpenShareTrackingModal(menuJob);
-                }}
-                title="Share Role-Scoped Links (Customer / Client / Ramp)"
-                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg bg-violet-500/15 border border-violet-500/30 text-violet-400 hover:bg-violet-500/25 text-xs font-semibold transition-colors"
-              >
-                <Share2 className="w-3.5 h-3.5 shrink-0" />
-                <span>Share</span>
-              </button>
-            </div>
-          </>
-        );
-      })()}
 
       {/* Super Admin Drayage Configuration Modal */}
       {/* One-Click Share Role-Scoped Live Tracking Links (Customer / Client / Ramp) Modal */}
