@@ -46,6 +46,8 @@ import {
   findPlannedNextL1Candidates,
   setPlannedNextL1,
   clearPlannedNextL1,
+  undoChainedNextL1,
+  listOvernightChainDecisions,
   findBogiePairCandidates,
   executeBogiePairDispatch,
   consigneeConfirmEmptyReady,
@@ -772,6 +774,23 @@ export async function POST(req: NextRequest) {
         case 'clear_planned_next_l1': {
           if (!body.jobId) throw new Error('jobId is required');
           return clearPlannedNextL1(tx, {
+            tenantId,
+            l1JobId: String(body.jobId),
+            reason: body.reason ? String(body.reason) : undefined,
+            actor: dispatcherActor,
+          });
+        }
+        // Remain Coupled, phase 3: undo a chained next L1 (e.g. an overnight auto-chain) before Container Picked
+        case 'get_overnight_decisions': {
+          const decisions = await listOvernightChainDecisions(tx, {
+            tenantId,
+            hours: body.hours !== undefined ? Number(body.hours) : 24,
+          });
+          return { ok: true, decisions };
+        }
+        case 'undo_chained_next_l1': {
+          if (!body.jobId) throw new Error('jobId is required');
+          return undoChainedNextL1(tx, {
             tenantId,
             l1JobId: String(body.jobId),
             reason: body.reason ? String(body.reason) : undefined,
