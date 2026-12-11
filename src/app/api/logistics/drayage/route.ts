@@ -985,7 +985,8 @@ export async function POST(req: NextRequest) {
           return extendDrayageJobEtcTime(tx, {
             tenantId,
             jobId: String(body.jobId),
-            minutesToAdd: Number(body.minutesToAdd ?? 60),
+            minutesToAdd: body.minutesToAdd !== undefined ? Number(body.minutesToAdd) : undefined,
+            newEtcTime: body.newEtcTime ? String(body.newEtcTime) : null,
             reason: body.reason ? String(body.reason) : undefined,
             actor: dispatcherActor,
           });

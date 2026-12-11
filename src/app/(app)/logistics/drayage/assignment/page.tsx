@@ -52,6 +52,8 @@ import {
 } from '@/lib/logistics/drayage-client-cache';
 import { DrayageSuperAdminConfigModal } from '@/components/logistics/drayage/DrayageSuperAdminConfigModal';
 import { PlanNextJobModal } from '@/components/logistics/drayage/PlanNextJobModal';
+import { ExtendEtcModal, describeEtcCountdown, formatEtcDubai } from '@/components/logistics/drayage/ExtendEtcModal';
+import { RowActionsMenu, type RowActionItem } from '@/components/logistics/drayage/RowActionsMenu';
 import {
   DrayageEditJobModal,
   type EditJobMasterOption,
@@ -63,6 +65,7 @@ import {
   evaluateDispatcherJobReassignState,
   isDrayageReassignStatus,
   isDrayageJobCoupled,
+  canEditDrayageEtc,
   canPlanNextJob,
   isMergeableIntoL2,
   isChainableL2,
@@ -807,6 +810,10 @@ export default function DrayageAssignmentPage() {
   const openChainRef = useRef<(job: DrayageJob) => void>(() => {});
   // Remain Coupled phase 2: plan the truck's next L1 for after its coupled job returns to the port
   const [planNextJob, setPlanNextJob] = useState<DrayageJob | null>(null);
+  // Dispatcher: see / extend the offloading ETC of a job at the customer
+  const [etcJob, setEtcJob] = useState<DrayageJob | null>(null);
+  const openEtcRef = useRef<(job: DrayageJob) => void>(() => {});
+  openEtcRef.current = (job: DrayageJob) => setEtcJob(job);
   const openPlanNextRef = useRef<(job: DrayageJob) => void>(() => {});
   openPlanNextRef.current = (job: DrayageJob) => setPlanNextJob(job);
   const [assignReturnTerminalId, setAssignReturnTerminalId] = useState('');
@@ -1481,7 +1488,9 @@ export default function DrayageAssignmentPage() {
         let leg3HasBackhaul = false;
         let holdLeg3Recommended = false;
 
-        for (const j3 of l2Inbound) {
+        // Company setting: 2-leg only (L2 + L1) never proposes a 3rd leg
+        const allowThirdLeg = (automationConfig.smartAnalysisMaxLegs ?? 3) >= 3;
+        for (const j3 of allowThirdLeg ? l2Inbound : []) {
           if (j3.id === j2.id || j3.id === j1.id) continue;
           if (j3.jobPhase !== 'L2') continue;
           const zoneL3 = getWarehouseZone(j3.warehouseName, j3.warehouseId);
@@ -1671,7 +1680,17 @@ export default function DrayageAssignmentPage() {
     }
 
     return finalStreetTurns;
-  }, [jobs, unassignedJobs, warehouses, terminals, automationConfig.streetTurnRadiusKm, getDemurrageRisk, getTasSlotWindow, getWarehouseZone]);
+  }, [
+    jobs,
+    unassignedJobs,
+    warehouses,
+    terminals,
+    automationConfig.streetTurnRadiusKm,
+    automationConfig.smartAnalysisMaxLegs,
+    getDemurrageRisk,
+    getTasSlotWindow,
+    getWarehouseZone,
+  ]);
 
   // =========================================================================
   // SMART BACKHAUL HOLD ADVISOR (Non-Urgent L2 Empties to Deadhead Terminals like T2)
@@ -2214,216 +2233,209 @@ export default function DrayageAssignmentPage() {
       },
     },
     {
+      key: 'etc',
+      header: 'ETC',
+      sortable: true,
+      filter: false,
+      accessor: (j) => (j.etcTime && canEditDrayageEtc(j) ? formatEtcDubai(j.etcTime) : null),
+      render: (job) => {
+        if (!canEditDrayageEtc(job)) return <span className="text-[11px] text-[var(--text-faint)]">—</span>;
+        const cd = describeEtcCountdown(job.etcTime);
+        const tone =
+          cd.minutesLeft === null
+            ? 'border-[var(--border-subtle)] text-[var(--text-muted)]'
+            : cd.minutesLeft <= 0
+              ? 'border-rose-500/50 bg-rose-500/15 text-rose-300'
+              : cd.minutesLeft <= 60
+                ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
+                : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300';
+        return (
+          <button
+            type="button"
+            data-testid="etc-cell"
+            onClick={(e) => {
+              e.stopPropagation();
+              openEtcRef.current(job);
+            }}
+            className={`inline-flex flex-col items-start px-2 py-1 rounded-lg border text-left leading-tight hover:opacity-90 ${tone}`}
+            title="Offloading ETC (Dubai time). Click to extend or set a new time."
+          >
+            <span className="text-[11px] font-bold whitespace-nowrap">
+              {job.etcTime ? formatEtcDubai(job.etcTime) : 'No ETC set'}
+            </span>
+            <span className="text-[10px] font-semibold whitespace-nowrap">
+              {cd.text || 'Click to set'} · Extend
+            </span>
+          </button>
+        );
+      },
+    },
+    {
       key: 'actions',
       header: 'Actions',
       align: 'right',
       sortable: false,
       filter: false,
+      // Row layout: [primary action] [Merge → Port when possible] [⋮ every other action]
       render: (job) => {
-        const editBtn = (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setEditJobTarget(job);
-            }}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--bg-main)] border border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-blue-400 hover:border-blue-500/40 text-[11px] font-semibold transition-colors whitespace-nowrap"
-            title={`Edit ${job.jobCode}`}
-          >
-            <Pencil className="w-3 h-3" />
-            <span>Edit</span>
-          </button>
-        );
-
-        const updateStatusBtn = (
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleOpenStatusUpdate(job);
-            }}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/25 text-[11px] font-semibold transition-colors whitespace-nowrap"
-            title="Update Job Status by Operations Team (Auto-syncs with Driver App)"
-          >
-            <RefreshCw className="w-3 h-3" />
-            <span>Update Status</span>
-          </button>
-        );
-
-        if (isJobCompletedOrSuperseded(job)) {
-          return (
-            <div className="flex items-center justify-end gap-1.5">
-              {editBtn}
-              {updateStatusBtn}
-              <span
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-500/10 border border-[var(--border-subtle)] text-[var(--text-muted)] text-[11px] font-semibold cursor-not-allowed opacity-60 whitespace-nowrap"
-                title={
-                  job.jobPhase === 'L1' && job.l2Activated
-                    ? 'L1 leg is completed and L2 Empty Return has been activated'
-                    : 'Job is completed'
-                }
-              >
-                <CheckCircle2 className="w-3 h-3 text-emerald-400" />
-                <span>{job.jobPhase === 'L1' && job.l2Activated ? 'L2 Activated' : 'Completed'}</span>
-              </span>
-            </div>
-          );
-        }
-
         const reassignState = evaluateDispatcherJobReassignState(job);
         const stUpper = (job.status || '').toUpperCase();
-        // Merge Jobs: container still at the ramp -> take it straight to the port as the L2 (no yard shunt)
-        const mergeBtn = isMergeableIntoL2(job) ? (
-          <button
-            type="button"
-            onClick={() => openMergeRef.current(job)}
-            data-testid="merge-jobs-button"
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-teal-500/40 bg-teal-500/15 text-teal-300 hover:bg-teal-500/25 text-[11px] font-bold transition-colors whitespace-nowrap"
-            title="Merge Jobs: skip the yard shunt and take this container straight to the port as its L2 (optionally followed by the next L1)"
-          >
-            <Zap className="w-3 h-3" />
-            <span>Merge → Port</span>
-          </button>
-        ) : null;
-
-        // Chain Jobs: an L2 that hasn't dropped yet can take a pending L1 from its drop terminal on the same truck
-        const chainBtn = isChainableL2(job) ? (
-          <button
-            type="button"
-            onClick={() => openChainRef.current(job)}
-            data-testid="chain-jobs-button"
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 text-cyan-300 hover:bg-cyan-500/25 text-[11px] font-bold transition-colors whitespace-nowrap"
-            title="Chain Jobs: after this L2 drops its container at the port, the same truck loads a pending L1 from that terminal"
-          >
-            <Link2 className="w-3 h-3" />
-            <span>Chain Next L1</span>
-          </button>
-        ) : null;
-
-        // Remain Coupled phase 2: plan / show the truck's next L1 after Return to Port
+        const completed = isJobCompletedOrSuperseded(job);
         const plannedNextCode = job.plannedNextL1Id
           ? jobs.find((j) => j.id === job.plannedNextL1Id)?.jobCode || 'planned L1'
           : null;
-        const planNextBtn = canPlanNextJob(job) ? (
-          <button
-            type="button"
-            onClick={() => openPlanNextRef.current(job)}
-            data-testid="plan-next-job-button"
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-teal-500/40 bg-teal-500/15 text-teal-300 hover:bg-teal-500/25 text-[11px] font-bold transition-colors whitespace-nowrap"
-            title={
-              plannedNextCode
-                ? `Planned next job after Return to Port: ${plannedNextCode} (reserved for this truck). Click to change or clear.`
-                : 'Plan Next Job: reserve the L1 this truck takes after it returns this container to the port'
-            }
-          >
-            <CalendarClock className="w-3 h-3" />
-            <span>{plannedNextCode ? `Next: ${plannedNextCode}` : 'Plan Next'}</span>
-          </button>
-        ) : null;
 
-        // 1a. Pending L1 reserved as another truck's planned next job: no other assignment
-        if (stUpper === 'PENDING' && job.reservedForJobId) {
+        // ⋮ menu: everything that isn't the row's next step
+        const menuItems: RowActionItem[] = [
+          {
+            key: 'edit',
+            label: 'Edit Job',
+            icon: <Pencil className="w-3.5 h-3.5" />,
+            testId: 'row-action-edit',
+            onSelect: () => setEditJobTarget(job),
+          },
+          {
+            key: 'status',
+            label: 'Update Status',
+            hint: 'Syncs with the driver app',
+            icon: <RefreshCw className="w-3.5 h-3.5" />,
+            testId: 'row-action-update-status',
+            onSelect: () => handleOpenStatusUpdate(job),
+          },
+        ];
+        if (!completed && canEditDrayageEtc(job)) {
+          menuItems.push({
+            key: 'etc',
+            label: job.etcTime ? 'Extend ETC' : 'Set ETC',
+            hint: job.etcTime ? `ETC ${formatEtcDubai(job.etcTime)}` : undefined,
+            icon: <Clock className="w-3.5 h-3.5" />,
+            testId: 'row-action-extend-etc',
+            onSelect: () => openEtcRef.current(job),
+          });
+        }
+        if (!completed && canPlanNextJob(job)) {
+          menuItems.push({
+            key: 'plan-next',
+            label: plannedNextCode ? 'Change Planned Next Job' : 'Plan Next Job',
+            hint: plannedNextCode ? `Planned: ${plannedNextCode} (reserved)` : 'Reserve the L1 for after Return to Port',
+            icon: <CalendarClock className="w-3.5 h-3.5" />,
+            testId: 'plan-next-job-button',
+            onSelect: () => openPlanNextRef.current(job),
+          });
+        }
+        if (!completed && isChainableL2(job)) {
+          menuItems.push({
+            key: 'chain',
+            label: 'Chain Next L1',
+            hint: 'Same truck loads an L1 at the drop terminal',
+            icon: <Link2 className="w-3.5 h-3.5" />,
+            testId: 'chain-jobs-button',
+            onSelect: () => openChainRef.current(job),
+          });
+        }
+        const menu = <RowActionsMenu items={menuItems} label={`More actions for ${job.jobCode}`} />;
+
+        // Merge Jobs stays visible: container still at the ramp -> straight to the port as the L2
+        const mergeBtn =
+          !completed && isMergeableIntoL2(job) ? (
+            <button
+              type="button"
+              onClick={() => openMergeRef.current(job)}
+              data-testid="merge-jobs-button"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-teal-500/40 bg-teal-500/15 text-teal-300 hover:bg-teal-500/25 text-[11px] font-bold transition-colors whitespace-nowrap"
+              title="Merge Jobs: skip the yard shunt and take this container straight to the port as its L2 (optionally followed by the next L1)"
+            >
+              <Zap className="w-3 h-3" />
+              <span>Merge → Port</span>
+            </button>
+          ) : null;
+
+        // Primary action: the dispatcher's next step for this row (always visible)
+        let primary: React.ReactNode;
+        if (completed) {
+          primary = (
+            <span
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-500/10 border border-[var(--border-subtle)] text-[var(--text-muted)] text-[11px] font-semibold cursor-not-allowed opacity-60 whitespace-nowrap"
+              title={
+                job.jobPhase === 'L1' && job.l2Activated
+                  ? 'L1 leg is completed and L2 Empty Return has been activated'
+                  : 'Job is completed'
+              }
+            >
+              <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+              <span>{job.jobPhase === 'L1' && job.l2Activated ? 'L2 Activated' : 'Completed'}</span>
+            </span>
+          );
+        } else if (stUpper === 'PENDING' && job.reservedForJobId) {
+          // Reserved as another truck's planned next job: no other assignment
           const holder = jobs.find((j) => j.id === job.reservedForJobId);
-          return (
-            <div className="flex items-center justify-end gap-1.5">
-              {editBtn}
-              <span
-                data-testid="reserved-next-job-badge"
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-teal-500/40 bg-teal-500/10 text-teal-300 text-[11px] font-bold whitespace-nowrap"
-                title={`Reserved as the planned next job of ${holder?.jobCode || 'another job'} (${holder?.assignedVehiclePlate || 'its truck'}). Clear that plan to assign it elsewhere.`}
-              >
-                <CalendarClock className="w-3 h-3" />
-                <span>Reserved for {holder?.jobCode || 'planned truck'}</span>
-              </span>
-            </div>
+          primary = (
+            <span
+              data-testid="reserved-next-job-badge"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-teal-500/40 bg-teal-500/10 text-teal-300 text-[11px] font-bold whitespace-nowrap"
+              title={`Reserved as the planned next job of ${holder?.jobCode || 'another job'} (${holder?.assignedVehiclePlate || 'its truck'}). Clear that plan to assign it elsewhere.`}
+            >
+              <CalendarClock className="w-3 h-3" />
+              <span>Reserved for {holder?.jobCode || 'planned truck'}</span>
+            </span>
           );
-        }
-
-        // 1. Unassigned initial PENDING job -> Assign Fleet
-        if (stUpper === 'PENDING') {
-          return (
-            <div className="flex items-center justify-end gap-1.5">
-              {editBtn}
-              {chainBtn}
-              <button
-                type="button"
-                onClick={() => handleOpenAssign(job)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600/15 border border-blue-500/30 text-blue-400 hover:bg-blue-600/25 text-[11px] font-semibold transition-colors whitespace-nowrap"
-              >
-                Assign Fleet
-              </button>
-            </div>
-          );
-        }
-
-        // 2. Eligible for Directional Reassign (Placed at Yard -> to Ramp; OR Placed at Ramp + 1st Alert -> to Yard)
-        if (reassignState.canReassign && reassignState.reassignLabel) {
+        } else if (reassignState.canReassign && reassignState.reassignLabel) {
+          // Directional Reassign (Placed at Yard -> to Ramp; Placed at Ramp + 1st Alert -> to Yard)
           const isToRamp = reassignState.originLocation === 'YARD';
           const isFclToYard = reassignState.reassignLabel === 'FCL_Reassign to Yard';
-          return (
-            <div className="flex items-center justify-end gap-1.5">
-              {editBtn}
-              {updateStatusBtn}
-              {mergeBtn}
-              {chainBtn}
-              <button
-                type="button"
-                onClick={() => handleOpenAssign(job)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-colors whitespace-nowrap shadow-sm ${
-                  isToRamp
-                    ? 'bg-indigo-600/20 border-indigo-500/40 text-indigo-300 hover:bg-indigo-600/30'
-                    : isFclToYard
-                      ? 'bg-purple-500/20 border-purple-500/40 text-purple-300 hover:bg-purple-500/30'
-                      : 'bg-amber-500/20 border-amber-500/40 text-amber-300 hover:bg-amber-500/30'
-                }`}
-                title={`Reassign Prime Mover & Driver (${reassignState.reassignLabel})`}
-              >
-                <RefreshCw className="w-3 h-3" />
-                <span>{reassignState.reassignLabel}</span>
-              </button>
-            </div>
-          );
-        }
-
-        // 3. At Ramp BEFORE First ETC Alert -> Disabled until First Alert (T-15m)
-        if (reassignState.isWaitingForFirstRampAlert && reassignState.reassignLabel) {
-          return (
-            <div className="flex items-center justify-end gap-1.5">
-              {editBtn}
-              {updateStatusBtn}
-              {mergeBtn}
-              {chainBtn}
-              {planNextBtn}
-              <button
-                type="button"
-                disabled
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-500/10 border border-[var(--border-subtle)] text-[var(--text-muted)] text-[11px] font-semibold cursor-not-allowed opacity-55 whitespace-nowrap"
-                title={`Reassign is disabled while offloading at Ramp${
-                  reassignState.minsLeft !== null ? ` (${reassignState.minsLeft}m left)` : ''
-                }. Unlocks as "${reassignState.reassignLabel}" upon First Alert (T-15m).`}
-              >
-                <Clock className="w-3 h-3 text-amber-400" />
-                <span>{reassignState.reassignLabel}</span>
-              </button>
-            </div>
-          );
-        }
-
-        // 4. Active in-progress leg (Assigned / Re-Assigned / En Route)
-        return (
-          <div className="flex items-center justify-end gap-1.5">
-            {editBtn}
-            {updateStatusBtn}
-            {mergeBtn}
-            {chainBtn}
-            {planNextBtn}
+          primary = (
             <button
               type="button"
               onClick={() => handleOpenAssign(job)}
+              data-testid="row-primary-action"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-bold transition-colors whitespace-nowrap shadow-sm ${
+                isToRamp
+                  ? 'bg-indigo-600/20 border-indigo-500/40 text-indigo-300 hover:bg-indigo-600/30'
+                  : isFclToYard
+                    ? 'bg-purple-500/20 border-purple-500/40 text-purple-300 hover:bg-purple-500/30'
+                    : 'bg-amber-500/20 border-amber-500/40 text-amber-300 hover:bg-amber-500/30'
+              }`}
+              title={`Reassign Prime Mover & Driver (${reassignState.reassignLabel})`}
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>{reassignState.reassignLabel}</span>
+            </button>
+          );
+        } else if (reassignState.isWaitingForFirstRampAlert && reassignState.reassignLabel) {
+          // At the ramp before the first ETC alert: the reassign is shown but locked until T-15m
+          primary = (
+            <button
+              type="button"
+              disabled
+              data-testid="row-primary-action"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-500/10 border border-[var(--border-subtle)] text-[var(--text-muted)] text-[11px] font-semibold cursor-not-allowed opacity-55 whitespace-nowrap"
+              title={`Reassign is disabled while offloading at Ramp${
+                reassignState.minsLeft !== null ? ` (${reassignState.minsLeft}m left)` : ''
+              }. Unlocks as "${reassignState.reassignLabel}" upon First Alert (T-15m).`}
+            >
+              <Clock className="w-3 h-3 text-amber-400" />
+              <span>{reassignState.reassignLabel}</span>
+            </button>
+          );
+        } else {
+          // Pending -> Assign Fleet; in-progress leg -> Reassign
+          primary = (
+            <button
+              type="button"
+              onClick={() => handleOpenAssign(job)}
+              data-testid="row-primary-action"
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-600/15 border border-blue-500/30 text-blue-400 hover:bg-blue-600/25 text-[11px] font-semibold transition-colors whitespace-nowrap"
             >
-              {job.assignedVehicleId ? 'Reassign' : 'Assign Fleet'}
+              {stUpper !== 'PENDING' && job.assignedVehicleId ? 'Reassign' : 'Assign Fleet'}
             </button>
+          );
+        }
+
+        return (
+          <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+            {primary}
+            {mergeBtn}
+            {menu}
           </div>
         );
       },
@@ -4943,6 +4955,28 @@ export default function DrayageAssignmentPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {etcJob && (
+        <ExtendEtcModal
+          job={{
+            id: etcJob.id,
+            jobCode: etcJob.jobCode,
+            containerNumber: etcJob.containerNumber,
+            status: evaluateDispatcherJobReassignState(etcJob).displayStatus || etcJob.status,
+            warehouseName: etcJob.warehouseName,
+            etcTime: etcJob.etcTime ?? null,
+          }}
+          actor={user?.username || undefined}
+          onClose={() => setEtcJob(null)}
+          onSaved={(message) => {
+            setEtcJob(null);
+            invalidateDrayageClientCache();
+            showToast('success', message);
+            void loadData(true);
+          }}
+          onError={(message) => showToast('error', message)}
+        />
       )}
 
       {planNextJob && (
