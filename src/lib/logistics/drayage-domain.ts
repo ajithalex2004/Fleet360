@@ -5975,8 +5975,9 @@ export async function clearPlannedNextL1(
 // =============================================================================
 
 /**
- * "Needs next L1": an L2 with a truck, on its way to (or at) the port, not yet dropped, and not chained to a next
- * job. Its truck becomes free at the terminal, so dispatch should chain a pending L1 collected there.
+ * "Needs next L1": an L2 with a truck, not yet dropped, and not chained to a next job — from the moment it is
+ * assigned (e.g. straight after Merge → Port) until the drop. Its truck becomes free at the terminal, so dispatch
+ * should chain a pending L1 collected there.
  */
 export function needsNextL1(job: {
   jobPhase?: string | null;
@@ -5989,8 +5990,10 @@ export function needsNextL1(job: {
 }): boolean {
   const isL2 = String(job.jobPhase || '').toUpperCase() === 'L2' || String(job.jobCode || '').toUpperCase().includes('-L2');
   if (!isL2 || !job.assignedVehicleId || job.streetTurnJobId || job.bogieJobId) return false;
-  const stage = getDrayageOperationalStageIndex(String(job.status || ''), Boolean(job.trailerDetached), true);
-  return stage >= DRAYAGE_L2_STAGE.CONTAINER_PICKED && stage < DRAYAGE_L2_STAGE.DROPPED;
+  const status = String(job.status || '').trim().toUpperCase();
+  const stage = getDrayageOperationalStageIndex(status, Boolean(job.trailerDetached), true);
+  const assignedNotStarted = ['ASSIGNED', 'RE-ASSIGNED', 'ACCEPTED'].includes(status);
+  return (assignedNotStarted || stage >= DRAYAGE_L2_STAGE.CONTAINER_PICKED) && stage < DRAYAGE_L2_STAGE.DROPPED;
 }
 
 /** Status log written on the next L1 when the system chained it outside dispatcher hours. */

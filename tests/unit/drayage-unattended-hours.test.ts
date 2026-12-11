@@ -208,6 +208,9 @@ describe('Needs next L1', () => {
     expect(needsNextL1({ ...base, status: 'ARRIVED_AT_PORT' })).toBe(true);
     expect(needsNextL1({ ...base, status: 'COMPLETED' })).toBe(false);
     expect(needsNextL1({ ...base, status: 'PENDING' })).toBe(false);
+    // straight after Merge → Port the L2 is Assigned to the truck: listed right away
+    expect(needsNextL1({ ...base, status: 'ASSIGNED' })).toBe(true);
+    expect(needsNextL1({ ...base, status: 'ACCEPTED' })).toBe(true);
     expect(needsNextL1({ ...base, status: 'EN_ROUTE_TERMINAL', streetTurnJobId: 'job-next' })).toBe(false);
     expect(needsNextL1({ ...base, status: 'EN_ROUTE_TERMINAL', assignedVehicleId: null })).toBe(false);
   });
