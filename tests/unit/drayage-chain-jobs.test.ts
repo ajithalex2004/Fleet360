@@ -117,6 +117,24 @@ describe('Chain Jobs — which L2s can take a next L1', () => {
     expect(isChainableL2({ jobPhase: 'L1', status: 'PENDING' })).toBe(false);
     expect(isChainableL2({ jobCode: 'DRY-L2-9', status: 'ASSIGNED' })).toBe(true);
   });
+
+  it('books the L2 drop token on the L2 and the pickup token on the L1', async () => {
+    const { db, executed } = mockDb({ l1s: [l1({ id: 'job-next', job_code: 'DRY-L1-NEXT' })] });
+    await chainL2WithNextL1(db, {
+      tenantId: 'tenant-1',
+      l2JobId: 'job-l2',
+      l1JobId: 'job-next',
+      vehicleId: 'veh-19412',
+      driverId: 'drv-s',
+      trailerId: 'tr-40',
+      tokenNumber: 'TKN-L1-PICK',
+      l2TokenNumber: 'TKN-L2-DROP',
+    });
+    const l2Assign = executed.find((q) => q.sql.includes('assigned_vehicle_id = $3') && q.params[0] === 'job-l2');
+    const l1Assign = executed.find((q) => q.sql.includes('assigned_vehicle_id = $3') && q.params[0] === 'job-next');
+    expect(l2Assign?.params[8]).toBe('TKN-L2-DROP');
+    expect(l1Assign?.params[8]).toBe('TKN-L1-PICK');
+  });
 });
 
 describe('Chain Jobs — L1 list', () => {
@@ -159,6 +177,24 @@ describe('Chain Jobs — L1 list', () => {
     expect(res.assignedTruck?.vehiclePlate).toBe('24833');
     expect(res.candidates[0].blockers).toEqual([]);
   });
+
+  it('books the L2 drop token on the L2 and the pickup token on the L1', async () => {
+    const { db, executed } = mockDb({ l1s: [l1({ id: 'job-next', job_code: 'DRY-L1-NEXT' })] });
+    await chainL2WithNextL1(db, {
+      tenantId: 'tenant-1',
+      l2JobId: 'job-l2',
+      l1JobId: 'job-next',
+      vehicleId: 'veh-19412',
+      driverId: 'drv-s',
+      trailerId: 'tr-40',
+      tokenNumber: 'TKN-L1-PICK',
+      l2TokenNumber: 'TKN-L2-DROP',
+    });
+    const l2Assign = executed.find((q) => q.sql.includes('assigned_vehicle_id = $3') && q.params[0] === 'job-l2');
+    const l1Assign = executed.find((q) => q.sql.includes('assigned_vehicle_id = $3') && q.params[0] === 'job-next');
+    expect(l2Assign?.params[8]).toBe('TKN-L2-DROP');
+    expect(l1Assign?.params[8]).toBe('TKN-L1-PICK');
+  });
 });
 
 describe('Chain Jobs — chainL2WithNextL1', () => {
@@ -169,6 +205,8 @@ describe('Chain Jobs — chainL2WithNextL1', () => {
     driverName: 'Suresh',
     trailerId: 'tr-40',
     trailerPlate: 'TR-40',
+    tokenNumber: 'TKN-L1-PICK',
+    l2TokenNumber: 'TKN-L2-DROP',
   };
 
   it('unassigned L2: links both jobs and assigns both to the chosen truck', async () => {
@@ -225,5 +263,63 @@ describe('Chain Jobs — chainL2WithNextL1', () => {
     expect(res.warnings[0]).toMatch(/DO expires within an hour/);
     const log = executed.find((q) => q.sql.includes("'JOBS_CHAINED'"));
     expect(String(log?.params[4])).toContain('Accepted risks');
+  });
+
+  it('books the L2 drop token on the L2 and the pickup token on the L1', async () => {
+    const { db, executed } = mockDb({ l1s: [l1({ id: 'job-next', job_code: 'DRY-L1-NEXT' })] });
+    await chainL2WithNextL1(db, {
+      tenantId: 'tenant-1',
+      l2JobId: 'job-l2',
+      l1JobId: 'job-next',
+      vehicleId: 'veh-19412',
+      driverId: 'drv-s',
+      trailerId: 'tr-40',
+      tokenNumber: 'TKN-L1-PICK',
+      l2TokenNumber: 'TKN-L2-DROP',
+    });
+    const l2Assign = executed.find((q) => q.sql.includes('assigned_vehicle_id = $3') && q.params[0] === 'job-l2');
+    const l1Assign = executed.find((q) => q.sql.includes('assigned_vehicle_id = $3') && q.params[0] === 'job-next');
+    expect(l2Assign?.params[8]).toBe('TKN-L2-DROP');
+    expect(l1Assign?.params[8]).toBe('TKN-L1-PICK');
+  });
+});
+
+describe('Chain Jobs — mandatory port tokens', () => {
+  it('refuses to chain without the L1 pickup token or an L2 drop token, and writes nothing', async () => {
+    const run = async (tokens: Record<string, string>) => {
+      const { db, executed } = mockDb({ l1s: [l1({ id: 'job-next', job_code: 'DRY-L1-NEXT' })] });
+      await expect(
+        chainL2WithNextL1(db, {
+          tenantId: 'tenant-1',
+          l2JobId: 'job-l2',
+          l1JobId: 'job-next',
+          vehicleId: 'veh-19412',
+          driverId: 'drv-s',
+          trailerId: 'tr-40',
+          ...tokens,
+        }),
+      ).rejects.toThrow(/port token/);
+      expect(executed.length).toBe(0);
+    };
+    await run({ l2TokenNumber: 'TKN-L2' });
+    await run({ tokenNumber: 'TKN-L1' });
+  });
+
+  it('books the L2 drop token on the L2 and the pickup token on the L1', async () => {
+    const { db, executed } = mockDb({ l1s: [l1({ id: 'job-next', job_code: 'DRY-L1-NEXT' })] });
+    await chainL2WithNextL1(db, {
+      tenantId: 'tenant-1',
+      l2JobId: 'job-l2',
+      l1JobId: 'job-next',
+      vehicleId: 'veh-19412',
+      driverId: 'drv-s',
+      trailerId: 'tr-40',
+      tokenNumber: 'TKN-L1-PICK',
+      l2TokenNumber: 'TKN-L2-DROP',
+    });
+    const l2Assign = executed.find((q) => q.sql.includes('assigned_vehicle_id = $3') && q.params[0] === 'job-l2');
+    const l1Assign = executed.find((q) => q.sql.includes('assigned_vehicle_id = $3') && q.params[0] === 'job-next');
+    expect(l2Assign?.params[8]).toBe('TKN-L2-DROP');
+    expect(l1Assign?.params[8]).toBe('TKN-L1-PICK');
   });
 });

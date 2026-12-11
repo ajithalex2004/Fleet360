@@ -108,6 +108,15 @@ describe('Merge Jobs — eligibility and helpers', () => {
     expect(isMergeableIntoL2({ jobPhase: 'L1', status: 'CONTAINER_PICKED' })).toBe(false);
   });
 
+  it('offers a job detached at the ramp straight away (before the ETC flips it to Reassign)', () => {
+    expect(isMergeableIntoL2({ jobPhase: 'L1', status: 'TRAILER_DETACHED', placementLocation: 'RAMP' })).toBe(true);
+    expect(isMergeableIntoL2({ jobPhase: 'L1', status: 'REASSIGN_TRAILER_DETACHED', placementLocation: 'RAMP' })).toBe(true);
+    expect(isMergeableIntoL2({ jobPhase: 'L1', status: 'CONTAINER_DETACHED', placementLocation: 'RAMP' })).toBe(true);
+    // detached at the yard follows the normal L2 flow
+    expect(isMergeableIntoL2({ jobPhase: 'L1', status: 'TRAILER_DETACHED', placementLocation: 'YARD' })).toBe(false);
+    expect(isMergeableIntoL2({ jobPhase: 'L1', status: 'TRAILER_DETACHED', placementLocation: 'RAMP', l2Activated: true })).toBe(false);
+  });
+
   it('checks chassis fit by container size', () => {
     expect(chassisFitsContainer('40FT_SKELETAL', '40HC')).toBe(true);
     expect(chassisFitsContainer('40FT_SKELETAL', '20FT')).toBe(true);
@@ -152,6 +161,7 @@ describe('Merge Jobs — mergeReassignIntoL2', () => {
     driverName: 'Suresh',
     trailerId: 'tr-40',
     trailerPlate: 'TR-40',
+    tokenNumber: 'TKN-L2-DROP',
   };
 
   it('refuses a job whose container is no longer at the ramp, and writes nothing', async () => {
@@ -177,10 +187,39 @@ describe('Merge Jobs — mergeReassignIntoL2', () => {
     expect(executed.filter((q) => q.sql.includes("'JOB_MERGED'")).length).toBe(2);
   });
 
+  it('requires the L2 drop token, and the next L1 pickup token when chaining, before writing anything', async () => {
+    const a = mockDb({});
+    await expect(mergeReassignIntoL2(a.db, { ...assets, tokenNumber: '' })).rejects.toThrow(/port token for the L2/);
+    expect(a.executed.length).toBe(0);
+    const next = candidate({ id: 'job-next', job_code: 'DRY-L1-NEXT' });
+    const b = mockDb({ candidates: [next] });
+    await expect(mergeReassignIntoL2(b.db, { ...assets, nextL1JobId: 'job-next' })).rejects.toThrow(/port token for the next L1/);
+    expect(b.executed.length).toBe(0);
+  });
+
+  it('books the L2 drop token on the L2 and the pickup token on the next L1', async () => {
+    const next = candidate({ id: 'job-next', job_code: 'DRY-L1-NEXT' });
+    const { db, executed } = mockDb({ candidates: [next] });
+    const res = await mergeReassignIntoL2(db, { ...assets, nextL1JobId: 'job-next', nextL1TokenNumber: 'TKN-L1-PICK' });
+    const l2Assign = executed.find((q) => q.sql.includes('assigned_vehicle_id = $3') && q.params[0] === res.l2JobId);
+    const l1Assign = executed.find((q) => q.sql.includes('assigned_vehicle_id = $3') && q.params[0] === 'job-next');
+    expect(l2Assign?.params[8]).toBe('TKN-L2-DROP');
+    expect(l1Assign?.params[8]).toBe('TKN-L1-PICK');
+  });
+
+  it('merges a job that is Trailer Detached at the ramp, before its ETC', async () => {
+    const { db, executed } = mockDb({ l1: { ...l1Row, status: 'TRAILER_DETACHED', placement_location: 'RAMP', trailer_detached: true } });
+    const res = await mergeReassignIntoL2(db, assets);
+    expect(res.ok).toBe(true);
+    expect(executed.some((q) => q.sql.includes("SET status = 'READY_FOR_PICKUP'") && q.params[0] === 'job-3363')).toBe(true);
+    const assign = executed.find((q) => q.sql.includes('assigned_vehicle_id = $3') && q.params[0] === res.l2JobId);
+    expect(assign?.params[2]).toBe('veh-19412');
+  });
+
   it('merges + chains the next L1 from the same terminal on the same truck', async () => {
     const next = candidate({ id: 'job-next', job_code: 'DRY-L1-NEXT' });
     const { db, executed } = mockDb({ candidates: [next] });
-    const res = await mergeReassignIntoL2(db, { ...assets, nextL1JobId: 'job-next' });
+    const res = await mergeReassignIntoL2(db, { ...assets, nextL1JobId: 'job-next', nextL1TokenNumber: 'TKN-L1-PICK' });
     expect(res.nextL1JobCode).toBe('DRY-L1-NEXT');
     // Both jobs linked (street_turn_job_id) and both assigned to the same truck
     expect(executed.some((q) => q.sql.includes('street_turn_job_id = $3') && q.params[0] === res.l2JobId)).toBe(true);

@@ -725,6 +725,7 @@ export async function POST(req: NextRequest) {
             pcsSlotStart: body.pcsSlotStart ? String(body.pcsSlotStart) : null,
             pcsSlotEnd: body.pcsSlotEnd ? String(body.pcsSlotEnd) : null,
             nextL1JobId: body.nextL1JobId ? String(body.nextL1JobId) : null,
+            nextL1TokenNumber: body.nextL1TokenNumber ? String(body.nextL1TokenNumber) : undefined,
             actor: dispatcherActor,
           });
         }
@@ -751,6 +752,7 @@ export async function POST(req: NextRequest) {
             trailerId: body.trailerId ? String(body.trailerId) : undefined,
             trailerPlate: body.trailerPlate ? String(body.trailerPlate) : undefined,
             tokenNumber: body.tokenNumber ? String(body.tokenNumber) : undefined,
+            l2TokenNumber: body.l2TokenNumber ? String(body.l2TokenNumber) : undefined,
             pcsSlotStart: body.pcsSlotStart ? String(body.pcsSlotStart) : null,
             pcsSlotEnd: body.pcsSlotEnd ? String(body.pcsSlotEnd) : null,
             actor: dispatcherActor,
