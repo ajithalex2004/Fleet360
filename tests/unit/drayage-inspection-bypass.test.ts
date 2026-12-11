@@ -34,6 +34,7 @@ describe('Port & Container Drayage — Regulatory Inspection Clearance Bypass & 
       merc_inspection: false,
       boxcare_inspection: false,
       inspection_status: 'CLEARED', // Legacy SQL DEFAULT 'CLEARED'
+      assigned_vehicle_id: 'veh-test-1', // real jobs at these stages always have a truck
       status: 'CONTAINER_PICKED',
       job_phase: 'L1',
       job_code: 'DRY-2026-0002',
@@ -102,6 +103,7 @@ describe('Port & Container Drayage — Regulatory Inspection Clearance Bypass & 
               merc_inspection: false,
               boxcare_inspection: false,
               inspection_status: 'CLEARED',
+              assigned_vehicle_id: 'veh-test-1', // real jobs at these stages always have a truck
               trailer_detached: false,
             },
           ] as unknown as T;
@@ -146,6 +148,7 @@ describe('Port & Container Drayage — Regulatory Inspection Clearance Bypass & 
       merc_inspection: false,
       boxcare_inspection: false,
       inspection_status: 'CLEARED', // Even with SQL default CLEARED, customs_inspection = true enforces hold!
+      assigned_vehicle_id: 'veh-test-1', // real jobs at these stages always have a truck
       trailer_detached: false,
     };
 
