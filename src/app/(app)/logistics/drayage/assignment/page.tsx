@@ -785,6 +785,7 @@ export default function DrayageAssignmentPage() {
   const [mergeDriverId, setMergeDriverId] = useState('');
   const [mergeTrailerId, setMergeTrailerId] = useState('');
   const [mergeToken, setMergeToken] = useState('');
+  const [mergeNextL1Token, setMergeNextL1Token] = useState('');
   const [mergeSlotStartHour, setMergeSlotStartHour] = useState<number>(6);
   const [mergeWithNextL1, setMergeWithNextL1] = useState(false);
   const [mergeCandidates, setMergeCandidates] = useState<MergeNextL1Candidate[]>([]);
@@ -801,6 +802,7 @@ export default function DrayageAssignmentPage() {
   const [chainDriverId, setChainDriverId] = useState('');
   const [chainTrailerId, setChainTrailerId] = useState('');
   const [chainToken, setChainToken] = useState('');
+  const [chainL2Token, setChainL2Token] = useState('');
   const [chainCandidates, setChainCandidates] = useState<ChainL1Candidate[]>([]);
   const [chainLoading, setChainLoading] = useState(false);
   const [chainExpectedDropAt, setChainExpectedDropAt] = useState<string | null>(null);
@@ -3089,6 +3091,7 @@ export default function DrayageAssignmentPage() {
     setMergeDriverId(job.assignedDriverId || rec.driverId);
     setMergeTrailerId(resolveLinkedTrailerIdForJob(job) || job.assignedTrailerId || rec.trailerId);
     setMergeToken('');
+    setMergeNextL1Token('');
     setMergeSlotStartHour(extractStartHourFromJob(job));
     setMergeWithNextL1(false);
     setMergeCandidates([]);
@@ -3146,6 +3149,14 @@ export default function DrayageAssignmentPage() {
       showToast('error', 'Pick the next L1, or untick "Then continue with an L1 import"');
       return;
     }
+    if (!mergeToken.trim()) {
+      showToast('error', 'Enter the port token for the L2 (drop at the return terminal)');
+      return;
+    }
+    if (mergeWithNextL1 && !mergeNextL1Token.trim()) {
+      showToast('error', 'Enter the port token for the next L1 (pickup at the terminal)');
+      return;
+    }
     const veh = vehicles.find((v) => v.id === mergeVehicleId);
     const drv = drivers.find((d) => d.id === mergeDriverId);
     const tr = trailers.find((t) => t.id === mergeTrailerId);
@@ -3164,10 +3175,11 @@ export default function DrayageAssignmentPage() {
           driverName: drv?.fullName || '',
           trailerId: mergeTrailerId,
           trailerPlate: tr?.plateNumber || mergeJob.assignedTrailerPlate || '',
-          tokenNumber: mergeToken.trim() || undefined,
+          tokenNumber: mergeToken.trim(),
           pcsSlotStart,
           pcsSlotEnd,
           nextL1JobId: mergeWithNextL1 ? mergeNextL1Id : undefined,
+          nextL1TokenNumber: mergeWithNextL1 ? mergeNextL1Token.trim() : undefined,
           actor: user?.username || undefined,
         }),
       });
@@ -3197,6 +3209,7 @@ export default function DrayageAssignmentPage() {
     setChainDriverId(job.assignedDriverId || rec.driverId);
     setChainTrailerId(job.assignedTrailerId || rec.trailerId);
     setChainToken('');
+    setChainL2Token(job.tokenNumber || '');
     setChainCandidates([]);
     setChainExpectedDropAt(null);
     setChainTerminal(job.returnTerminalName || job.terminalName || '');
@@ -3259,6 +3272,14 @@ export default function DrayageAssignmentPage() {
       showToast('error', 'Tick the box to accept the timing risk, or pick another L1');
       return;
     }
+    if (!chainL2Token.trim()) {
+      showToast('error', 'Enter the port token for the L2 (drop at the terminal)');
+      return;
+    }
+    if (!chainToken.trim()) {
+      showToast('error', 'Enter the port token for the L1 (pickup at the terminal)');
+      return;
+    }
     const veh = vehicles.find((v) => v.id === chainVehicleId);
     const drv = drivers.find((d) => d.id === chainDriverId);
     const tr = trailers.find((t) => t.id === chainTrailerId);
@@ -3281,7 +3302,8 @@ export default function DrayageAssignmentPage() {
                 trailerId: chainTrailerId,
                 trailerPlate: tr?.plateNumber || '',
               }),
-          tokenNumber: chainToken.trim() || undefined,
+          tokenNumber: chainToken.trim(),
+          l2TokenNumber: chainL2Token.trim(),
           actor: user?.username || undefined,
         }),
       });
@@ -4926,12 +4948,15 @@ export default function DrayageAssignmentPage() {
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div className="space-y-1">
-                  <label className="font-semibold text-[var(--text-muted)]">Port Token</label>
+                  <label className="font-semibold text-[var(--text-muted)]">
+                    Port Token for the L2 (drop) <span className="text-rose-400">*</span>
+                  </label>
                   <input
                     type="text"
                     value={mergeToken}
                     onChange={(e) => setMergeToken(e.target.value.toUpperCase())}
-                    placeholder="Optional"
+                    placeholder="Required"
+                    data-testid="merge-l2-token"
                     className="w-full px-3 py-2 rounded-lg bg-[var(--bg-main)] border border-[var(--border-subtle)] text-[var(--text-main)] font-mono outline-none focus:border-teal-500"
                   />
                 </div>
@@ -4998,7 +5023,10 @@ export default function DrayageAssignmentPage() {
                             type="radio"
                             name="merge-next-l1"
                             checked={mergeNextL1Id === c.jobId}
-                            onChange={() => setMergeNextL1Id(c.jobId)}
+                            onChange={() => {
+                              setMergeNextL1Id(c.jobId);
+                              setMergeNextL1Token(c.tokenNumber || '');
+                            }}
                             className="mt-0.5"
                           />
                           <span className="flex-1 min-w-0">
@@ -5037,6 +5065,22 @@ export default function DrayageAssignmentPage() {
               )}
             </div>
 
+            {mergeWithNextL1 && mergeNextL1Id && (
+              <div className="space-y-1 text-xs">
+                <label className="font-semibold text-[var(--text-muted)]">
+                  Port Token for the next L1 (pickup) <span className="text-rose-400">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={mergeNextL1Token}
+                  onChange={(e) => setMergeNextL1Token(e.target.value.toUpperCase())}
+                  placeholder="Required"
+                  data-testid="merge-next-l1-token"
+                  className="w-full px-3 py-2 rounded-lg bg-[var(--bg-main)] border border-[var(--border-subtle)] text-[var(--text-main)] font-mono outline-none focus:border-teal-500"
+                />
+              </div>
+            )}
+
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
               <button
                 type="button"
@@ -5049,7 +5093,11 @@ export default function DrayageAssignmentPage() {
               <button
                 type="button"
                 onClick={() => void handleConfirmMerge()}
-                disabled={mergeSubmitting || (mergeWithNextL1 && !mergeNextL1Id)}
+                disabled={
+                  mergeSubmitting ||
+                  !mergeToken.trim() ||
+                  (mergeWithNextL1 && (!mergeNextL1Id || !mergeNextL1Token.trim()))
+                }
                 data-testid="merge-jobs-confirm"
                 className="px-4 py-2 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold disabled:opacity-50"
               >
@@ -5184,15 +5232,33 @@ export default function DrayageAssignmentPage() {
                   </div>
                 </>
               )}
-              <div className="space-y-1">
-                <label className="font-semibold text-[var(--text-muted)]">Port Token for the L1</label>
-                <input
-                  type="text"
-                  value={chainToken}
-                  onChange={(e) => setChainToken(e.target.value.toUpperCase())}
-                  placeholder="Optional: uses the L1's own token if it has one"
-                  className="w-full px-3 py-2 rounded-lg bg-[var(--bg-main)] border border-[var(--border-subtle)] text-[var(--text-main)] font-mono outline-none focus:border-cyan-500"
-                />
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <label className="font-semibold text-[var(--text-muted)]">
+                    Port Token for the L2 (drop) <span className="text-rose-400">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={chainL2Token}
+                    onChange={(e) => setChainL2Token(e.target.value.toUpperCase())}
+                    placeholder="Required"
+                    data-testid="chain-l2-token"
+                    className="w-full px-3 py-2 rounded-lg bg-[var(--bg-main)] border border-[var(--border-subtle)] text-[var(--text-main)] font-mono outline-none focus:border-cyan-500"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="font-semibold text-[var(--text-muted)]">
+                    Port Token for the L1 (pickup) <span className="text-rose-400">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={chainToken}
+                    onChange={(e) => setChainToken(e.target.value.toUpperCase())}
+                    placeholder="Required"
+                    data-testid="chain-l1-token"
+                    className="w-full px-3 py-2 rounded-lg bg-[var(--bg-main)] border border-[var(--border-subtle)] text-[var(--text-main)] font-mono outline-none focus:border-cyan-500"
+                  />
+                </div>
               </div>
 
               <div className="space-y-2">
@@ -5230,6 +5296,7 @@ export default function DrayageAssignmentPage() {
                             onChange={() => {
                               setChainL1Id(c.jobId);
                               setChainAcceptRisk(false);
+                              setChainToken(c.tokenNumber || '');
                             }}
                             className="mt-0.5"
                           />
@@ -5306,7 +5373,13 @@ export default function DrayageAssignmentPage() {
               <button
                 type="button"
                 onClick={() => void handleConfirmChain()}
-                disabled={chainSubmitting || !selectedChainCandidate || (chainNeedsRiskAck && !chainAcceptRisk)}
+                disabled={
+                  chainSubmitting ||
+                  !selectedChainCandidate ||
+                  (chainNeedsRiskAck && !chainAcceptRisk) ||
+                  !chainToken.trim() ||
+                  !chainL2Token.trim()
+                }
                 data-testid="chain-jobs-confirm"
                 className="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-bold disabled:opacity-50"
               >

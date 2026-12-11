@@ -9316,6 +9316,8 @@ export async function executeStreetTurnTriangulation(
     holdLeg3?: boolean;
     /** Multi-leg chains: legs 4..N after leg 3, alternating L1 import / L2 empty return, on the same truck. */
     extraLegJobIds?: string[];
+    /** Port token for the outbound / next L1 pickup (the L2 drop uses tokenNumber). Defaults to tokenNumber. */
+    exportTokenNumber?: string;
     matchMode?: 'INLAND_STREET_TURN' | 'PORT_TERMINAL_RELOAD' | 'DAISY_CHAIN_3LEG' | 'MULTI_LEG_CHAIN';
     /** Port reload only: the L2 already has this truck and is under way, so link it without re-assigning it. */
     skipL2Assign?: boolean;
@@ -9498,7 +9500,7 @@ export async function executeStreetTurnTriangulation(
       driverName: args.driverName || 'Assigned Driver',
       trailerId: args.trailerId,
       trailerPlate: args.trailerPlate || 'DXB-TR-9901',
-      tokenNumber: token,
+      tokenNumber: args.exportTokenNumber?.trim() || token,
       pcsSlotStart: args.pcsSlotStart,
       pcsSlotEnd: args.pcsSlotEnd,
     });
@@ -11777,10 +11779,12 @@ const MERGE_FROM_RAMP_STATUSES = new Set([
   'FCL_REASSIGN_TO_YARD',
 ]);
 const MERGE_MID_SHUNT_STATUSES = new Set(['RE-ASSIGNED', 'TRAILER_ATTACHED']);
+/** Trailer detached at the ramp, waiting for the ETC: the container is still at the ramp, so it can be merged. */
+const MERGE_DETACHED_AT_RAMP_STATUSES = new Set(['TRAILER_DETACHED', 'CONTAINER_DETACHED', 'REASSIGN_TRAILER_DETACHED']);
 
 /**
- * An L1 can be merged into its L2 while its container is still at the warehouse RAMP: placed there,
- * waiting for (or flagged for) the Reassign-to-Yard shunt, or with the shunt truck just coupled at the ramp.
+ * An L1 can be merged into its L2 while its container is still at the warehouse RAMP: placed there, detached there
+ * and waiting for the ETC, flagged for the Reassign-to-Yard shunt, or with the shunt truck just coupled at the ramp.
  * Containers already in the yard follow the normal L2 flow, so they aren't offered.
  */
 export function isMergeableIntoL2(job: {
@@ -11796,7 +11800,9 @@ export function isMergeableIntoL2(job: {
   if (isDrayageJobCoupled(job)) return false;
   const st = String(job.status || '').trim().toUpperCase();
   if (MERGE_FROM_RAMP_STATUSES.has(st)) return true;
-  return MERGE_MID_SHUNT_STATUSES.has(st) && String(job.placementLocation || '').toUpperCase() === 'RAMP';
+  const atRamp = String(job.placementLocation || '').toUpperCase() === 'RAMP';
+  // Detached at the ramp: mergeable straight away, so dispatch can plan it before the ETC flips the job to Reassign
+  return (MERGE_MID_SHUNT_STATUSES.has(st) || MERGE_DETACHED_AT_RAMP_STATUSES.has(st)) && atRamp;
 }
 
 /** Expected drop time at the return terminal for a truck leaving the ramp now (coupling + drive + gate). */
@@ -12047,6 +12053,8 @@ export async function mergeReassignIntoL2(
     coupledReturn?: boolean;
     /** The next L1 was already re-checked (planned next job): skip the strict Merge + Next L1 list check. */
     nextL1PreChecked?: boolean;
+    /** Port token for the next L1's pickup at the terminal (required with nextL1JobId on a dispatcher merge). */
+    nextL1TokenNumber?: string;
   },
 ) {
   await ensureDrayageSchema(db);
@@ -12080,6 +12088,17 @@ export async function mergeReassignIntoL2(
       throw new Error(
         'The selected next L1 is no longer eligible (assigned, linked, a different terminal, or a chassis/DO/slot mismatch). Refresh the list and pick again.',
       );
+    }
+  }
+
+  // A dispatcher merge must book the port tokens: the L2's empty/FCL drop, and the next L1's pickup if chained.
+  // (A driver's Return to Port has nobody to type one in; dispatch books it from Needs next L1.)
+  if (!args.coupledReturn) {
+    if (!args.tokenNumber?.trim()) {
+      throw new Error('Enter the port token for the L2 (drop at the return terminal) before merging.');
+    }
+    if (args.nextL1JobId && !args.nextL1TokenNumber?.trim()) {
+      throw new Error('Enter the port token for the next L1 (pickup at the terminal) before merging.');
     }
   }
 
@@ -12136,6 +12155,7 @@ export async function mergeReassignIntoL2(
       trailerId: args.trailerId,
       trailerPlate: args.trailerPlate,
       tokenNumber: args.tokenNumber,
+      exportTokenNumber: args.nextL1TokenNumber?.trim() || undefined,
       pcsSlotStart: args.pcsSlotStart ?? null,
       pcsSlotEnd: args.pcsSlotEnd ?? null,
       actor,
@@ -12317,7 +12337,10 @@ export async function chainL2WithNextL1(
     driverName?: string;
     trailerId?: string;
     trailerPlate?: string;
+    /** Port token for the chained L1's pickup at the terminal (required). */
     tokenNumber?: string;
+    /** Port token for the L2's drop; required unless the L2 already has one. */
+    l2TokenNumber?: string;
     pcsSlotStart?: string | null;
     pcsSlotEnd?: string | null;
     actor?: string;
@@ -12362,6 +12385,23 @@ export async function chainL2WithNextL1(
   if (pick.blockers.length > 0) {
     throw new Error(`${pick.jobCode} can't be chained: ${pick.blockers.join('; ')}`);
   }
+  // Both port tokens are mandatory: the L2's drop and the chained L1's pickup
+  const l1Token = args.tokenNumber?.trim() || '';
+  const l2Token = args.l2TokenNumber?.trim() || String(l2.token_number || l2.pcs_token_number || '').trim();
+  if (!l1Token) throw new Error('Enter the port token for the L1 (pickup at the terminal) before chaining.');
+  if (!l2Token) throw new Error('Enter the port token for the L2 (drop at the terminal) before chaining.');
+
+  // Record the L2's drop token when dispatch entered or corrected it
+  if (args.l2TokenNumber?.trim() && args.l2TokenNumber.trim() !== String(l2.token_number || '').trim()) {
+    await db.$executeRawUnsafe(
+      `UPDATE logistics_drayage_jobs
+          SET token_number = $3, pcs_token_number = $3, pcs_token_status = 'BOOKED', updated_at = NOW()
+        WHERE id = $1 AND tenant_id = $2`,
+      args.l2JobId,
+      args.tenantId,
+      l2Token,
+    );
+  }
 
   const chain = await executeStreetTurnTriangulation(db, {
     tenantId: args.tenantId,
@@ -12375,7 +12415,8 @@ export async function chainL2WithNextL1(
     driverName: truck.driverName || undefined,
     trailerId: truck.trailerId,
     trailerPlate: truck.trailerPlate || undefined,
-    tokenNumber: args.tokenNumber?.trim() || pick.tokenNumber || undefined,
+    tokenNumber: l2Token,
+    exportTokenNumber: l1Token,
     pcsSlotStart: args.pcsSlotStart ?? pick.pcsSlotStart,
     pcsSlotEnd: args.pcsSlotEnd ?? pick.pcsSlotEnd,
     actor,
