@@ -1066,6 +1066,71 @@ export function DrayageSuperAdminConfigModal({
               })}
             </div>
           </div>
+
+          {/* Section 8: Dispatcher hours and off-hours auto-chain */}
+          <div
+            style={{
+              padding: '1rem 1.1rem',
+              borderRadius: '12px',
+              background: '#f8fafc',
+              border: '1px solid #e2e8f0',
+            }}
+          >
+            <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#0f172a', marginBottom: '0.3rem' }}>
+              8. Dispatcher Hours &amp; Off-Hours Auto-Chain
+            </div>
+            <div style={{ fontSize: '0.74rem', color: '#475569', marginBottom: '0.6rem' }}>
+              Outside these hours (Dubai time) nobody is on the dispatch desk. With auto-chain on, when a driver taps
+              <b> Return to Port</b> with no planned next job, the system chains the best pending L1 at that terminal
+              on the same truck, only if it has no blockers and no timing warnings. Every automatic decision appears
+              under <b>Overnight decisions</b> on Job Assignment, with Undo.
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.6rem' }}>
+              <span style={{ fontSize: '0.74rem', color: '#475569' }}>On duty from</span>
+              <input
+                type="time"
+                data-testid="cfg-dispatch-hours-start"
+                value={draft.dispatcherHoursStart ?? '07:00'}
+                onChange={(e) => setDraft((prev) => ({ ...prev, dispatcherHoursStart: e.target.value || '07:00' }))}
+                style={{ padding: '5px 8px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.76rem', fontWeight: 800, color: '#0f172a' }}
+              />
+              <span style={{ fontSize: '0.74rem', color: '#475569' }}>to</span>
+              <input
+                type="time"
+                data-testid="cfg-dispatch-hours-end"
+                value={draft.dispatcherHoursEnd ?? '19:00'}
+                onChange={(e) => setDraft((prev) => ({ ...prev, dispatcherHoursEnd: e.target.value || '19:00' }))}
+                style={{ padding: '5px 8px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.76rem', fontWeight: 800, color: '#0f172a' }}
+              />
+              <span style={{ fontSize: '0.7rem', color: '#64748b' }}>(same start and end = around the clock)</span>
+            </div>
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
+              {[false, true].map((on) => {
+                const active = Boolean(draft.autoChainOffHours) === on;
+                return (
+                  <button
+                    key={String(on)}
+                    type="button"
+                    data-testid={`cfg-auto-chain-${on ? 'on' : 'off'}`}
+                    onClick={() => setDraft((prev) => ({ ...prev, autoChainOffHours: on }))}
+                    style={{
+                      flex: 1,
+                      padding: '7px 10px',
+                      borderRadius: '8px',
+                      fontSize: '0.74rem',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                      background: active ? (on ? '#0f766e' : '#0f172a') : '#ffffff',
+                      color: active ? '#ffffff' : '#334155',
+                      border: active ? `1px solid ${on ? '#0f766e' : '#0f172a'}` : '1px solid #cbd5e1',
+                    }}
+                  >
+                    {on ? 'Auto-Chain Outside Hours' : 'Off (Dispatch Decides)'}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
         {/* Footer */}

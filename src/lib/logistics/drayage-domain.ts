@@ -374,6 +374,11 @@ export interface DrayageAutomationConfig {
   coupledAlertGraceMinutes: number;
   /** Smart Analysis: longest chain it may propose (2–6). 2 = L2 + L1 only; 3 = 3-Leg Daisy-Chain; 4–6 = longer chains. */
   smartAnalysisMaxLegs: number;
+  /** Dispatcher on-duty hours (Dubai time, "HH:MM"). A window may cross midnight (e.g. 22:00–06:00). */
+  dispatcherHoursStart: string;
+  dispatcherHoursEnd: string;
+  /** Outside dispatcher hours, chain the best clean next L1 automatically when a driver taps Return to Port. */
+  autoChainOffHours: boolean;
   updatedAt?: string;
   updatedBy?: string;
 }
@@ -393,6 +398,9 @@ export const DEFAULT_DRAYAGE_AUTOMATION_CONFIG: DrayageAutomationConfig = {
   driverJobRejectEnabled: false,
   coupledAlertGraceMinutes: 30,
   smartAnalysisMaxLegs: 3,
+  dispatcherHoursStart: '07:00',
+  dispatcherHoursEnd: '19:00',
+  autoChainOffHours: false,
 };
 
 export interface StreetTurnMatch {
@@ -1206,7 +1214,9 @@ export interface DrayageAlertItem {
     | 'PORT_TOKEN_PENDING'
     | 'REASSIGN_ETC_T15'
     | 'REASSIGN_ETC_EXPIRED'
-    | 'COUPLED_TRUCK_OVERDUE';
+    | 'COUPLED_TRUCK_OVERDUE'
+    | 'NEEDS_NEXT_L1'
+    | 'TOKEN_MISSING';
   severity: 'URGENT' | 'CRITICAL' | 'WARNING';
   title: string;
   message: string;
@@ -3794,6 +3804,51 @@ export async function getDrayageWorkspaceData(db: DrayageDbClient, tenantId: str
       ((minsRemaining !== null && minsRemaining > 0 && minsRemaining <= 15) ||
         String(j.etcAlertStatus || '').toUpperCase() === 'T15_WARNING');
 
+    // Driver / system-started job with only a placeholder port token → dispatch must book the real one
+    if (isDrayageTokenMissing(j)) {
+      const key = `token-missing-${j.id}`;
+      alerts.push({
+        id: key,
+        tenantId,
+        type: 'TOKEN_MISSING',
+        severity: 'CRITICAL',
+        title: `🎫 Port token missing — ${j.jobCode} (${j.containerNumber})`,
+        message: `${j.jobCode} on ${j.assignedVehiclePlate ?? 'the truck'} (${j.assignedDriverName ?? 'driver'}) was started without a real port token at ${j.jobPhase === 'L2' ? j.returnTerminalName || j.terminalName : j.terminalName}. Book the token (⋮ → Book Port Token).`,
+        terminalName: j.returnTerminalName || j.terminalName,
+        containerId: j.containerId,
+        containerNumber: j.containerNumber,
+        jobId: j.id,
+        jobCode: j.jobCode,
+        driverName: j.assignedDriverName,
+        driverPhone: null,
+        acknowledged: ackSet.has(key),
+        createdAt: j.updatedAt,
+      });
+    }
+
+    // Phase 3: an L2 on its way to the port with a truck but no next job → dispatch should chain an L1
+    if (needsNextL1(j)) {
+      const key = `needs-next-${j.id}`;
+      alerts.push({
+        id: key,
+        tenantId,
+        type: 'NEEDS_NEXT_L1',
+        severity: 'WARNING',
+        title: `🚚 Needs next L1 — ${j.assignedVehiclePlate ?? 'truck'} after ${j.jobCode}`,
+        message: `${j.assignedVehiclePlate ?? 'The truck'} (${j.assignedDriverName ?? 'driver'}) drops ${j.containerNumber} at ${j.returnTerminalName || j.terminalName} with no next job. Chain a pending L1 from that terminal.`,
+        terminalName: j.returnTerminalName || j.terminalName,
+        containerId: j.containerId,
+        containerNumber: j.containerNumber,
+        jobId: j.id,
+        jobCode: j.jobCode,
+        driverName: j.assignedDriverName,
+        driverPhone: null,
+        acknowledged: ackSet.has(key),
+        createdAt: j.updatedAt,
+      });
+      continue;
+    }
+
     if (j.jobPhase === 'L1' && !j.l2Activated && st !== 'COMPLETED' && isDrayageJobCoupled(j)) {
       // Remain Coupled: no Reassign alerts (the truck is still on the job). Dispatch is alerted once a
       // coupled ramp job runs past its ETC + the company's grace minutes.
@@ -5564,6 +5619,38 @@ export async function returnCoupledJobToPort(
     else plannedNextReleasedReason = check.reason;
   }
 
+  // Phase 3: outside dispatcher hours, with auto-chain on and nothing planned (or the plan no longer fits),
+  // chain the best clean L1 at the return terminal.
+  let autoChained = false;
+  let autoChainSkippedReason: string | undefined;
+  let offHoursWindow = '';
+  if (!plannedNextL1Id) {
+    const cfg = await getTenantAutomationConfig(db, args.tenantId);
+    offHoursWindow = `${cfg.dispatcherHoursStart}–${cfg.dispatcherHoursEnd}`;
+    if (cfg.autoChainOffHours && !isWithinDispatcherHours(cfg)) {
+      const pick = await pickAutoChainNextL1(db, { tenantId: args.tenantId, sourceJob: l1 });
+      if (pick.ok) {
+        plannedNextL1Id = pick.nextL1JobId;
+        autoChained = true;
+      } else {
+        autoChainSkippedReason = pick.reason;
+      }
+    }
+  }
+
+  // Keep the next L1's own booked token (if any) instead of a placeholder
+  let nextL1OwnToken = '';
+  if (plannedNextL1Id) {
+    const nextRows = await db
+      .$queryRawUnsafe<Array<{ token_number: string | null; pcs_token_number: string | null }>>(
+        `SELECT token_number, pcs_token_number FROM logistics_drayage_jobs WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+        plannedNextL1Id,
+        args.tenantId,
+      )
+      .catch(() => []);
+    nextL1OwnToken = String(nextRows[0]?.pcs_token_number || nextRows[0]?.token_number || '').trim();
+  }
+
   const merged = await mergeReassignIntoL2(db, {
     tenantId: args.tenantId,
     l1JobId: args.l1JobId,
@@ -5577,7 +5664,24 @@ export async function returnCoupledJobToPort(
     coupledReturn: true,
     nextL1JobId: plannedNextL1Id,
     nextL1PreChecked: Boolean(plannedNextL1Id),
+    nextL1TokenNumber: nextL1OwnToken || undefined,
   });
+
+  // Nobody typed a port token: flag the new L2 (and a chained L1 without its own token) for dispatch to book
+  await db.$executeRawUnsafe(
+    `UPDATE logistics_drayage_jobs SET pcs_token_status = $3, updated_at = NOW() WHERE id = $1 AND tenant_id = $2`,
+    merged.l2JobId,
+    args.tenantId,
+    DRAYAGE_TOKEN_MISSING,
+  );
+  if (plannedNextL1Id && merged.nextL1JobCode && !nextL1OwnToken) {
+    await db.$executeRawUnsafe(
+      `UPDATE logistics_drayage_jobs SET pcs_token_status = $3, updated_at = NOW() WHERE id = $1 AND tenant_id = $2`,
+      plannedNextL1Id,
+      args.tenantId,
+      DRAYAGE_TOKEN_MISSING,
+    );
+  }
 
   // The container is already on this truck's chassis: the L2 starts at Container Picked.
   await db.$executeRawUnsafe(
@@ -5594,6 +5698,35 @@ export async function returnCoupledJobToPort(
     args.l1JobId,
     args.tenantId,
   );
+  // The chained next L1 (planned or automatic) arrives pre-accepted
+  if (plannedNextL1Id && merged.nextL1JobCode) {
+    await preAcceptChainedL1(db, {
+      tenantId: args.tenantId,
+      jobId: plannedNextL1Id,
+      jobCode: merged.nextL1JobCode,
+      reason: `chained after ${merged.l2JobCode} on ${String(l1.assigned_vehicle_plate || 'the same truck')}`,
+    });
+    if (autoChained) {
+      await logDrayageStatus(db, {
+        tenantId: args.tenantId,
+        jobId: plannedNextL1Id,
+        jobCode: merged.nextL1JobCode,
+        status: DRAYAGE_NEXT_JOB_AUTO_CHAINED,
+        notes: `Auto-chained outside dispatcher hours (${offHoursWindow}) after ${merged.l2JobCode} on ${String(l1.assigned_vehicle_plate || 'the same truck')} (${String(l1.assigned_driver_name || 'driver')}). Undo is possible until Container Picked.`,
+        actor: 'System (off-hours auto-chain)',
+      });
+    }
+  } else if (autoChainSkippedReason) {
+    await logDrayageStatus(db, {
+      tenantId: args.tenantId,
+      jobId: merged.l2JobId,
+      jobCode: merged.l2JobCode,
+      status: 'NEXT_JOB_NOT_FOUND',
+      notes: `Outside dispatcher hours: no next L1 was chained (${autoChainSkippedReason}). The truck is free after its drop.`,
+      actor: 'System (off-hours auto-chain)',
+    });
+  }
+
   const label = resolveCoupledReturnLabel(l1.shipment_type ? String(l1.shipment_type) : null);
   await logDrayageStatus(db, {
     tenantId: args.tenantId,
@@ -5610,6 +5743,7 @@ export async function returnCoupledJobToPort(
     l2JobCode: merged.l2JobCode,
     nextL1JobCode: merged.nextL1JobCode,
     plannedNextReleasedReason,
+    autoChained,
   };
 }
 
@@ -5887,6 +6021,341 @@ export async function clearPlannedNextL1(
   return { ok: true as const, cleared: true };
 }
 
+// =============================================================================
+// REMAIN COUPLED, PHASE 3: UNATTENDED HOURS. Outside dispatcher hours a Return to Port with no planned next
+// job auto-chains the best clean L1 at the return terminal. Chained L1s arrive pre-accepted, every automatic
+// decision can be undone until the L1's container is picked up, and dispatch sees trucks without a next job.
+// =============================================================================
+
+/** pcs_token_status for a job a driver or the system started without a real port token (dispatch must book it). */
+export const DRAYAGE_TOKEN_MISSING = 'MISSING';
+
+/** Has this job a truck but only a placeholder port token (driver's Return to Port or a system chain)? */
+export function isDrayageTokenMissing(job: {
+  pcsTokenStatus?: string | null;
+  assignedVehicleId?: string | null;
+  status?: string | null;
+}): boolean {
+  if (!job.assignedVehicleId) return false;
+  if (String(job.pcsTokenStatus || '').toUpperCase() !== DRAYAGE_TOKEN_MISSING) return false;
+  const st = String(job.status || '').toUpperCase();
+  return !['COMPLETED', 'CANCELLED', 'CONTAINER_DROPPED', 'EMPTY_DEPOSITED', 'STREET_TURNED'].includes(st);
+}
+
+/** Dispatch books the real port token on a job (clears the "token missing" flag). */
+export async function bookDrayageJobToken(
+  db: DrayageDbClient,
+  args: { tenantId: string; jobId: string; tokenNumber: string; actor?: string },
+) {
+  await ensureDrayageSchema(db);
+  const token = String(args.tokenNumber || '').trim().toUpperCase();
+  if (!token) throw new Error('Enter the port token.');
+  const rows = await db.$queryRawUnsafe<Array<Record<string, unknown>>>(
+    `SELECT * FROM logistics_drayage_jobs WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+    args.jobId,
+    args.tenantId,
+  );
+  const job = rows[0];
+  if (!job) throw new Error('Drayage job not found');
+  const previous = String(job.token_number || '').trim();
+  await db.$executeRawUnsafe(
+    `UPDATE logistics_drayage_jobs
+        SET token_number = $3, pcs_token_number = $3, pcs_token_status = 'BOOKED', updated_at = NOW()
+      WHERE id = $1 AND tenant_id = $2`,
+    args.jobId,
+    args.tenantId,
+    token,
+  );
+  if (job.container_id) {
+    await db.$executeRawUnsafe(
+      `UPDATE logistics_drayage_containers
+          SET pcs_token_number = $3, pcs_token_status = 'BOOKED', updated_at = NOW()
+        WHERE id = $1 AND tenant_id = $2`,
+      String(job.container_id),
+      args.tenantId,
+      token,
+    );
+  }
+  await logDrayageStatus(db, {
+    tenantId: args.tenantId,
+    jobId: args.jobId,
+    jobCode: String(job.job_code || ''),
+    status: 'TOKEN_BOOKED',
+    notes: `Port token booked: ${token}${previous && previous !== token ? ` (replaces ${previous})` : ''}`,
+    actor: args.actor || 'Dispatcher',
+  });
+  return { ok: true as const, jobCode: String(job.job_code || ''), tokenNumber: token };
+}
+
+/**
+ * "Needs next L1": an L2 with a truck, not yet dropped, and not chained to a next job — from the moment it is
+ * assigned (e.g. straight after Merge → Port) until the drop. Its truck becomes free at the terminal, so dispatch
+ * should chain a pending L1 collected there.
+ */
+export function needsNextL1(job: {
+  jobPhase?: string | null;
+  jobCode?: string | null;
+  status?: string | null;
+  assignedVehicleId?: string | null;
+  streetTurnJobId?: string | null;
+  bogieJobId?: string | null;
+  trailerDetached?: boolean | null;
+}): boolean {
+  const isL2 = String(job.jobPhase || '').toUpperCase() === 'L2' || String(job.jobCode || '').toUpperCase().includes('-L2');
+  if (!isL2 || !job.assignedVehicleId || job.streetTurnJobId || job.bogieJobId) return false;
+  const status = String(job.status || '').trim().toUpperCase();
+  const stage = getDrayageOperationalStageIndex(status, Boolean(job.trailerDetached), true);
+  const assignedNotStarted = ['ASSIGNED', 'RE-ASSIGNED', 'ACCEPTED'].includes(status);
+  return (assignedNotStarted || stage >= DRAYAGE_L2_STAGE.CONTAINER_PICKED) && stage < DRAYAGE_L2_STAGE.DROPPED;
+}
+
+/** Status log written on the next L1 when the system chained it outside dispatcher hours. */
+export const DRAYAGE_NEXT_JOB_AUTO_CHAINED = 'NEXT_JOB_AUTO_CHAINED';
+export interface OvernightChainDecision {
+  logId: string;
+  decidedAt: string;
+  notes: string;
+  l1JobId: string;
+  l1JobCode: string;
+  l1Status: string;
+  containerNumber: string;
+  terminalName: string;
+  warehouseName: string;
+  l2JobId: string | null;
+  l2JobCode: string | null;
+  vehiclePlate: string | null;
+  driverName: string | null;
+  canUndo: boolean;
+  undone: boolean;
+  /** The chained L1 has no real port token yet. */
+  tokenMissing: boolean;
+}
+
+/** Automatic chains made outside dispatcher hours in the last `hours` hours, newest first, with undo state. */
+export async function listOvernightChainDecisions(
+  db: DrayageDbClient,
+  args: { tenantId: string; hours?: number },
+): Promise<OvernightChainDecision[]> {
+  await ensureDrayageSchema(db);
+  const hours = Math.min(168, Math.max(1, Math.round(Number(args.hours ?? 24))));
+  const logs = await db.$queryRawUnsafe<Array<{ id: string; job_id: string; notes: string | null; created_at: Date | string }>>(
+    `SELECT id, job_id, notes, created_at
+       FROM logistics_drayage_status_logs
+      WHERE tenant_id = $1 AND status = $2 AND created_at >= NOW() - ($3::int * INTERVAL '1 hour')
+      ORDER BY created_at DESC
+      LIMIT 100`,
+    args.tenantId,
+    DRAYAGE_NEXT_JOB_AUTO_CHAINED,
+    hours,
+  );
+  if (logs.length === 0) return [];
+  const ids = Array.from(new Set(logs.map((l) => String(l.job_id))));
+  const jobs = await db.$queryRawUnsafe<Array<Record<string, unknown>>>(
+    `SELECT * FROM logistics_drayage_jobs WHERE tenant_id = $1 AND id = ANY($2::text[])`,
+    args.tenantId,
+    ids,
+  );
+  const l2Ids = jobs.map((j) => (j.street_turn_job_id ? String(j.street_turn_job_id) : '')).filter(Boolean);
+  const l2Rows = l2Ids.length
+    ? await db.$queryRawUnsafe<Array<{ id: string; job_code: string }>>(
+        `SELECT id, job_code FROM logistics_drayage_jobs WHERE tenant_id = $1 AND id = ANY($2::text[])`,
+        args.tenantId,
+        l2Ids,
+      )
+    : [];
+  const undoneRows = await db
+    .$queryRawUnsafe<Array<{ job_id: string; created_at: Date | string }>>(
+      `SELECT job_id, created_at FROM logistics_drayage_status_logs
+        WHERE tenant_id = $1 AND status = 'NEXT_JOB_UNDONE' AND job_id = ANY($2::text[])`,
+      args.tenantId,
+      ids,
+    )
+    .catch(() => []);
+  return logs.flatMap((log) => {
+    const j = jobs.find((row) => String(row.id) === String(log.job_id));
+    if (!j) return [];
+    const l2Id = j.street_turn_job_id ? String(j.street_turn_job_id) : null;
+    const decidedMs = new Date(String(log.created_at)).getTime();
+    const undone = undoneRows.some(
+      (u) => String(u.job_id) === String(log.job_id) && new Date(String(u.created_at)).getTime() >= decidedMs,
+    );
+    return [
+      {
+        logId: String(log.id),
+        decidedAt: new Date(decidedMs).toISOString(),
+        notes: String(log.notes || ''),
+        l1JobId: String(j.id),
+        l1JobCode: String(j.job_code || ''),
+        l1Status: String(j.status || ''),
+        containerNumber: String(j.container_number || ''),
+        terminalName: String(j.terminal_name || ''),
+        warehouseName: String(j.warehouse_name || ''),
+        l2JobId: l2Id,
+        l2JobCode: l2Id ? String(l2Rows.find((r) => String(r.id) === l2Id)?.job_code || '') || null : null,
+        vehiclePlate: j.assigned_vehicle_plate ? String(j.assigned_vehicle_plate) : null,
+        driverName: j.assigned_driver_name ? String(j.assigned_driver_name) : null,
+        canUndo:
+          !undone &&
+          canUndoChainedNextL1({
+            jobPhase: j.job_phase ? String(j.job_phase) : null,
+            status: j.status ? String(j.status) : null,
+            streetTurnJobId: l2Id,
+          }),
+        undone,
+        tokenMissing: String(j.pcs_token_status || '').toUpperCase() === DRAYAGE_TOKEN_MISSING,
+      },
+    ];
+  });
+}
+
+/** A chained next L1 can be undone until its container is picked up. */
+const CHAIN_UNDOABLE_STATUSES = new Set(['ASSIGNED', 'ACCEPTED', 'AWAITING_CONTAINER']);
+
+/** Can this chained next L1 still be undone (linked, not yet at Container Picked)? */
+export function canUndoChainedNextL1(job: {
+  jobPhase?: string | null;
+  status?: string | null;
+  streetTurnJobId?: string | null;
+}): boolean {
+  return (
+    String(job.jobPhase || '').toUpperCase() === 'L1' &&
+    Boolean(job.streetTurnJobId) &&
+    CHAIN_UNDOABLE_STATUSES.has(String(job.status || '').trim().toUpperCase())
+  );
+}
+
+/**
+ * Best L1 to auto-chain after a coupled job returns to the port: pending, unassigned, unlinked and unreserved at
+ * the return terminal, with no blockers AND no timing warnings (nobody is on duty to accept a risk).
+ */
+async function pickAutoChainNextL1(
+  db: DrayageDbClient,
+  args: { tenantId: string; sourceJob: Record<string, unknown>; now?: Date },
+): Promise<{ ok: true; nextL1JobId: string; nextL1JobCode: string } | { ok: false; reason: string }> {
+  const now = args.now ?? new Date();
+  const sourceId = String(args.sourceJob.id);
+  const ctx = await loadPlanContext(db, args.tenantId, sourceId, now);
+  const rows = await queryPendingL1sAtTerminal(db, args.tenantId, sourceId, ctx.returnTerminalId, ctx.returnTerminalName);
+  const lineCode = String(args.sourceJob.container_number || '').slice(0, 4).toUpperCase();
+  const expectedDrop = estimateMergeDropAt(ctx.distanceKm, now);
+  const clean = rows
+    .map((r) => evaluateNextL1Row(r, { trailerType: ctx.trailerType, expectedDrop, now, lineCode }))
+    .filter((c) => c.blockers.length === 0 && c.warnings.length === 0)
+    .sort((a, b) => b.score - a.score);
+  if (clean.length === 0) {
+    return {
+      ok: false,
+      reason:
+        rows.length === 0
+          ? `no pending L1 is waiting at ${ctx.returnTerminalName}`
+          : `no pending L1 at ${ctx.returnTerminalName} fits without a blocker or timing risk`,
+    };
+  }
+  return { ok: true, nextL1JobId: clean[0].jobId, nextL1JobCode: clean[0].jobCode };
+}
+
+/** A chained next L1 arrives already accepted: the driver's next step is Reached @ Terminal - Awaiting Container. */
+async function preAcceptChainedL1(
+  db: DrayageDbClient,
+  args: { tenantId: string; jobId: string; jobCode: string; reason: string },
+) {
+  await db.$executeRawUnsafe(
+    `UPDATE logistics_drayage_jobs
+        SET status = 'ACCEPTED', updated_at = NOW()
+      WHERE id = $1 AND tenant_id = $2 AND status = 'ASSIGNED'`,
+    args.jobId,
+    args.tenantId,
+  );
+  await logDrayageStatus(db, {
+    tenantId: args.tenantId,
+    jobId: args.jobId,
+    jobCode: args.jobCode,
+    status: 'ACCEPTED',
+    notes: `Pre-accepted: ${args.reason}`,
+    actor: 'System (chained next job)',
+  });
+}
+
+/**
+ * Undo a chained next L1 (automatic or not) before its container is picked up: the L1 goes back to Pending with no
+ * truck, and the link to the L2 is removed so the truck is free after its drop.
+ */
+export async function undoChainedNextL1(
+  db: DrayageDbClient,
+  args: { tenantId: string; l1JobId: string; actor?: string; reason?: string },
+) {
+  await ensureDrayageSchema(db);
+  const rows = await db.$queryRawUnsafe<Array<Record<string, unknown>>>(
+    `SELECT * FROM logistics_drayage_jobs WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+    args.l1JobId,
+    args.tenantId,
+  );
+  const l1 = rows[0];
+  if (!l1) throw new Error('Drayage job not found');
+  const code = String(l1.job_code || '');
+  if (
+    !canUndoChainedNextL1({
+      jobPhase: l1.job_phase ? String(l1.job_phase) : null,
+      status: l1.status ? String(l1.status) : null,
+      streetTurnJobId: l1.street_turn_job_id ? String(l1.street_turn_job_id) : null,
+    })
+  ) {
+    throw new Error(
+      `${code} can't be undone: only a chained L1 that hasn't reached Container Picked can go back to the queue (now ${String(l1.status || '')}).`,
+    );
+  }
+  const l2Id = String(l1.street_turn_job_id);
+  const actor = args.actor || 'Dispatcher';
+  const reason = args.reason?.trim() || 'undone by dispatch';
+  await db.$executeRawUnsafe(
+    `UPDATE logistics_drayage_jobs
+        SET status = 'PENDING',
+            street_turn_job_id = NULL,
+            assigned_vehicle_id = NULL,
+            assigned_vehicle_plate = NULL,
+            assigned_driver_id = NULL,
+            assigned_driver_name = NULL,
+            assigned_trailer_id = NULL,
+            assigned_trailer_plate = NULL,
+            notes = COALESCE(notes || ' | ', '') || $3,
+            updated_at = NOW()
+      WHERE id = $1 AND tenant_id = $2`,
+    args.l1JobId,
+    args.tenantId,
+    `[CHAIN_UNDONE] Chained next job undone (${reason}); back to the queue`,
+  );
+  await db.$executeRawUnsafe(
+    `UPDATE logistics_drayage_jobs
+        SET street_turn_job_id = NULL, updated_at = NOW()
+      WHERE id = $1 AND tenant_id = $2 AND street_turn_job_id = $3`,
+    l2Id,
+    args.tenantId,
+    args.l1JobId,
+  );
+  const l2Rows = await db
+    .$queryRawUnsafe<Array<{ job_code: string }>>(
+      `SELECT job_code FROM logistics_drayage_jobs WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+      l2Id,
+      args.tenantId,
+    )
+    .catch(() => []);
+  const l2Code = String(l2Rows[0]?.job_code || l2Id);
+  for (const [jobId, jobCode] of [
+    [args.l1JobId, code],
+    [l2Id, l2Code],
+  ] as Array<[string, string]>) {
+    await logDrayageStatus(db, {
+      tenantId: args.tenantId,
+      jobId,
+      jobCode,
+      status: 'NEXT_JOB_UNDONE',
+      notes: `${code} unchained from ${l2Code} (${reason}); ${code} is back in the queue`,
+      actor,
+    });
+  }
+  return { ok: true as const, l1JobCode: code, l2JobCode: l2Code };
+}
+
 export async function updateDrayageJobExecutionStatus(
   db: DrayageDbClient,
   args: DrayageStatusUpdateArgs,
@@ -5921,7 +6390,8 @@ export async function updateDrayageJobExecutionStatus(
             'POD_SIGNED / EPOD_CAPTURED', 'RETURN_TERMINAL_CHANGED', 'JOB_EDITED',
             'DRIVER_EXPENSE_RECEIPT', 'REMAIN_COUPLED', 'UNLOAD_LOAD_COMPLETE',
             'SHUNTING_TO_YARD', 'SHUNTING_TO_RAMP', 'COUPLED_TRUCK_OVERDUE',
-            'NEXT_JOB_PLANNED', 'NEXT_JOB_RELEASED', 'NEXT_JOB_STARTED'
+            'NEXT_JOB_PLANNED', 'NEXT_JOB_RELEASED', 'NEXT_JOB_STARTED',
+            'NEXT_JOB_AUTO_CHAINED', 'NEXT_JOB_UNDONE', 'NEXT_JOB_NOT_FOUND', 'TOKEN_BOOKED'
           )
         ORDER BY created_at DESC
         LIMIT 1`,
@@ -7102,6 +7572,36 @@ export function computeHaversineKm(lat1: number, lon1: number, lat2: number, lon
   return R * c;
 }
 
+/** "HH:MM" (24h) or the fallback when missing / invalid. */
+export function normalizeClockTime(value: unknown, fallback: string): string {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(value ?? '').trim());
+  if (!m) return fallback;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h > 23 || min > 59) return fallback;
+  return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+}
+
+/**
+ * Is a dispatcher on duty at `now` (Dubai time, UTC+4)? The window is [start, end); when start > end it
+ * crosses midnight. Start = end means dispatchers are on duty around the clock.
+ */
+export function isWithinDispatcherHours(
+  cfg: Pick<DrayageAutomationConfig, 'dispatcherHoursStart' | 'dispatcherHoursEnd'>,
+  now: Date = new Date(),
+): boolean {
+  const toMin = (hhmm: string) => {
+    const [h, m] = hhmm.split(':').map(Number);
+    return h * 60 + m;
+  };
+  const start = toMin(normalizeClockTime(cfg.dispatcherHoursStart, '07:00'));
+  const end = toMin(normalizeClockTime(cfg.dispatcherHoursEnd, '19:00'));
+  if (start === end) return true;
+  const dubai = new Date(now.getTime() + 4 * 3_600_000);
+  const cur = dubai.getUTCHours() * 60 + dubai.getUTCMinutes();
+  return start < end ? cur >= start && cur < end : cur >= start || cur < end;
+}
+
 /** Longest Smart Analysis chain a company may choose. */
 export const SMART_ANALYSIS_MAX_LEGS_LIMIT = 6;
 
@@ -7220,6 +7720,12 @@ export async function getTenantAutomationConfig(
     smartAnalysisMaxLegs: clampSmartAnalysisMaxLegs(
       parsed.smartAnalysisMaxLegs ?? DEFAULT_DRAYAGE_AUTOMATION_CONFIG.smartAnalysisMaxLegs,
     ),
+    dispatcherHoursStart: normalizeClockTime(parsed.dispatcherHoursStart, DEFAULT_DRAYAGE_AUTOMATION_CONFIG.dispatcherHoursStart),
+    dispatcherHoursEnd: normalizeClockTime(parsed.dispatcherHoursEnd, DEFAULT_DRAYAGE_AUTOMATION_CONFIG.dispatcherHoursEnd),
+    autoChainOffHours:
+      typeof parsed.autoChainOffHours === 'boolean'
+        ? parsed.autoChainOffHours
+        : DEFAULT_DRAYAGE_AUTOMATION_CONFIG.autoChainOffHours,
     updatedAt: logRows[0]?.created_at ? new Date(String(logRows[0].created_at)).toISOString() : undefined,
     updatedBy: logRows[0]?.actor ? String(logRows[0].actor) : undefined,
   };
@@ -7295,6 +7801,10 @@ export async function saveTenantAutomationConfig(
       args.config.coupledAlertGraceMinutes ?? current.coupledAlertGraceMinutes,
     ),
     smartAnalysisMaxLegs: clampSmartAnalysisMaxLegs(args.config.smartAnalysisMaxLegs ?? current.smartAnalysisMaxLegs),
+    dispatcherHoursStart: normalizeClockTime(args.config.dispatcherHoursStart, current.dispatcherHoursStart),
+    dispatcherHoursEnd: normalizeClockTime(args.config.dispatcherHoursEnd, current.dispatcherHoursEnd),
+    autoChainOffHours:
+      typeof args.config.autoChainOffHours === 'boolean' ? args.config.autoChainOffHours : current.autoChainOffHours,
     updatedAt: new Date().toISOString(),
     updatedBy: args.actor || 'Super Admin',
   };
@@ -12162,6 +12672,15 @@ export async function mergeReassignIntoL2(
     });
     nextL1JobCode = chain.exportJobCode;
     chainRef = chain.streetTurnRef;
+    // Merge + Next L1 by dispatch: the chained L1 arrives pre-accepted (Return to Port does this itself)
+    if (!args.coupledReturn && nextL1JobCode) {
+      await preAcceptChainedL1(db, {
+        tenantId: args.tenantId,
+        jobId: args.nextL1JobId,
+        jobCode: nextL1JobCode,
+        reason: `chained by dispatch after ${l2JobCode} on ${args.vehiclePlate || 'the same truck'}`,
+      });
+    }
   } else {
     await assignDrayageJob(db, {
       tenantId: args.tenantId,
@@ -12420,6 +12939,13 @@ export async function chainL2WithNextL1(
     pcsSlotStart: args.pcsSlotStart ?? pick.pcsSlotStart,
     pcsSlotEnd: args.pcsSlotEnd ?? pick.pcsSlotEnd,
     actor,
+  });
+
+  await preAcceptChainedL1(db, {
+    tenantId: args.tenantId,
+    jobId: args.l1JobId,
+    jobCode: pick.jobCode,
+    reason: `chained by dispatch after ${l2JobCode} on ${truck.vehiclePlate || 'the same truck'}`,
   });
 
   const summary =

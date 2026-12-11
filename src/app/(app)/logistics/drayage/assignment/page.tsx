@@ -54,6 +54,7 @@ import { DrayageSuperAdminConfigModal } from '@/components/logistics/drayage/Dra
 import { PlanNextJobModal } from '@/components/logistics/drayage/PlanNextJobModal';
 import { ExtendEtcModal, describeEtcCountdown, formatEtcDubai } from '@/components/logistics/drayage/ExtendEtcModal';
 import { RowActionsMenu, type RowActionItem } from '@/components/logistics/drayage/RowActionsMenu';
+import { UnattendedHoursPanels } from '@/components/logistics/drayage/UnattendedHoursPanels';
 import {
   DrayageEditJobModal,
   type EditJobMasterOption,
@@ -67,6 +68,8 @@ import {
   isDrayageJobCoupled,
   canEditDrayageEtc,
   canPlanNextJob,
+  needsNextL1,
+  isDrayageTokenMissing,
   isMergeableIntoL2,
   isChainableL2,
   type ChainAssignedTruck,
@@ -814,6 +817,8 @@ export default function DrayageAssignmentPage() {
   const openChainRef = useRef<(job: DrayageJob) => void>(() => {});
   // Remain Coupled phase 2: plan the truck's next L1 for after its coupled job returns to the port
   const [planNextJob, setPlanNextJob] = useState<DrayageJob | null>(null);
+  // Phase 3: L2s heading to the port with a truck but no next job
+  const needsNextL1Jobs = useMemo(() => jobs.filter((j) => needsNextL1(j)), [jobs]);
   // Dispatcher: see / extend the offloading ETC of a job at the customer
   const [etcJob, setEtcJob] = useState<DrayageJob | null>(null);
   const openEtcRef = useRef<(job: DrayageJob) => void>(() => {});
@@ -2286,6 +2291,15 @@ export default function DrayageAssignmentPage() {
             title={`Click to update status for ${job.jobCode} (Syncs automatically with Driver App)`}
           >
             <StatusPill status={reassignState.displayStatus} label={reassignState.displayStatus} />
+            {isDrayageTokenMissing(job) && (
+              <span
+                data-testid="token-missing-badge"
+                className="inline-flex items-center px-1.5 py-0.5 rounded-md border border-rose-500/40 bg-rose-500/15 text-rose-300 text-[10px] font-bold whitespace-nowrap"
+                title="Started by the driver or the system without a real port token. Book it: ⋮ → Book Port Token"
+              >
+                🎫 Token missing
+              </span>
+            )}
             {coupled && (
               <span
                 data-testid="coupled-badge"
@@ -2371,6 +2385,17 @@ export default function DrayageAssignmentPage() {
             onSelect: () => handleOpenStatusUpdate(job),
           },
         ];
+        if (!completed && job.assignedVehicleId) {
+          const missing = isDrayageTokenMissing(job);
+          menuItems.push({
+            key: 'token',
+            label: missing ? 'Book Port Token' : 'Change Port Token',
+            hint: missing ? 'Token missing: started without one' : job.tokenNumber ? `Current: ${job.tokenNumber}` : undefined,
+            icon: <Key className="w-3.5 h-3.5" />,
+            testId: 'row-action-book-token',
+            onSelect: () => void handleBookToken(job),
+          });
+        }
         if (!completed && canEditDrayageEtc(job)) {
           menuItems.push({
             key: 'etc',
@@ -3031,6 +3056,34 @@ export default function DrayageAssignmentPage() {
     setSelectedTrailerId(resolveLinkedTrailerIdForJob(pair.inboundJob) || rec.trailerId);
     setTokenInput(pair.inboundJob.tokenNumber || '');
     setTokenSlotStartHour(extractStartHourFromJob(pair.inboundJob));
+  };
+
+  // Book the real port token on a job (clears "Token missing" on driver / system-started jobs)
+  const handleBookToken = async (job: DrayageJob) => {
+    const missing = isDrayageTokenMissing(job);
+    const entered = window.prompt(
+      `${missing ? 'Book' : 'Change'} the port token for ${job.jobCode} (${job.containerNumber})`,
+      missing ? '' : job.tokenNumber || '',
+    );
+    if (entered === null) return;
+    if (!entered.trim()) {
+      showToast('error', 'Enter the port token');
+      return;
+    }
+    try {
+      const res = await fetch('/api/logistics/drayage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'book_job_token', jobId: job.id, tokenNumber: entered.trim(), actor: user?.username || undefined }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not book the token');
+      invalidateDrayageClientCache();
+      showToast('success', `🎫 ${data.jobCode}: port token ${data.tokenNumber} booked`);
+      await loadData(true);
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Could not book the token');
+    }
   };
 
   const handleToggleBackhaulHold = async (job: DrayageJob, hold: boolean) => {
@@ -3891,6 +3944,20 @@ export default function DrayageAssignmentPage() {
             </Link>
           </div>
         }
+      />
+
+      {/* Remain Coupled phase 3: overnight auto-chains (with Undo) and trucks without a next job */}
+      <UnattendedHoursPanels
+        needsNextJobs={needsNextL1Jobs}
+        onChainNext={(job) => openChainRef.current(job)}
+        actor={user?.username || undefined}
+        refreshKey={jobs.length}
+        onChanged={(message) => {
+          invalidateDrayageClientCache();
+          showToast('success', message);
+          void loadData(true);
+        }}
+        onError={(message) => showToast('error', message)}
       />
 
       {/* Availability KPIs */}
