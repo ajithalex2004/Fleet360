@@ -528,6 +528,55 @@ export function isDrayageReassignStatus(status?: string | null): boolean {
   return DIRECTIONAL_REASSIGN_STATUS_UPPER_SET.has(s);
 }
 
+/**
+ * Statuses that only make sense with a truck and driver on the job: the job has been handed to a driver,
+ * or a truck is moving / holding the container. A job with no truck and no driver can't be in any of
+ * these, so a dispatcher can't set them by hand; Assign Fleet has to come first. Reassign-to-yard/ramp,
+ * detached, ready-for-pickup and closing statuses are left out: those are reached with no truck on the job.
+ */
+const DRAYAGE_TRUCK_REQUIRED_STATUSES = new Set([
+  'ASSIGNED',
+  'RE-ASSIGNED',
+  'ACCEPTED',
+  'AWAITING_CONTAINER',
+  'CONTAINER_PICKED',
+  'LOADED',
+  'UNDER_INSPECTION',
+  'IN_TRANSIT',
+  'EN_ROUTE_WAREHOUSE',
+  'EN_ROUTE_TERMINAL',
+  'AT_PORT',
+  'ARRIVED_AT_PORT',
+  'EMPTY_AT_PORT',
+  'AWAITING_POD',
+  'PLACED_AT_RAMP',
+  'PLACED_AT_YARD',
+  'TRAILER_ATTACHED',
+  'REASSIGN_PLACED_AT_RAMP',
+  'REASSIGN_PLACED_AT_YARD',
+  'REMAIN_COUPLED',
+  'UNLOAD_LOAD_COMPLETE',
+  'SHUNTING_TO_YARD',
+  'SHUNTING_TO_RAMP',
+  'RETURN_TO_PORT',
+]);
+
+export function drayageStatusRequiresTruck(status?: string | null): boolean {
+  return DRAYAGE_TRUCK_REQUIRED_STATUSES.has(String(status || '').trim().toUpperCase());
+}
+
+/** True when the job has neither a truck nor a driver on it (camelCase job or raw DB row). */
+export function isDrayageJobWithoutTruck(job: {
+  assignedVehicleId?: unknown;
+  assignedDriverId?: unknown;
+  assigned_vehicle_id?: unknown;
+  assigned_driver_id?: unknown;
+}): boolean {
+  const vehicle = job.assignedVehicleId ?? job.assigned_vehicle_id;
+  const driver = job.assignedDriverId ?? job.assigned_driver_id;
+  return !String(vehicle ?? '').trim() && !String(driver ?? '').trim();
+}
+
 // =============================================================================
 // REMAIN COUPLED: the driver keeps the truck and chassis coupled to the container at the customer
 // (live unload / load) instead of detaching. The truck stays on the job, the ETC timer never frees it,
@@ -6372,6 +6421,20 @@ export async function updateDrayageJobExecutionStatus(
   const currentStatus = String(job.status || '');
   const currentStatusUpper = currentStatus.toUpperCase();
   const requestedStatusUpper = String(args.status || '').toUpperCase();
+
+  // A job with no truck and no driver can't be assigned, accepted or moving. Setting those statuses by
+  // hand made the queue show "ASSIGNED" jobs that no driver had. Re-saving the current status (Edit Job)
+  // is still allowed, so a job already in that state can be edited or moved back to PENDING.
+  if (
+    requestedStatusUpper !== currentStatusUpper &&
+    drayageStatusRequiresTruck(requestedStatusUpper) &&
+    isDrayageJobWithoutTruck(job)
+  ) {
+    throw new Error(
+      `${String(job.job_code || 'This job')} has no truck or driver. Use Assign Fleet to assign a truck and driver before setting ${args.status}.`,
+    );
+  }
+
   let placement = args.placementLocation ?? (job.placement_location ? String(job.placement_location) : null);
   let detached = args.detachTrailer !== undefined ? args.detachTrailer : Boolean(job.trailer_detached);
 

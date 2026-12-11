@@ -76,6 +76,8 @@ import {
   type ChainL1Candidate,
   type DrayageAutomationConfig,
   type MergeNextL1Candidate,
+  drayageStatusRequiresTruck,
+  isDrayageJobWithoutTruck,
 } from '@/lib/logistics/drayage-domain';
 
 interface DrayageJob {
@@ -709,7 +711,9 @@ export default function DrayageAssignmentPage() {
     (job: DrayageJob) => {
       const rec = getRecommendedNextDriverStatus(job);
       setStatusUpdateJob(job);
-      setSelectedTargetStatus(rec.nextStatus);
+      // No truck or driver yet: none of the assigned / moving statuses can be set, so don't preselect one
+      const recBlocked = isDrayageJobWithoutTruck(job) && drayageStatusRequiresTruck(rec.nextStatus);
+      setSelectedTargetStatus(recBlocked ? 'PENDING' : rec.nextStatus);
       setSelectedPlacementLocation(rec.placement || (job.placementLocation === 'YARD' ? 'YARD' : 'RAMP'));
       setSelectedEtcHours(3);
       setStatusUpdateNotes('');
@@ -6565,6 +6569,15 @@ export default function DrayageAssignmentPage() {
         const recNext = getRecommendedNextDriverStatus(statusUpdateJob);
         const currentDisp = evaluateDispatcherJobReassignState(statusUpdateJob).displayStatus;
         const isRampSelected = selectedTargetStatus.toUpperCase().includes('RAMP');
+        // A job with no truck and no driver can't be assigned, accepted or moving: Assign Fleet comes first
+        const noTruck = isDrayageJobWithoutTruck(statusUpdateJob);
+        const recNextBlocked = noTruck && drayageStatusRequiresTruck(recNext.nextStatus);
+        const selectedBlocked = noTruck && drayageStatusRequiresTruck(selectedTargetStatus);
+        const openAssignFromStatus = () => {
+          const target = statusUpdateJob;
+          setStatusUpdateJob(null);
+          handleOpenAssign(target);
+        };
         return (
           <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
             <div className="w-full max-w-lg rounded-2xl bg-[var(--bg-surface)] border border-emerald-500/40 shadow-2xl p-6 space-y-4">
@@ -6601,6 +6614,32 @@ export default function DrayageAssignmentPage() {
                   </div>
                 </div>
 
+                {noTruck && (
+                  <div
+                    data-testid="status-update-no-truck"
+                    className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/40 flex items-center justify-between gap-2"
+                  >
+                    <div className="space-y-0.5">
+                      <div className="font-bold text-amber-300 flex items-center gap-1.5 text-[11px]">
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <span>No truck or driver assigned</span>
+                      </div>
+                      <div className="text-[10px] text-[var(--text-muted)]">
+                        Assign a truck and driver first. Until then this job can&apos;t be set to Assigned, Accepted or any driving status.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={openAssignFromStatus}
+                      data-testid="status-update-assign-fleet"
+                      className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-200 text-[11px] font-bold hover:bg-amber-500/30"
+                    >
+                      <Truck className="w-3.5 h-3.5" />
+                      <span>Assign Fleet</span>
+                    </button>
+                  </div>
+                )}
+
                 {/* Current Status & 1-Tap Recommended Next Driver Step */}
                 <div className="p-3 rounded-xl bg-[var(--bg-main)] border border-[var(--border-subtle)] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                   <div>
@@ -6621,15 +6660,26 @@ export default function DrayageAssignmentPage() {
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={submittingStatusUpdate}
-                    onClick={() => handleConfirmOperatorStatusUpdate(recNext.nextStatus, recNext.placement)}
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-sm transition-colors disabled:opacity-50"
-                  >
-                    <Zap className="w-3.5 h-3.5" />
-                    <span>1-Click Advance: {recNext.label}</span>
-                  </button>
+                  {recNextBlocked ? (
+                    <button
+                      type="button"
+                      onClick={openAssignFromStatus}
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold shadow-sm transition-colors"
+                    >
+                      <Truck className="w-3.5 h-3.5" />
+                      <span>Next step: Assign Fleet</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={submittingStatusUpdate}
+                      onClick={() => handleConfirmOperatorStatusUpdate(recNext.nextStatus, recNext.placement)}
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-sm transition-colors disabled:opacity-50"
+                    >
+                      <Zap className="w-3.5 h-3.5" />
+                      <span>1-Click Advance: {recNext.label}</span>
+                    </button>
+                  )}
                 </div>
 
                 {/* Or Select Any Target Status */}
@@ -6642,33 +6692,33 @@ export default function DrayageAssignmentPage() {
                     onChange={(e) => setSelectedTargetStatus(e.target.value)}
                     className="w-full p-2.5 rounded-xl bg-[var(--bg-main)] border border-emerald-500/40 text-[var(--text-main)] font-semibold outline-none focus:border-emerald-400 text-xs cursor-pointer"
                   >
-                    <option value="PENDING">PENDING</option>
-                    <option value="ASSIGNED">ASSIGNED</option>
-                    <option value="ACCEPTED">ACCEPTED (Job Accepted by Driver)</option>
-                    <option value="CONTAINER_PICKED">CONTAINER_PICKED (Picked at Port / WH)</option>
-                    <option value="UNDER_INSPECTION">UNDER_INSPECTION (Port / Customs Inspection)</option>
-                    <option value="EN_ROUTE_WAREHOUSE">EN_ROUTE_WAREHOUSE (In Transit to Warehouse)</option>
-                    <option value="PLACED_AT_RAMP">PLACED_AT_RAMP (Placed @ Warehouse Ramp)</option>
-                    <option value="PLACED_AT_YARD">PLACED_AT_YARD (Placed @ Warehouse Yard)</option>
-                    <option value="TRAILER_DETACHED">TRAILER_DETACHED (Trailer Detached)</option>
-                    <option value="MT_Reassign to Yard">MT_Reassign to Yard</option>
-                    <option value="FCL_Reassign to Yard">FCL_Reassign to Yard</option>
-                    <option value="FCL_Reassign to Ramp">FCL_Reassign to Ramp</option>
-                    <option value="MT_Reassign to Ramp">MT_Reassign to Ramp</option>
-                    <option value="RE-ASSIGNED">RE-ASSIGNED</option>
-                    <option value="TRAILER_ATTACHED">TRAILER_ATTACHED (Reassign Coupled)</option>
-                    <option value="REASSIGN_PLACED_AT_RAMP">REASSIGN_PLACED_AT_RAMP (Shunted to Ramp)</option>
-                    <option value="REASSIGN_PLACED_AT_YARD">REASSIGN_PLACED_AT_YARD (Shunted to Yard)</option>
-                    <option value="REMAIN_COUPLED">REMAIN_COUPLED (Keep Trailer Coupled at Placement)</option>
-                    <option value="UNLOAD_LOAD_COMPLETE">UNLOAD_LOAD_COMPLETE (Coupled: Unloading / Loading Complete)</option>
-                    <option value="SHUNTING_TO_YARD">SHUNTING_TO_YARD (Coupled: Move to Yard, reason in notes)</option>
-                    <option value="SHUNTING_TO_RAMP">SHUNTING_TO_RAMP (Coupled: Move to Ramp)</option>
-                    <option value="RETURN_TO_PORT">RETURN_TO_PORT (Coupled: Return to Port as L2, same truck)</option>
-                    <option value="READY_FOR_PICKUP">READY_FOR_PICKUP (Ready for L2 Return)</option>
-                    <option value="EN_ROUTE_TERMINAL">EN_ROUTE_TERMINAL (L2 In Transit to Port)</option>
-                    <option value="ARRIVED_AT_PORT">ARRIVED_AT_PORT (L2 Arrived at Port Gate)</option>
-                    <option value="CONTAINER_DROPPED">CONTAINER_DROPPED (L2 Empty Dropped at Port)</option>
-                    <option value="COMPLETED">COMPLETED</option>
+                    <option value="PENDING" disabled={noTruck && drayageStatusRequiresTruck('PENDING')}>PENDING</option>
+                    <option value="ASSIGNED" disabled={noTruck && drayageStatusRequiresTruck('ASSIGNED')}>ASSIGNED</option>
+                    <option value="ACCEPTED" disabled={noTruck && drayageStatusRequiresTruck('ACCEPTED')}>ACCEPTED (Job Accepted by Driver)</option>
+                    <option value="CONTAINER_PICKED" disabled={noTruck && drayageStatusRequiresTruck('CONTAINER_PICKED')}>CONTAINER_PICKED (Picked at Port / WH)</option>
+                    <option value="UNDER_INSPECTION" disabled={noTruck && drayageStatusRequiresTruck('UNDER_INSPECTION')}>UNDER_INSPECTION (Port / Customs Inspection)</option>
+                    <option value="EN_ROUTE_WAREHOUSE" disabled={noTruck && drayageStatusRequiresTruck('EN_ROUTE_WAREHOUSE')}>EN_ROUTE_WAREHOUSE (In Transit to Warehouse)</option>
+                    <option value="PLACED_AT_RAMP" disabled={noTruck && drayageStatusRequiresTruck('PLACED_AT_RAMP')}>PLACED_AT_RAMP (Placed @ Warehouse Ramp)</option>
+                    <option value="PLACED_AT_YARD" disabled={noTruck && drayageStatusRequiresTruck('PLACED_AT_YARD')}>PLACED_AT_YARD (Placed @ Warehouse Yard)</option>
+                    <option value="TRAILER_DETACHED" disabled={noTruck && drayageStatusRequiresTruck('TRAILER_DETACHED')}>TRAILER_DETACHED (Trailer Detached)</option>
+                    <option value="MT_Reassign to Yard" disabled={noTruck && drayageStatusRequiresTruck('MT_Reassign to Yard')}>MT_Reassign to Yard</option>
+                    <option value="FCL_Reassign to Yard" disabled={noTruck && drayageStatusRequiresTruck('FCL_Reassign to Yard')}>FCL_Reassign to Yard</option>
+                    <option value="FCL_Reassign to Ramp" disabled={noTruck && drayageStatusRequiresTruck('FCL_Reassign to Ramp')}>FCL_Reassign to Ramp</option>
+                    <option value="MT_Reassign to Ramp" disabled={noTruck && drayageStatusRequiresTruck('MT_Reassign to Ramp')}>MT_Reassign to Ramp</option>
+                    <option value="RE-ASSIGNED" disabled={noTruck && drayageStatusRequiresTruck('RE-ASSIGNED')}>RE-ASSIGNED</option>
+                    <option value="TRAILER_ATTACHED" disabled={noTruck && drayageStatusRequiresTruck('TRAILER_ATTACHED')}>TRAILER_ATTACHED (Reassign Coupled)</option>
+                    <option value="REASSIGN_PLACED_AT_RAMP" disabled={noTruck && drayageStatusRequiresTruck('REASSIGN_PLACED_AT_RAMP')}>REASSIGN_PLACED_AT_RAMP (Shunted to Ramp)</option>
+                    <option value="REASSIGN_PLACED_AT_YARD" disabled={noTruck && drayageStatusRequiresTruck('REASSIGN_PLACED_AT_YARD')}>REASSIGN_PLACED_AT_YARD (Shunted to Yard)</option>
+                    <option value="REMAIN_COUPLED" disabled={noTruck && drayageStatusRequiresTruck('REMAIN_COUPLED')}>REMAIN_COUPLED (Keep Trailer Coupled at Placement)</option>
+                    <option value="UNLOAD_LOAD_COMPLETE" disabled={noTruck && drayageStatusRequiresTruck('UNLOAD_LOAD_COMPLETE')}>UNLOAD_LOAD_COMPLETE (Coupled: Unloading / Loading Complete)</option>
+                    <option value="SHUNTING_TO_YARD" disabled={noTruck && drayageStatusRequiresTruck('SHUNTING_TO_YARD')}>SHUNTING_TO_YARD (Coupled: Move to Yard, reason in notes)</option>
+                    <option value="SHUNTING_TO_RAMP" disabled={noTruck && drayageStatusRequiresTruck('SHUNTING_TO_RAMP')}>SHUNTING_TO_RAMP (Coupled: Move to Ramp)</option>
+                    <option value="RETURN_TO_PORT" disabled={noTruck && drayageStatusRequiresTruck('RETURN_TO_PORT')}>RETURN_TO_PORT (Coupled: Return to Port as L2, same truck)</option>
+                    <option value="READY_FOR_PICKUP" disabled={noTruck && drayageStatusRequiresTruck('READY_FOR_PICKUP')}>READY_FOR_PICKUP (Ready for L2 Return)</option>
+                    <option value="EN_ROUTE_TERMINAL" disabled={noTruck && drayageStatusRequiresTruck('EN_ROUTE_TERMINAL')}>EN_ROUTE_TERMINAL (L2 In Transit to Port)</option>
+                    <option value="ARRIVED_AT_PORT" disabled={noTruck && drayageStatusRequiresTruck('ARRIVED_AT_PORT')}>ARRIVED_AT_PORT (L2 Arrived at Port Gate)</option>
+                    <option value="CONTAINER_DROPPED" disabled={noTruck && drayageStatusRequiresTruck('CONTAINER_DROPPED')}>CONTAINER_DROPPED (L2 Empty Dropped at Port)</option>
+                    <option value="COMPLETED" disabled={noTruck && drayageStatusRequiresTruck('COMPLETED')}>COMPLETED</option>
                   </select>
                 </div>
 
@@ -6728,7 +6778,8 @@ export default function DrayageAssignmentPage() {
                 </button>
                 <button
                   type="button"
-                  disabled={submittingStatusUpdate}
+                  disabled={submittingStatusUpdate || selectedBlocked}
+                  title={selectedBlocked ? 'Assign a truck and driver first (Assign Fleet)' : undefined}
                   onClick={() => handleConfirmOperatorStatusUpdate()}
                   className="px-4 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-500 transition-colors shadow-sm disabled:opacity-50"
                 >

@@ -27,6 +27,7 @@ function l1JobRow(overrides: Record<string, unknown> = {}) {
     merc_inspection: false,
     boxcare_inspection: false,
     inspection_status: 'CLEARED',
+    assigned_vehicle_id: 'veh-test-1', // real jobs at these stages always have a truck
     trailer_detached: false,
     pod_required: false,
     ...overrides,
