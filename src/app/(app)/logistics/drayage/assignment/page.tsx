@@ -1680,7 +1680,17 @@ export default function DrayageAssignmentPage() {
     }
 
     return finalStreetTurns;
-  }, [jobs, unassignedJobs, warehouses, terminals, automationConfig.streetTurnRadiusKm, getDemurrageRisk, getTasSlotWindow, getWarehouseZone]);
+  }, [
+    jobs,
+    unassignedJobs,
+    warehouses,
+    terminals,
+    automationConfig.streetTurnRadiusKm,
+    automationConfig.smartAnalysisMaxLegs,
+    getDemurrageRisk,
+    getTasSlotWindow,
+    getWarehouseZone,
+  ]);
 
   // =========================================================================
   // SMART BACKHAUL HOLD ADVISOR (Non-Urgent L2 Empties to Deadhead Terminals like T2)
