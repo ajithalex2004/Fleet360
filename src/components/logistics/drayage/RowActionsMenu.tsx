@@ -14,7 +14,37 @@ export interface RowActionItem {
   /** Optional second line (e.g. "Planned: DRY-L1-1234"). */
   hint?: string;
   testId?: string;
+  /** Colour of the item's background tint and icon, so each action is easy to spot. */
+  tone?: RowActionTone;
 }
+
+export type RowActionTone =
+  | 'blue'
+  | 'emerald'
+  | 'amber'
+  | 'rose'
+  | 'orange'
+  | 'violet'
+  | 'cyan'
+  | 'teal'
+  | 'sky'
+  | 'pink'
+  | 'slate';
+
+// Full class strings (not built from the tone name) so Tailwind keeps them in the build.
+const TONE_CLASSES: Record<RowActionTone, { item: string; icon: string }> = {
+  blue: { item: 'bg-blue-500/10 hover:bg-blue-500/20 border-blue-500/25', icon: 'text-blue-500' },
+  emerald: { item: 'bg-emerald-500/10 hover:bg-emerald-500/20 border-emerald-500/25', icon: 'text-emerald-500' },
+  amber: { item: 'bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/25', icon: 'text-amber-500' },
+  rose: { item: 'bg-rose-500/10 hover:bg-rose-500/20 border-rose-500/30', icon: 'text-rose-500' },
+  orange: { item: 'bg-orange-500/10 hover:bg-orange-500/20 border-orange-500/25', icon: 'text-orange-500' },
+  violet: { item: 'bg-violet-500/10 hover:bg-violet-500/20 border-violet-500/25', icon: 'text-violet-500' },
+  cyan: { item: 'bg-cyan-500/10 hover:bg-cyan-500/20 border-cyan-500/25', icon: 'text-cyan-500' },
+  teal: { item: 'bg-teal-500/10 hover:bg-teal-500/20 border-teal-500/25', icon: 'text-teal-500' },
+  sky: { item: 'bg-sky-500/10 hover:bg-sky-500/20 border-sky-500/25', icon: 'text-sky-500' },
+  pink: { item: 'bg-pink-500/10 hover:bg-pink-500/20 border-pink-500/25', icon: 'text-pink-500' },
+  slate: { item: 'bg-slate-500/10 hover:bg-slate-500/20 border-slate-500/25', icon: 'text-slate-500' },
+};
 
 const MENU_WIDTH = 224;
 
@@ -39,7 +69,7 @@ export function RowActionsMenu({ items, label = 'More actions' }: { items: RowAc
     }
     const r = btnRef.current?.getBoundingClientRect();
     if (!r) return;
-    const estHeight = items.length * 40 + 12;
+    const estHeight = items.length * 46 + 12;
     const below = r.bottom + 4;
     const top = below + estHeight > window.innerHeight ? Math.max(8, r.top - estHeight - 4) : below;
     const left = Math.min(Math.max(8, r.right - MENU_WIDTH), window.innerWidth - MENU_WIDTH - 8);
@@ -97,10 +127,12 @@ export function RowActionsMenu({ items, label = 'More actions' }: { items: RowAc
             role="menu"
             data-testid="row-actions-menu"
             style={{ position: 'fixed', top: pos.top, left: pos.left, width: MENU_WIDTH, zIndex: 60 }}
-            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl py-1.5"
+            className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl p-1.5 space-y-1"
             onClick={(e) => e.stopPropagation()}
           >
-            {items.map((it) => (
+            {items.map((it) => {
+              const tone = TONE_CLASSES[it.tone ?? 'slate'];
+              return (
               <button
                 key={it.key}
                 type="button"
@@ -112,15 +144,17 @@ export function RowActionsMenu({ items, label = 'More actions' }: { items: RowAc
                   close();
                   it.onSelect();
                 }}
-                className="w-full flex items-start gap-2 px-3 py-2 text-left text-xs text-[var(--text-main)] hover:bg-blue-500/10 disabled:opacity-40 disabled:cursor-not-allowed"
+                data-tone={it.tone ?? 'slate'}
+                className={`w-full flex items-start gap-2 px-2.5 py-2 rounded-lg border text-left text-xs text-[var(--text-main)] transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${tone.item}`}
               >
-                <span className="mt-0.5 shrink-0 text-[var(--text-muted)]">{it.icon}</span>
+                <span className={`mt-0.5 shrink-0 ${tone.icon}`}>{it.icon}</span>
                 <span className="min-w-0">
                   <span className="block font-semibold">{it.label}</span>
                   {it.hint && <span className="block text-[10px] text-[var(--text-muted)] truncate">{it.hint}</span>}
                 </span>
               </button>
-            ))}
+              );
+            })}
           </div>,
           document.body,
         )}
