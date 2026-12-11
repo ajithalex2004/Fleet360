@@ -1036,10 +1036,11 @@ export function DrayageSuperAdminConfigModal({
             </div>
             <div style={{ fontSize: '0.74rem', color: '#475569', marginBottom: '0.6rem' }}>
               <b>2 legs</b> proposes only an L2 empty return followed by an L1 on the same truck. <b>3 legs</b> may
-              also add a second L2 from the L1&apos;s warehouse (3-Leg Daisy-Chain).
+              also add a second L2 from the L1&apos;s warehouse (3-Leg Daisy-Chain). <b>4–6 legs</b> keep alternating
+              L1 imports and L2 empty returns on the same truck; legs after the 3rd are shown as tentative.
             </div>
             <div style={{ display: 'flex', gap: '0.5rem' }}>
-              {[2, 3].map((legs) => {
+              {[2, 3, 4, 5, 6].map((legs) => {
                 const active = (draft.smartAnalysisMaxLegs ?? 3) === legs;
                 return (
                   <button
@@ -1059,7 +1060,7 @@ export function DrayageSuperAdminConfigModal({
                       border: active ? '1px solid #0f172a' : '1px solid #cbd5e1',
                     }}
                   >
-                    {legs === 2 ? '2 Legs (L2 + L1 only)' : '3 Legs (allow Daisy-Chain)'}
+                    {legs === 2 ? '2 Legs (L2 + L1 only)' : legs === 3 ? '3 Legs (Daisy-Chain)' : `${legs} Legs`}
                   </button>
                 );
               })}

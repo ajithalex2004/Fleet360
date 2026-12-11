@@ -302,8 +302,10 @@ interface StreetTurnRecommendation {
   exportJob: DrayageJob;
   inboundJob: DrayageJob;
   outboundJob: DrayageJob;
-  matchMode: 'INLAND_STREET_TURN' | 'PORT_TERMINAL_RELOAD' | 'DAISY_CHAIN_3LEG';
+  matchMode: 'INLAND_STREET_TURN' | 'PORT_TERMINAL_RELOAD' | 'DAISY_CHAIN_3LEG' | 'MULTI_LEG_CHAIN';
   leg3Job?: DrayageJob | null;
+  /** Legs 4..N after leg 3 (alternating L1 import / L2 empty return), shown as tentative. */
+  extraLegs?: DrayageJob[];
   leg3Risk?: DemurrageRisk;
   leg3Zone?: string | null;
   leg3HasBackhaul?: boolean;
@@ -1395,7 +1397,7 @@ export default function DrayageAssignmentPage() {
     });
     // 2. Pending outbound port/export bookings (strictly PENDING jobs not yet picked up from port/origin)
     const pendingPortOrExportJobs = unassignedJobs.filter(
-      (j) => !j.streetTurnJobId && j.status === 'PENDING' && !j.trailerDetached,
+      (j) => !j.streetTurnJobId && j.status === 'PENDING' && !j.trailerDetached && !j.reservedForJobId,
     );
     const exportBookings = pendingPortOrExportJobs.filter(
       (j) => j.shipmentType === 'EXPORT' || j.jobCode.startsWith('EXP') || j.jobCode.includes('EXP'),
@@ -1514,7 +1516,48 @@ export default function DrayageAssignmentPage() {
           break;
         }
 
-        const matchMode: 'INLAND_STREET_TURN' | 'PORT_TERMINAL_RELOAD' | 'DAISY_CHAIN_3LEG' = leg3Candidate
+        // Longer chains (company setting 4–6): keep alternating on the same truck. After an L2 empty return the
+        // truck is at that port, so the next leg is a pending L1 import collected there (0 km reload); after an L1
+        // it is at that warehouse, so the next leg is a pending L2 empty from the same warehouse / zone.
+        const maxLegs = automationConfig.smartAnalysisMaxLegs ?? 3;
+        const extraLegs: DrayageJob[] = [];
+        if (leg3Candidate && maxLegs >= 4) {
+          const usedInChain = new Set([j2.id, j1.id, leg3Candidate.id]);
+          let last: DrayageJob = leg3Candidate;
+          while (3 + extraLegs.length < maxLegs) {
+            let next: DrayageJob | undefined;
+            if (last.jobPhase === 'L2') {
+              const port = (last.returnTerminalName || last.terminalName || '').trim().toLowerCase();
+              next = pendingPortOrExportJobs.find(
+                (c) =>
+                  c.jobPhase === 'L1' &&
+                  !usedInChain.has(c.id) &&
+                  (c.terminalName || '').trim().toLowerCase() === port &&
+                  getDemurrageRisk(c).level !== 'EXPIRED',
+              );
+            } else {
+              const zoneLast = getWarehouseZone(last.warehouseName, last.warehouseId).toLowerCase();
+              next = l2Inbound.find(
+                (c) =>
+                  c.jobPhase === 'L2' &&
+                  !usedInChain.has(c.id) &&
+                  (c.warehouseName.trim().toLowerCase() === last.warehouseName.trim().toLowerCase() ||
+                    getWarehouseZone(c.warehouseName, c.warehouseId).toLowerCase() === zoneLast),
+              );
+            }
+            if (!next) break;
+            extraLegs.push(next);
+            usedInChain.add(next.id);
+            last = next;
+          }
+          // Leg 3 now has a backhaul (leg 4 loads at its port), so it is never held
+          if (extraLegs.length > 0) holdLeg3Recommended = false;
+        }
+
+        const matchMode: 'INLAND_STREET_TURN' | 'PORT_TERMINAL_RELOAD' | 'DAISY_CHAIN_3LEG' | 'MULTI_LEG_CHAIN' =
+          extraLegs.length > 0
+            ? 'MULTI_LEG_CHAIN'
+            : leg3Candidate
           ? 'DAISY_CHAIN_3LEG'
           : isPortTerminalReload
             ? 'PORT_TERMINAL_RELOAD'
@@ -1584,6 +1627,18 @@ export default function DrayageAssignmentPage() {
           leg3DeadheadSavedKm = Math.max(2.0, distTerm3ToWh3Km - distWh1ToWh3Km);
         }
 
+        // Each extra leg avoids one empty positioning run (port ⇄ warehouse) for another truck
+        let extraLegsSavedKm = 0;
+        for (const leg of extraLegs) {
+          const cw = resolveWarehouseCoords(leg.warehouseName, leg.warehouseId);
+          const ct = resolveTerminalCoordsLocal(
+            leg.returnTerminalId || leg.terminalId,
+            leg.returnTerminalName || leg.terminalName,
+          );
+          extraLegsSavedKm += Math.max(2.0, roadDistKm(ct, cw));
+        }
+        leg3DeadheadSavedKm += extraLegsSavedKm;
+
         // 1. Actual Deadhead Saved (km):
         //    - Port Terminal Reload: Avoids Tractor #1 empty bobtail return (t2 -> c2) + Tractor #2 empty bobtail approach (c1 -> t1), minus interTerminalKm (0 km when same terminal)
         //    - Inland Street Turn: Avoids empty return leg (c2 -> t2) + empty pickup leg (t1 -> c1), minus direct inter-warehouse repositioning (interDist)
@@ -1602,7 +1657,10 @@ export default function DrayageAssignmentPage() {
         const allow3Aed = leg3Candidate && !holdLeg3Recommended ? resolveActualAllowanceAed(leg3Candidate) : 0;
         const rev2Aed = resolveActualRevenueAed(j2);
         const rev1Aed = resolveActualRevenueAed(j1);
-        const rev3Aed = leg3Candidate && !holdLeg3Recommended ? resolveActualRevenueAed(leg3Candidate) : 0;
+        const rev3Aed =
+          (leg3Candidate && !holdLeg3Recommended ? resolveActualRevenueAed(leg3Candidate) : 0) +
+          extraLegs.reduce((sum, leg) => sum + resolveActualRevenueAed(leg), 0);
+        const allowExtraAed = extraLegs.reduce((sum, leg) => sum + resolveActualAllowanceAed(leg), 0);
         const PORT_GATE_FEE_AED = 35;
         const savedAllowanceAndGateAed = isPortTerminalReload
           ? allow2Aed + PORT_GATE_FEE_AED + (leg3Candidate && !holdLeg3Recommended ? Math.round(allow3Aed * 0.5) + PORT_GATE_FEE_AED : 0)
@@ -1628,15 +1686,21 @@ export default function DrayageAssignmentPage() {
         if (sourcePhase === 'L1_RAMP') score += 4;
         if (hasUrgent) score += 18;
         if (leg3Candidate) score += 10;
+        score += extraLegs.length * 6;
 
         candidates.push({
-          id: leg3Candidate ? `DAISY-${j2.id}-${j1.id}-${leg3Candidate.id}` : `STREET-${j2.id}-${j1.id}`,
+          id: extraLegs.length > 0
+            ? `CHAIN-${[j2.id, j1.id, leg3Candidate?.id, ...extraLegs.map((l) => l.id)].join('-')}`
+            : leg3Candidate
+              ? `DAISY-${j2.id}-${j1.id}-${leg3Candidate.id}`
+              : `STREET-${j2.id}-${j1.id}`,
           matchMode,
           l2Job: j2,
           exportJob: j1,
           inboundJob: j2,
           outboundJob: j1,
           leg3Job: leg3Candidate,
+          extraLegs,
           leg3Risk,
           leg3HasBackhaul,
           holdLeg3Recommended,
@@ -1654,7 +1718,7 @@ export default function DrayageAssignmentPage() {
           terminalName: j1.terminalName || j2ReturnTerminal,
           tasSlot: tas.slotTime,
           combinedRevenueAed: rev2Aed + rev1Aed + rev3Aed,
-          combinedAllowanceAed: allow2Aed + allow1Aed + allow3Aed,
+          combinedAllowanceAed: allow2Aed + allow1Aed + allow3Aed + allowExtraAed,
           deadheadKmSaved: deadheadSaved,
           co2SavedKg: co2Saved,
           fuelSavingsAed: fuelSaved,
@@ -1671,11 +1735,13 @@ export default function DrayageAssignmentPage() {
 
     for (const pair of candidates) {
       if (usedIds.has(pair.inboundJob.id) || usedIds.has(pair.outboundJob.id)) continue;
+      if ((pair.extraLegs ?? []).some((leg) => usedIds.has(leg.id))) continue;
       usedIds.add(pair.inboundJob.id);
       usedIds.add(pair.outboundJob.id);
       if (pair.leg3Job && !pair.holdLeg3Recommended) {
         usedIds.add(pair.leg3Job.id);
       }
+      for (const leg of pair.extraLegs ?? []) usedIds.add(leg.id);
       finalStreetTurns.push(pair);
     }
 
@@ -3260,6 +3326,10 @@ export default function DrayageAssignmentPage() {
             exportJobId: activeStreetTurnPair.outboundJob.id,
             leg3JobId: activeStreetTurnPair.leg3Job?.id,
             holdLeg3: holdLeg3InModal,
+            extraLegJobIds:
+              !holdLeg3InModal && (activeStreetTurnPair.extraLegs ?? []).length > 0
+                ? (activeStreetTurnPair.extraLegs ?? []).map((leg) => leg.id)
+                : undefined,
             matchMode: activeStreetTurnPair.matchMode,
             vehicleId: selectedVehicleId,
             vehiclePlate: veh?.plateNumber || 'DXB-TRACTOR',
@@ -3276,7 +3346,9 @@ export default function DrayageAssignmentPage() {
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Failed to execute Street-Turn triangulation');
         const modeLabel =
-          data.matchMode === 'DAISY_CHAIN_3LEG'
+          Array.isArray(data.extraLegJobCodes) && data.extraLegJobCodes.length > 0
+            ? `${data.totalLegs}-Leg Chain (${[data.l2JobCode, data.exportJobCode, data.leg3JobCode, ...data.extraLegJobCodes].join(' ➜ ')})`
+            : data.matchMode === 'DAISY_CHAIN_3LEG'
             ? data.leg3HeldForBackhaul
               ? `3-Leg Daisy-Chain (Leg 1+2 Dispatched · Leg 3 ${data.leg3JobCode} Placed on Smart Backhaul Hold)`
               : `Full 3-Leg Daisy-Chain (${data.l2JobCode} ➜ ${data.exportJobCode} ➜ ${data.leg3JobCode})`
@@ -4067,8 +4139,12 @@ export default function DrayageAssignmentPage() {
                       <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1 truncate">
                         <TrendingUp className="w-3 h-3 shrink-0" />
                         <span className="truncate">
-                          {pair.matchMode === 'DAISY_CHAIN_3LEG'
-                            ? '3-Leg Daisy-Chain'
+                          {pair.matchMode === 'MULTI_LEG_CHAIN'
+                            ? `${3 + (pair.extraLegs?.length ?? 0)}-Leg Chain (one truck)`
+                            : pair.matchMode === 'DAISY_CHAIN_3LEG'
+                            ? pair.holdLeg3Recommended
+                              ? 'Port Reload + Held L2 (Leg 3 on hold)'
+                              : '3-Leg Daisy-Chain'
                             : pair.matchMode === 'PORT_TERMINAL_RELOAD'
                               ? 'Port Terminal Reload (0 km Handoff)'
                               : 'Street-Turn (Import ➔ Export)'}
@@ -4154,20 +4230,51 @@ export default function DrayageAssignmentPage() {
                           }`}
                         >
                           <div className="flex items-center justify-between gap-1.5 text-xs">
-                            <span className={`font-bold truncate ${pair.holdLeg3Recommended ? 'text-amber-300' : 'text-indigo-300'}`}>
-                              3. L2 Empty ({pair.leg3Job.jobCode})
+                            <span className={`font-bold whitespace-nowrap ${pair.holdLeg3Recommended ? 'text-amber-300' : 'text-indigo-300'}`}>
+                              3. L2 Empty Return ({pair.leg3Job.jobCode})
                             </span>
-                            <span className="font-mono text-[11px] font-bold text-[var(--text-main)] truncate shrink-0">
-                              {pair.leg3Job.warehouseName} ➔ {pair.leg3Job.terminalName}
+                            <span className="font-mono text-xs font-bold text-[var(--text-main)] shrink-0">
+                              {pair.leg3Job.containerNumber}
                             </span>
+                          </div>
+                          <div className="w-full text-[12px] font-semibold text-[var(--text-main)] leading-tight truncate">
+                            {pair.leg3Job.warehouseName} ➔ {pair.leg3Job.returnTerminalName || pair.leg3Job.terminalName}
                           </div>
                           <div className="w-full text-[11px] text-[var(--text-muted)] leading-tight truncate">
                             {pair.holdLeg3Recommended
                               ? `⏸️ Hold Leg 3 (${pair.leg3Risk ? `${Math.floor(pair.leg3Risk.hoursRemaining / 24)}d free` : 'Safe DO'} · 0 backhaul @ ${pair.leg3Job.returnTerminalName || pair.leg3Job.terminalName})`
-                              : `✓ Ready for 3-Leg Chain (${pair.leg3Job.containerNumber} ➔ ${pair.leg3Job.returnTerminalName || pair.leg3Job.terminalName})`}
+                              : (pair.extraLegs?.length ?? 0) > 0
+                                ? `✓ Next leg loads at ${pair.leg3Job.returnTerminalName || pair.leg3Job.terminalName}`
+                                : `✓ Ready for 3-Leg Chain (${pair.leg3Job.containerNumber} ➔ ${pair.leg3Job.returnTerminalName || pair.leg3Job.terminalName})`}
                           </div>
                         </div>
                       )}
+
+                      {/* Legs 4..N (company setting): tentative, alternating L1 import / L2 empty return */}
+                      {(pair.extraLegs ?? []).map((leg, i) => {
+                        const legNo = 4 + i;
+                        const isL1 = leg.jobPhase === 'L1';
+                        return (
+                          <div
+                            key={leg.id}
+                            data-testid="chain-extra-leg"
+                            className="w-full px-2.5 py-1 rounded-lg border border-dashed border-indigo-500/40 bg-indigo-500/5 space-y-0.5"
+                          >
+                            <div className="flex items-center justify-between gap-1.5 text-xs">
+                              <span className={`font-bold whitespace-nowrap ${isL1 ? 'text-blue-400' : 'text-indigo-300'}`}>
+                                {legNo}. {isL1 ? 'L1 Import Full' : 'L2 Empty Return'} ({leg.jobCode})
+                              </span>
+                              <span className="font-mono text-xs font-bold text-[var(--text-main)] shrink-0">{leg.containerNumber}</span>
+                            </div>
+                            <div className="w-full text-[12px] font-semibold text-[var(--text-main)] leading-tight truncate">
+                              {isL1
+                                ? `${leg.terminalName} ➔ ${leg.warehouseName}`
+                                : `${leg.warehouseName} ➔ ${leg.returnTerminalName || leg.terminalName}`}
+                            </div>
+                            <div className="text-[10px] text-[var(--text-muted)]">Tentative: timing depends on the earlier legs</div>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
 
@@ -4187,7 +4294,7 @@ export default function DrayageAssignmentPage() {
                           className="w-full inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-lg bg-indigo-600/20 border border-indigo-500/40 text-indigo-300 text-xs font-bold hover:bg-indigo-600/30 transition-colors"
                         >
                           <Truck className="w-3.5 h-3.5 shrink-0" />
-                          <span className="truncate">🔄 3-Leg Loop</span>
+                          <span className="truncate">🔄 {3 + (pair.extraLegs?.length ?? 0)}-Leg Loop</span>
                         </button>
                       </div>
                     ) : (

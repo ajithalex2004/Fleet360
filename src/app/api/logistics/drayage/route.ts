@@ -677,8 +677,9 @@ export async function POST(req: NextRequest) {
             exportJobId: String(body.exportJobId),
             leg3JobId: body.leg3JobId ? String(body.leg3JobId) : undefined,
             holdLeg3: Boolean(body.holdLeg3),
+            extraLegJobIds: Array.isArray(body.extraLegJobIds) ? body.extraLegJobIds.map(String) : undefined,
             matchMode: body.matchMode
-              ? (String(body.matchMode) as 'INLAND_STREET_TURN' | 'PORT_TERMINAL_RELOAD' | 'DAISY_CHAIN_3LEG')
+              ? (String(body.matchMode) as 'INLAND_STREET_TURN' | 'PORT_TERMINAL_RELOAD' | 'DAISY_CHAIN_3LEG' | 'MULTI_LEG_CHAIN')
               : undefined,
             vehicleId: body.vehicleId ? String(body.vehicleId) : undefined,
             vehiclePlate: body.vehiclePlate ? String(body.vehiclePlate) : undefined,
