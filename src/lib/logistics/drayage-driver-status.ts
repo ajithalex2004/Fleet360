@@ -165,8 +165,8 @@ export function getDrayageDriverStatus(
       return {
         tone: "teal",
         label: isExport
-          ? "Loading Complete, Awaiting Return"
-          : "Unloading Complete, Awaiting Return",
+          ? "Loading Completed, Awaiting Return"
+          : "Unloading Completed, Awaiting Return",
       };
     case "SHUNTING_TO_YARD":
       return { tone: "amber", label: "Shunting to Yard" };
@@ -193,4 +193,16 @@ export function getDrayageDriverStatus(
     default:
       return { tone: "slate", label: s.replace(/_/g, " ") };
   }
+}
+
+/**
+ * Status shown to people for a stored status code. The code UNLOAD_LOAD_COMPLETE stays in the database; it is
+ * shown as UNLOADING COMPLETED (import) or LOADING COMPLETED (export). Every other status is returned as is.
+ */
+export function formatDrayageStatusLabel(status: string | null | undefined, shipmentType?: string | null): string {
+  const raw = String(status ?? '');
+  if (raw.trim().toUpperCase() === 'UNLOAD_LOAD_COMPLETE') {
+    return String(shipmentType || '').toUpperCase() === 'EXPORT' ? 'LOADING COMPLETED' : 'UNLOADING COMPLETED';
+  }
+  return raw;
 }

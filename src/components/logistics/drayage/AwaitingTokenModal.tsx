@@ -27,6 +27,11 @@ export interface AwaitingTokenModalProps {
   chainedNextCode?: string | null;
   /** Minutes the truck has been waiting, when known. */
   waitingMinutes?: number | null;
+  /**
+   * Yard container: the L2 has no truck yet (the container was left in the customer's yard). Only its token is
+   * booked here; Assign Fleet / Chain follow as usual once it is booked.
+   */
+  yardContainer?: boolean;
   actor?: string;
   onClose: () => void;
   onDone: (message: string) => void;
@@ -37,13 +42,15 @@ export function AwaitingTokenModal({
   job,
   chainedNextCode,
   waitingMinutes,
+  yardContainer = false,
   actor,
   onClose,
   onDone,
   onError,
 }: AwaitingTokenModalProps) {
   const [l2Token, setL2Token] = useState('');
-  const [loading, setLoading] = useState(!chainedNextCode);
+  const showChainStep = !yardContainer;
+  const [loading, setLoading] = useState(showChainStep && !chainedNextCode);
   const [submitting, setSubmitting] = useState(false);
   const [candidates, setCandidates] = useState<ChainL1Candidate[]>([]);
   const [terminalName, setTerminalName] = useState(job.returnTerminalName || job.terminalName || '');
@@ -68,7 +75,7 @@ export function AwaitingTokenModal({
 
   // Step 2 candidates: pending L1s collected at the terminal where this L2 drops (best first)
   useEffect(() => {
-    if (chainedNextCode) return;
+    if (chainedNextCode || !showChainStep) return;
     let cancelled = false;
     (async () => {
       try {
@@ -92,7 +99,7 @@ export function AwaitingTokenModal({
     return () => {
       cancelled = true;
     };
-  }, [job.id, chainedNextCode, post]);
+  }, [job.id, chainedNextCode, showChainStep, post]);
 
   const pick = candidates.find((c) => c.jobId === pickId) || null;
 
@@ -123,6 +130,10 @@ export function AwaitingTokenModal({
         );
       } else {
         await post({ action: 'book_job_token', jobId: job.id, tokenNumber: token });
+        if (yardContainer) {
+          onDone(`🎫 ${job.jobCode}: token ${token} booked. The L2 is ready to dispatch: use Assign Fleet or Chain`);
+          return;
+        }
         onDone(
           `🎫 ${job.jobCode}: token ${token} booked, driver released to the port${
             chainedNextCode ? `. Next job: ${chainedNextCode}` : '. Truck is free after the drop'
@@ -150,6 +161,13 @@ export function AwaitingTokenModal({
               <Hourglass className="w-4 h-4 text-amber-400 animate-pulse" />
               Book Port Token: {job.jobCode}
             </h3>
+            {yardContainer ? (
+              <p className="text-xs text-[var(--text-muted)] mt-1">
+                <span className="font-mono font-bold text-[var(--text-main)]">{job.containerNumber}</span> was left in the
+                customer&apos;s yard. Book the port token for the empty return to {terminalName || 'the port'} before
+                dispatching a truck to it.
+              </p>
+            ) : (
             <p className="text-xs text-[var(--text-muted)] mt-1">
               {job.assignedVehiclePlate || 'The truck'}
               {job.assignedDriverName ? ` (${job.assignedDriverName})` : ''} is waiting at the customer with{' '}
@@ -157,6 +175,7 @@ export function AwaitingTokenModal({
               {typeof waitingMinutes === 'number' ? ` for ${waitingMinutes} min` : ''}. Booking the token lets the
               driver leave for {terminalName || 'the port'}.
             </p>
+            )}
           </div>
           <button
             type="button"
@@ -186,6 +205,7 @@ export function AwaitingTokenModal({
         </div>
 
         {/* Step 2: chain the truck's next L1 at the same terminal */}
+        {showChainStep && (
         <div className="space-y-1.5">
           <div className="text-[11px] font-bold text-[var(--text-main)] flex items-center gap-1.5">
             <Link2 className="w-3.5 h-3.5 text-cyan-400" />
@@ -286,6 +306,7 @@ export function AwaitingTokenModal({
             </>
           )}
         </div>
+        )}
 
         <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
           <button
@@ -303,7 +324,7 @@ export function AwaitingTokenModal({
             data-testid="awaiting-token-book-only"
             className="px-3 py-1.5 rounded-lg border border-amber-500/50 bg-amber-500/15 text-amber-300 text-xs font-bold disabled:opacity-50"
           >
-            {chainedNextCode ? 'Book token' : 'Book token only'}
+            {chainedNextCode || yardContainer ? 'Book token' : 'Book token only'}
           </button>
           {!chainedNextCode && pick && (
             <button

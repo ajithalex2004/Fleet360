@@ -205,6 +205,8 @@ export interface DrayageRoutePoint {
 export interface DrayageJob {
   id: string;
   tenantId: string;
+  /** L1 only: the L2 return token dispatch booked early (while the container was moved to the yard). */
+  l2PrebookedToken?: string | null;
   jobCode: string;
   jobPhase: 'L1' | 'L2';
   parentJobId: string | null;
@@ -603,6 +605,62 @@ export const DRAYAGE_RETURN_TO_PORT = 'RETURN_TO_PORT';
  * the driver waits there until dispatch books the token. Booking it moves the L2 on to Container Picked.
  */
 export const DRAYAGE_AWAITING_TOKEN = 'AWAITING_TOKEN';
+
+/** Status log on an L1 when dispatch books its L2's return token early (while the container is still being moved). */
+export const DRAYAGE_L2_TOKEN_PREBOOKED = 'L2_TOKEN_PREBOOKED';
+
+/**
+ * Yard Awaiting Token (dispatcher side): an L2 whose container was left in the customer's yard (Reassign to
+ * Yard -> Placed @ Yard -> Trailer Detached) and has no port token yet. Nobody is waiting, but no truck may be
+ * dispatched to it until the token is booked. Booking the token makes it a normal pending L2 again.
+ */
+export function isDrayageL2AwaitingDispatchToken(job: {
+  jobPhase?: string | null;
+  jobCode?: string | null;
+  status?: string | null;
+  assignedVehicleId?: string | null;
+  pcsTokenStatus?: string | null;
+  job_phase?: unknown;
+  job_code?: unknown;
+  assigned_vehicle_id?: unknown;
+  pcs_token_status?: unknown;
+}): boolean {
+  const phase = String(job.jobPhase ?? job.job_phase ?? '').toUpperCase();
+  const code = String(job.jobCode ?? job.job_code ?? '').toUpperCase();
+  if (phase !== 'L2' && !code.includes('-L2')) return false;
+  if (String(job.assignedVehicleId ?? job.assigned_vehicle_id ?? '').trim()) return false;
+  if (String(job.status || '').trim().toUpperCase() !== 'PENDING') return false;
+  return String(job.pcsTokenStatus ?? job.pcs_token_status ?? '').toUpperCase() === 'MISSING';
+}
+
+/** Statuses where a container is on its way to (or just placed at) the customer's yard on a reassign leg. */
+const YARD_REASSIGN_LEG_STATUSES = new Set([
+  'MT_REASSIGN TO YARD',
+  'MT_REASSIGN_TO_YARD',
+  'FCL_REASSIGN TO YARD',
+  'FCL_REASSIGN_TO_YARD',
+  'RE-ASSIGNED',
+  'TRAILER_ATTACHED',
+  'SHUNTING_TO_YARD',
+  'REASSIGN_PLACED_AT_YARD',
+]);
+
+/** Can dispatch book this L1's L2 return token early (container heading to / placed at the yard, L2 not yet created)? */
+export function canPrebookL2Token(job: {
+  jobPhase?: string | null;
+  status?: string | null;
+  l2Activated?: boolean | null;
+  placementLocation?: string | null;
+}): boolean {
+  if (String(job.jobPhase || '').toUpperCase() !== 'L1' || job.l2Activated) return false;
+  const st = String(job.status || '').trim().toUpperCase();
+  if (!YARD_REASSIGN_LEG_STATUSES.has(st)) return false;
+  // Re-assigned / Trailer Attached are yard-bound only when the container left from the ramp
+  if ((st === 'RE-ASSIGNED' || st === 'TRAILER_ATTACHED') && String(job.placementLocation || '').toUpperCase() !== 'RAMP') {
+    return false;
+  }
+  return true;
+}
 
 /** Default minutes a truck may wait at Awaiting Token before the dispatcher's row turns red. */
 export const DEFAULT_AWAITING_TOKEN_ALERT_MINUTES = 30;
@@ -2934,6 +2992,20 @@ export async function getDrayageWorkspaceData(db: DrayageDbClient, tenantId: str
     }
   }
 
+  // L1s whose L2 return token was booked early (latest log wins; logs are newest first)
+  const prebookedL2TokenByJobId = new Map<string, string>();
+  for (const l of nonMilestoneLogRows) {
+    if (String(l.status ?? '').toUpperCase() !== DRAYAGE_L2_TOKEN_PREBOOKED) continue;
+    const jid = String(l.job_id);
+    if (prebookedL2TokenByJobId.has(jid)) continue;
+    const tok = parsePrebookedL2Token(l.notes);
+    if (tok) prebookedL2TokenByJobId.set(jid, tok);
+  }
+  for (const j of jobs) {
+    const prebooked = prebookedL2TokenByJobId.get(j.id);
+    if (prebooked && j.jobPhase === 'L1' && !j.l2Activated) j.l2PrebookedToken = prebooked;
+  }
+
   for (const j of jobs) {
     const parentL1 =
       j.jobPhase === 'L2'
@@ -4849,6 +4921,11 @@ export async function assignDrayageJob(
     );
   }
 
+  if (isDrayageL2AwaitingDispatchToken(job) && !args.tokenNumber?.trim()) {
+    throw new Error(
+      `${String(job.job_code || 'This L2')} is waiting for its port token: the container is in the customer's yard. Book the port token (or enter it here) before assigning a truck.`,
+    );
+  }
   const token = args.tokenNumber?.trim() || `DPW-TKN-${Math.floor(1000 + Math.random() * 9000)}`;
   let resolvedSlotStart: string | null = null;
   let resolvedSlotEnd: string | null = null;
@@ -6176,6 +6253,53 @@ export async function releaseDrayageAwaitingTokenGate(
   };
 }
 
+function parsePrebookedL2Token(notes: unknown): string | null {
+  const m = /pre-booked:\s*([A-Z0-9][A-Z0-9_\-/]*)/i.exec(String(notes || ''));
+  return m ? m[1].toUpperCase() : null;
+}
+
+/**
+ * Dispatch books the L2's return token early, while the reassign truck is still taking the container to the
+ * customer's yard. When the trailer is detached and the L2 is created, it gets this token and is ready to dispatch.
+ */
+export async function prebookDrayageL2Token(
+  db: DrayageDbClient,
+  args: { tenantId: string; l1JobId: string; tokenNumber: string; actor?: string },
+) {
+  await ensureDrayageSchema(db);
+  const token = String(args.tokenNumber || '').trim().toUpperCase();
+  if (!token) throw new Error('Enter the port token for the L2 return.');
+  const rows = await db.$queryRawUnsafe<Array<Record<string, unknown>>>(
+    `SELECT * FROM logistics_drayage_jobs WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+    args.l1JobId,
+    args.tenantId,
+  );
+  const l1 = rows[0];
+  if (!l1) throw new Error('Drayage job not found');
+  const l1Code = String(l1.job_code || '');
+  if (
+    !canPrebookL2Token({
+      jobPhase: l1.job_phase ? String(l1.job_phase) : null,
+      status: l1.status ? String(l1.status) : null,
+      l2Activated: Boolean(l1.l2_activated),
+      placementLocation: l1.placement_location ? String(l1.placement_location) : null,
+    })
+  ) {
+    throw new Error(
+      `${l1Code}: the L2 return token can be booked early only while the container is being moved to the yard. Once the L2 exists, book it on the L2.`,
+    );
+  }
+  await logDrayageStatus(db, {
+    tenantId: args.tenantId,
+    jobId: args.l1JobId,
+    jobCode: l1Code,
+    status: DRAYAGE_L2_TOKEN_PREBOOKED,
+    notes: `L2 return token pre-booked: ${token}`,
+    actor: args.actor || 'Dispatcher',
+  });
+  return { ok: true as const, jobCode: l1Code, tokenNumber: token };
+}
+
 /** Dispatch books the real port token on a job (clears the "token missing" flag). */
 export async function bookDrayageJobToken(
   db: DrayageDbClient,
@@ -6557,7 +6681,7 @@ export async function updateDrayageJobExecutionStatus(
             'SHUNTING_TO_YARD', 'SHUNTING_TO_RAMP', 'COUPLED_TRUCK_OVERDUE',
             'NEXT_JOB_PLANNED', 'NEXT_JOB_RELEASED', 'NEXT_JOB_STARTED',
             'NEXT_JOB_AUTO_CHAINED', 'NEXT_JOB_UNDONE', 'NEXT_JOB_NOT_FOUND', 'TOKEN_BOOKED',
-            'AWAITING_TOKEN'
+            'AWAITING_TOKEN', 'L2_TOKEN_PREBOOKED'
           )
         ORDER BY created_at DESC
         LIMIT 1`,
@@ -7109,6 +7233,7 @@ export async function updateDrayageJobExecutionStatus(
           l1JobId: args.jobId,
           preAssignTractor: autoPreAssign,
           triggerSource: 'MANUAL',
+          awaitDispatchToken: String(placement || '').toUpperCase() === 'YARD',
         });
         l2ActivationResult = { l2JobId: actRes.l2JobId, l2JobCode: actRes.l2JobCode };
         effectiveStatus = 'COMPLETED';
@@ -8228,6 +8353,8 @@ export async function activateL2EmptyReturnJob(
     l1JobId: string;
     preAssignTractor?: boolean;
     triggerSource?: 'MANUAL' | 'AUTO_T30';
+    /** Container left in the customer's yard: without a port token the L2 waits for dispatch to book one. */
+    awaitDispatchToken?: boolean;
   },
 ) {
   await ensureDrayageSchema(db);
@@ -8333,7 +8460,21 @@ export async function activateL2EmptyReturnJob(
     throw new Error('L2 Empty Return is already activated for this container');
   }
 
-  const shouldPreAssign = Boolean(args.preAssignTractor);
+  // A token booked early for this L2 (Pre-book L2 Token while the container was moved to the yard)
+  const prebookedRows = await db
+    .$queryRawUnsafe<Array<{ notes: string | null }>>(
+      `SELECT notes FROM logistics_drayage_status_logs
+        WHERE tenant_id = $1 AND job_id = $2 AND status = $3
+        ORDER BY created_at DESC LIMIT 1`,
+      args.tenantId,
+      args.l1JobId,
+      DRAYAGE_L2_TOKEN_PREBOOKED,
+    )
+    .catch(() => []);
+  const prebookedL2Token = parsePrebookedL2Token(prebookedRows[0]?.notes);
+  const awaitingDispatchToken = Boolean(args.awaitDispatchToken) && !prebookedL2Token;
+  // No truck is sent to a yard container before its port token is booked (no placeholder tokens)
+  const shouldPreAssign = Boolean(args.preAssignTractor) && !awaitingDispatchToken;
 
   // Resolve any redirected L2 Return Terminal set during L1 (EN_ROUTE_WAREHOUSE -> PLACED_AT_RAMP/YARD -> READY_FOR_PICKUP)
   let targetReturnTerminalId: string | null = l1.return_terminal_id
@@ -8414,6 +8555,32 @@ export async function activateL2EmptyReturnJob(
       ? `Auto-generated L2 Empty Container Return from ${l1.job_code} (Return Terminal Redirected: ${l1.terminal_name} → ${targetReturnTerminalName})`
       : `Auto-generated L2 Empty Container Return from ${l1.job_code}`,
   );
+
+  if (prebookedL2Token) {
+    await db.$executeRawUnsafe(
+      `UPDATE logistics_drayage_jobs
+          SET token_number = $3, pcs_token_number = $3, pcs_token_status = 'BOOKED', updated_at = NOW()
+        WHERE id = $1 AND tenant_id = $2`,
+      l2Id,
+      args.tenantId,
+      prebookedL2Token,
+    );
+  } else if (awaitingDispatchToken) {
+    await db.$executeRawUnsafe(
+      `UPDATE logistics_drayage_jobs SET pcs_token_status = $3, updated_at = NOW() WHERE id = $1 AND tenant_id = $2`,
+      l2Id,
+      args.tenantId,
+      DRAYAGE_TOKEN_MISSING,
+    );
+    await logDrayageStatus(db, {
+      tenantId: args.tenantId,
+      jobId: l2Id,
+      jobCode: l2Code,
+      status: DRAYAGE_AWAITING_TOKEN,
+      notes: `Container ${String(l1.container_number || '')} left in the customer's yard by ${String(l1.job_code || '')}: book the port token before dispatching a truck`,
+      actor: 'System',
+    });
+  }
 
   // Optional L2 POD stage: inherit the flag from the L1 job or its container (default: not required)
   await db.$executeRawUnsafe(
@@ -10044,6 +10211,11 @@ export async function executeStreetTurnTriangulation(
 
   if (!l2) throw new Error(`Source Ramp / Empty Job ${args.l2JobId} not found`);
   if (!exp) throw new Error(`Outbound / Leg-2 Job ${args.exportJobId} not found`);
+  if (isDrayageL2AwaitingDispatchToken(l2) && !args.tokenNumber?.trim()) {
+    throw new Error(
+      `${String(l2.job_code)} is waiting for its port token (container in the customer's yard). Book the token before dispatching it.`,
+    );
+  }
 
   const containerNum = String(l2.container_number);
   const containerSize = String(l2.container_size || '40HC');
@@ -10471,6 +10643,12 @@ export async function executeBogiePairDispatch(
   const j1 = jobRows.find((r) => String(r.id) === args.job1Id);
   const j2 = jobRows.find((r) => String(r.id) === args.job2Id);
   if (!j1 || !j2) throw new Error('Jobs not found');
+  const waitingForToken = [j1, j2].find((j) => isDrayageL2AwaitingDispatchToken(j));
+  if (waitingForToken) {
+    throw new Error(
+      `${String(waitingForToken.job_code)} is waiting for its port token (container in the customer's yard). Book the token before dispatching it.`,
+    );
+  }
 
   if (String(j1.container_size) !== '20FT' || String(j2.container_size) !== '20FT') {
     throw new Error('A Bogie trip strictly requires two 20FT containers');

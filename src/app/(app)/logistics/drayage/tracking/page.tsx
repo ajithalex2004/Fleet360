@@ -1,7 +1,7 @@
 'use client';
 
 import { ContainerNo } from '@/components/logistics/drayage/ContainerNo';
-
+import { formatDrayageStatusLabel } from '@/lib/logistics/drayage-driver-status';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
@@ -1413,7 +1413,7 @@ export default function DrayageJobTrackingPage() {
                         <span className="font-mono text-xs font-semibold text-blue-400">
                           <ContainerNo value={job.containerNumber} /> ({job.containerSize})
                         </span>
-                        <StatusPill status={displayStatus} label={displayStatus} />
+                        <StatusPill status={displayStatus} label={formatDrayageStatusLabel(displayStatus, job.shipmentType)} />
                       </div>
                       <div className="text-[11px] text-[var(--text-muted)] mt-1">
                         <strong className="text-[var(--text-main)]">{job.warehouseName}</strong> ({job.placementLocation || (isYardReassign ? 'YARD' : 'RAMP')}) · Customer: {job.customerName}
@@ -1577,7 +1577,10 @@ export default function DrayageJobTrackingPage() {
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5">
-                      <StatusPill status={jobEval.displayStatus} label={jobEval.displayStatus} />
+                      <StatusPill
+                        status={jobEval.displayStatus}
+                        label={formatDrayageStatusLabel(jobEval.displayStatus, job.shipmentType)}
+                      />
                       <button
                         type="button"
                         onClick={(e) => {
@@ -1657,7 +1660,10 @@ export default function DrayageJobTrackingPage() {
                       </span>
                       <StatusPill
                         status={evaluateDispatcherJobReassignState(activeJob, nowTickMs).displayStatus}
-                        label={evaluateDispatcherJobReassignState(activeJob, nowTickMs).displayStatus}
+                        label={formatDrayageStatusLabel(
+                          evaluateDispatcherJobReassignState(activeJob, nowTickMs).displayStatus,
+                          activeJob.shipmentType,
+                        )}
                       />
                     </div>
                     <p className="text-xs text-[var(--text-muted)] mt-1">
@@ -3307,7 +3313,9 @@ export default function DrayageJobTrackingPage() {
                                       : 'text-[var(--text-main)]'
                                   }`}
                                 >
-                                  {isPodEvent ? `✍️ ${log.status}` : log.status}
+                                  {isPodEvent
+                                    ? `✍️ ${log.status}`
+                                    : formatDrayageStatusLabel(log.status, activeJob?.shipmentType)}
                                 </span>
                                 <span className="text-[10px] text-[var(--text-muted)] font-mono">
                                   {formatTimelineDateTime(log.timestamp)} · {log.actor}
