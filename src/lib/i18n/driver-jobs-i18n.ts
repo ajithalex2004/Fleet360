@@ -232,9 +232,9 @@ export const DRIVER_JOBS_TRANSLATIONS: Record<string, Translation> = {
     hi: 'कंटेनर उठाया गया और वेयरहाउस के रास्ते में',
   },
   'At Port Terminal': { ar: 'في محطة الميناء', hi: 'पोर्ट टर्मिनल पर' },
-  'Reached Customer Loc, Placed @ Ramp': {
-    ar: 'وصلت إلى موقع العميل، وُضعت على الرصيف',
-    hi: 'ग्राहक स्थान पहुँचे, रैंप पर रखा',
+  'Reached Location & Placed @ Ramp': {
+    ar: 'وصلت إلى الموقع ووُضعت على الرصيف',
+    hi: 'स्थान पर पहुँचे और रैंप पर रखा',
   },
   'Reached Customer Loc, Placed @ Yard': {
     ar: 'وصلت إلى موقع العميل، وُضعت في الساحة',

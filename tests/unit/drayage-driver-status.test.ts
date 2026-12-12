@@ -11,7 +11,7 @@ describe('getDrayageDriverStatus (Driver App status line, shown on the web too)'
     expect(label({ status: 'CONTAINER_PICKED', jobPhase: 'L1' })).toBe('Container Picked');
     expect(label({ status: 'EN_ROUTE_WAREHOUSE', jobPhase: 'L1' })).toBe('Container Picked & En Route to Warehouse');
     expect(label({ status: 'UNDER_INSPECTION', jobPhase: 'L1' })).toBe('Waiting for Inspection');
-    expect(label({ status: 'PLACED_AT_RAMP', jobPhase: 'L1' })).toBe('Reached Customer Loc, Placed @ Ramp');
+    expect(label({ status: 'PLACED_AT_RAMP', jobPhase: 'L1' })).toBe('Reached Location & Placed @ Ramp');
     expect(label({ status: 'PLACED_AT_YARD', jobPhase: 'L1' })).toBe('Reached Customer Loc, Placed @ Yard');
   });
 
@@ -27,7 +27,7 @@ describe('getDrayageDriverStatus (Driver App status line, shown on the web too)'
     expect(isDrayageDriverJobCoupled(coupledRamp)).toBe(true);
     expect(label(coupledRamp)).toBe('Coupled, Unloading in Progress');
     expect(label({ ...coupledRamp, shipmentType: 'EXPORT' })).toBe('Coupled, Loading in Progress');
-    expect(label({ ...coupledRamp, trailerDetached: true })).toBe('Reached Customer Loc, Placed @ Ramp');
+    expect(label({ ...coupledRamp, trailerDetached: true })).toBe('Reached Location & Placed @ Ramp');
     expect(label({ status: 'UNLOAD_LOAD_COMPLETE' })).toBe('Unloading Complete, Awaiting Return');
     expect(label({ status: 'TRAILER_DETACHED', placementLocation: 'YARD' })).toBe('Trailer Detached @ Yard');
     expect(label({ status: 'TRAILER_DETACHED', placementLocation: 'RAMP', shipmentType: 'EXPORT' })).toBe(
