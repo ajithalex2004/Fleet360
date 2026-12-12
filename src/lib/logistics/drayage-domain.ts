@@ -81,6 +81,83 @@ export interface DrayageTrailer {
   currentLocation: string | null;
   lat: number | null;
   lng: number | null;
+  /** Where the trailer really is, worked out from its jobs (falls back to the typed location). */
+  liveLocation?: string | null;
+  /** ON_JOB (coupled to a truck), CUSTOMER (left at a customer ramp/yard), PORT (last drop), TYPED (stored text). */
+  liveLocationSource?: 'ON_JOB' | 'CUSTOMER' | 'PORT' | 'TYPED' | null;
+}
+
+const TRAILER_DONE_STATUSES = new Set(['COMPLETED', 'CANCELLED', 'REJECTED', 'STREET_TURNED', 'CONTAINER_DROPPED', 'EMPTY_DEPOSITED']);
+const TRAILER_LEFT_AT_CUSTOMER_STATUSES = new Set([
+  'TRAILER_DETACHED',
+  'CONTAINER_DETACHED',
+  'REASSIGN_TRAILER_DETACHED',
+  'READY_FOR_PICKUP',
+  'CONTAINER_OFFLOADED',
+  'WAITING_MT_RETURN',
+]);
+
+/**
+ * Where a trailer is, from the jobs it was used on (newest first):
+ * - on an active job and coupled to the truck: "On DRY-L1-1455 · DXB-66176" (+ the truck's last GPS place);
+ * - left at a customer (trailer detached, or an L2 waiting for a truck): "<customer> (Ramp|Yard)";
+ * - last job finished at the port: the drop terminal;
+ * - otherwise the location typed on the trailer.
+ */
+export function resolveDrayageTrailerLocation(
+  trailer: { id: string; currentLocation?: string | null },
+  jobs: Array<{
+    jobCode: string;
+    jobPhase?: string | null;
+    status?: string | null;
+    assignedTrailerId?: string | null;
+    assignedVehicleId?: string | null;
+    assignedVehiclePlate?: string | null;
+    trailerDetached?: boolean | null;
+    placementLocation?: string | null;
+    warehouseName?: string | null;
+    terminalName?: string | null;
+    returnTerminalName?: string | null;
+    currentLat?: number | null;
+    currentLng?: number | null;
+    updatedAt?: string | null;
+  }>,
+): { text: string | null; source: DrayageTrailer['liveLocationSource'] } {
+  const mine = jobs
+    .filter((j) => j.assignedTrailerId && j.assignedTrailerId === trailer.id)
+    .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+  const placeLabel = (j: (typeof mine)[number]) => {
+    const where = String(j.placementLocation || '').toUpperCase();
+    const suffix = where === 'YARD' ? ' (Yard)' : where === 'RAMP' ? ' (Ramp)' : '';
+    return `${j.warehouseName || 'Customer'}${suffix}`;
+  };
+  const active = mine.find((j) => !TRAILER_DONE_STATUSES.has(String(j.status || '').trim().toUpperCase()));
+  if (active) {
+    const st = String(active.status || '').trim().toUpperCase();
+    const isL2 = String(active.jobPhase || '').toUpperCase() === 'L2' || active.jobCode.toUpperCase().includes('-L2');
+    if (active.trailerDetached || TRAILER_LEFT_AT_CUSTOMER_STATUSES.has(st) || st.includes('REASSIGN TO') || st.includes('REASSIGN_TO')) {
+      return { text: placeLabel(active), source: 'CUSTOMER' };
+    }
+    if (!active.assignedVehicleId) {
+      // An L2 waiting for its truck: the trailer is still where the L1 left it, at the customer
+      return isL2 ? { text: `${active.warehouseName || 'Customer'} (awaiting L2 pickup)`, source: 'CUSTOMER' } : { text: trailer.currentLocation || null, source: 'TYPED' };
+    }
+    const near =
+      typeof active.currentLat === 'number' && typeof active.currentLng === 'number'
+        ? ` · near ${resolveUaePlaceNameFromCoords(active.currentLat, active.currentLng)}`
+        : '';
+    return { text: `On ${active.jobCode} · ${active.assignedVehiclePlate || 'truck'}${near}`, source: 'ON_JOB' };
+  }
+  const last = mine[0];
+  if (last) {
+    const st = String(last.status || '').trim().toUpperCase();
+    const isL2 = String(last.jobPhase || '').toUpperCase() === 'L2' || last.jobCode.toUpperCase().includes('-L2');
+    if (isL2 || st === 'STREET_TURNED' || st === 'CONTAINER_DROPPED' || st === 'EMPTY_DEPOSITED') {
+      return { text: last.returnTerminalName || last.terminalName || trailer.currentLocation || null, source: 'PORT' };
+    }
+    if (last.trailerDetached) return { text: placeLabel(last), source: 'CUSTOMER' };
+  }
+  return { text: trailer.currentLocation || null, source: trailer.currentLocation ? 'TYPED' : null };
 }
 
 export interface MappedFleetVehicle {
@@ -2416,6 +2493,13 @@ export async function getDrayageWorkspaceData(db: DrayageDbClient, tenantId: str
     );
   }
   const jobs: DrayageJob[] = Array.from(jobsByPhaseCode.values());
+
+  // Trailer locations come from the jobs they are used on (the typed location is only a fallback)
+  for (const tr of trailers) {
+    const loc = resolveDrayageTrailerLocation(tr, jobs);
+    tr.liveLocation = loc.text;
+    tr.liveLocationSource = loc.source;
+  }
 
   // 5. Containers + Demurrage Calculation
   const terminalMap = new Map(terminals.map(t => [t.id, t]));
