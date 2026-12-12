@@ -1,0 +1,194 @@
+/**
+ * The status line the driver sees at the top of a job in the Driver App
+ * ("Container Picked & En Route to Warehouse", "Reached Customer Loc, Placed @ Ramp", ...).
+ *
+ * Shared by the Driver App and the dispatcher's Job Assignment page so both always show
+ * the same wording. Pure and dependency-free: the Driver App is a static export bundled
+ * into the APK, so this file must not import server code (Prisma, drayage-domain, ...).
+ */
+
+export type DrayageDriverStatusTone =
+  | "amber"
+  | "orange"
+  | "blue"
+  | "sky"
+  | "cyan"
+  | "purple"
+  | "violet"
+  | "indigo"
+  | "emerald"
+  | "teal"
+  | "slate";
+
+export interface DrayageDriverStatusJob {
+  status?: string | null;
+  jobPhase?: string | null;
+  jobCode?: string | null;
+  shipmentType?: string | null;
+  placementLocation?: string | null;
+  remainCoupled?: boolean | null;
+  trailerDetached?: boolean | null;
+}
+
+export interface DrayageDriverStatus {
+  tone: DrayageDriverStatusTone;
+  label: string;
+}
+
+const COUPLED_PLACEMENT_STATUSES = new Set([
+  "PLACED_AT_RAMP",
+  "PLACED_AT_YARD",
+  "REASSIGN_PLACED_AT_RAMP",
+  "REASSIGN_PLACED_AT_YARD",
+]);
+const COUPLED_MOVEMENT_STATUSES = new Set([
+  "UNLOAD_LOAD_COMPLETE",
+  "SHUNTING_TO_YARD",
+  "SHUNTING_TO_RAMP",
+]);
+
+/** Is the job's own truck still coupled to the container (Remain Coupled)? */
+export function isDrayageDriverJobCoupled(
+  job: DrayageDriverStatusJob | null | undefined,
+): boolean {
+  if (!job) return false;
+  const s = (job.status || "").toUpperCase();
+  if (COUPLED_MOVEMENT_STATUSES.has(s)) return true;
+  return (
+    Boolean(job.remainCoupled) &&
+    !job.trailerDetached &&
+    COUPLED_PLACEMENT_STATUSES.has(s)
+  );
+}
+
+/** Status shown to the driver (texts from the L1 → L2 Workflow with Remain Coupled). */
+export function getDrayageDriverStatus(
+  job: DrayageDriverStatusJob,
+): DrayageDriverStatus {
+  const s = (job.status || "ASSIGNED").toUpperCase();
+  const isL2 =
+    job.jobPhase === "L2" ||
+    Boolean(job.jobCode && job.jobCode.includes("-L2"));
+  const isExport = job.shipmentType === "EXPORT";
+  const coupled = isDrayageDriverJobCoupled(job);
+  const origin = (job.placementLocation || "").toUpperCase();
+  const coupledWorkLabel = isExport
+    ? "Coupled, Loading in Progress"
+    : "Coupled, Unloading in Progress";
+
+  if (s.includes("REASSIGN")) {
+    // MT_Reassign to Yard, FCL_Reassign to Ramp, ... (after a detach, the driver's leg is done)
+    const prefix = s.startsWith("MT") ? "MT" : "FCL";
+    const dir = s.includes("YARD")
+      ? " to Yard"
+      : s.includes("RAMP")
+        ? " to Ramp"
+        : "";
+    if (
+      s !== "REASSIGN_PLACED_AT_RAMP" &&
+      s !== "REASSIGN_PLACED_AT_YARD" &&
+      s !== "REASSIGN_TRAILER_DETACHED"
+    ) {
+      return { tone: "emerald", label: `${prefix} Reassign${dir}` };
+    }
+  }
+
+  switch (s) {
+    case "ASSIGNED":
+    case "PENDING":
+      return { tone: "amber", label: "Assigned" };
+    case "RE-ASSIGNED":
+      return { tone: "orange", label: "Re-assigned" };
+    case "ACCEPTED":
+      return { tone: "blue", label: "Accepted & Moving to Container Location" };
+    case "AWAITING_CONTAINER":
+      return { tone: "sky", label: "Reached Terminal & Waiting for Container" };
+    case "CONTAINER_PICKED":
+    case "LOADED":
+      return {
+        tone: "cyan",
+        label: isL2 ? "Container Picked (L2)" : "Container Picked",
+      };
+    case "TRAILER_ATTACHED":
+      if (isL2) return { tone: "cyan", label: "Container Picked (L2)" };
+      return {
+        tone: "cyan",
+        label:
+          origin === "YARD"
+            ? "Trailer Attached & Moving to Ramp"
+            : "Trailer attached & Moving to Yard",
+      };
+    case "UNDER_INSPECTION":
+      return {
+        tone: "purple",
+        label: isL2 ? "Under Inspection" : "Waiting for Inspection",
+      };
+    case "AWAITING_POD":
+      return { tone: "violet", label: "Awaiting POD" };
+    case "EN_ROUTE_WAREHOUSE":
+      return {
+        tone: "indigo",
+        label: "Container Picked & En Route to Warehouse",
+      };
+    case "EN_ROUTE_TERMINAL":
+      return { tone: "indigo", label: "En Route to Terminal" };
+    case "IN_TRANSIT":
+      return {
+        tone: "indigo",
+        label: isL2
+          ? "En Route to Terminal"
+          : "Container Picked & En Route to Warehouse",
+      };
+    case "ARRIVED_AT_PORT":
+    case "AT_PORT":
+    case "EMPTY_AT_PORT":
+      return { tone: "amber", label: "At Port Terminal" };
+    case "PLACED_AT_RAMP":
+      return coupled
+        ? { tone: "teal", label: coupledWorkLabel }
+        : { tone: "emerald", label: "Reached Customer Loc, Placed @ Ramp" };
+    case "PLACED_AT_YARD":
+      return coupled
+        ? { tone: "teal", label: "Coupled at Yard" }
+        : { tone: "amber", label: "Reached Customer Loc, Placed @ Yard" };
+    case "REASSIGN_PLACED_AT_RAMP":
+      return coupled
+        ? { tone: "teal", label: coupledWorkLabel }
+        : { tone: "emerald", label: "Placed @ Ramp (shunted)" };
+    case "REASSIGN_PLACED_AT_YARD":
+      return coupled
+        ? { tone: "teal", label: "Coupled at Yard, Awaiting Return" }
+        : { tone: "amber", label: "Placed @ Yard (shunted)" };
+    case "UNLOAD_LOAD_COMPLETE":
+      return {
+        tone: "teal",
+        label: isExport
+          ? "Loading Complete, Awaiting Return"
+          : "Unloading Complete, Awaiting Return",
+      };
+    case "SHUNTING_TO_YARD":
+      return { tone: "amber", label: "Shunting to Yard" };
+    case "SHUNTING_TO_RAMP":
+      return { tone: "emerald", label: "Shunting to Ramp" };
+    case "TRAILER_DETACHED":
+    case "CONTAINER_DETACHED":
+      if (origin === "YARD")
+        return { tone: "emerald", label: "Trailer Detached @ Yard" };
+      return {
+        tone: "emerald",
+        label: isExport
+          ? "Trailer Detached, Loading in Progress"
+          : "Trailer Detached, Unloading in Progress",
+      };
+    case "REASSIGN_TRAILER_DETACHED":
+      return { tone: "emerald", label: "Detached at Ramp" };
+    case "READY_FOR_PICKUP":
+      return { tone: "emerald", label: "Ready for Pickup" };
+    case "CONTAINER_DROPPED":
+    case "COMPLETED":
+    case "EMPTY_DEPOSITED":
+      return { tone: "emerald", label: "Job Completed" };
+    default:
+      return { tone: "slate", label: s.replace(/_/g, " ") };
+  }
+}
