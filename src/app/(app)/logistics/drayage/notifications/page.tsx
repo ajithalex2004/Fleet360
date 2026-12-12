@@ -1,5 +1,7 @@
 'use client';
 
+import { ContainerNo } from '@/components/logistics/drayage/ContainerNo';
+
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import {
@@ -320,7 +322,7 @@ export default function DrayageNotificationsPage() {
                       )}
                       {alert.containerNumber && (
                         <span className="font-mono text-xs font-bold text-[var(--text-main)]">
-                          {alert.containerNumber}
+                          <ContainerNo value={alert.containerNumber} />
                         </span>
                       )}
                       {alert.jobCode && (

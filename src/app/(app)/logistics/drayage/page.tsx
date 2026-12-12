@@ -1,5 +1,7 @@
 'use client';
 
+import { ContainerNo } from '@/components/logistics/drayage/ContainerNo';
+
 import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import {
@@ -304,7 +306,7 @@ export default function DrayageDashboardPage() {
                     return (
                       <tr key={c.id} className="hover:bg-[var(--bg-surface-hover)] transition-colors">
                         <td className="py-3 px-3">
-                          <div className="font-bold text-[var(--text-main)] font-mono">{c.containerNumber}</div>
+                          <div className="font-bold text-[var(--text-main)] font-mono"><ContainerNo value={c.containerNumber} /></div>
                           <div className="text-[11px] text-[var(--text-muted)]">
                             {c.size} · {c.containerType}
                           </div>
@@ -477,7 +479,7 @@ export default function DrayageDashboardPage() {
                       </div>
                     </td>
                     <td className="py-3 px-3">
-                      <div className="font-mono font-semibold">{j.containerNumber}</div>
+                      <div className="font-mono font-semibold"><ContainerNo value={j.containerNumber} /></div>
                       <div className="text-[10px] text-[var(--text-muted)]">{j.containerSize}</div>
                     </td>
                     <td className="py-3 px-3">

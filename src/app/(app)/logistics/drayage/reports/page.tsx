@@ -1,5 +1,7 @@
 'use client';
 
+import { ContainerNo } from '@/components/logistics/drayage/ContainerNo';
+
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   FileSpreadsheet,
@@ -290,7 +292,7 @@ export default function DrayageReportsPage() {
               <tbody className="divide-y divide-[var(--border-subtle)] text-[var(--text-main)]">
                 {(data?.containers || []).map((c) => (
                   <tr key={c.id} className="hover:bg-[var(--bg-surface-hover)] transition-colors">
-                    <td className="py-3 px-3 font-mono font-bold">{c.containerNumber}</td>
+                    <td className="py-3 px-3 font-mono font-bold"><ContainerNo value={c.containerNumber} /></td>
                     <td className="py-3 px-3">{c.customerName}</td>
                     <td className="py-3 px-3">{c.terminalName}</td>
                     <td className="py-3 px-3">{formatAbuDhabiDate(c.dischargeDate)}</td>
@@ -331,7 +333,7 @@ export default function DrayageReportsPage() {
                     <td className="py-3 px-3 font-mono font-bold">{j.jobCode}</td>
                     <td className="py-3 px-3 font-semibold">{j.jobPhase}</td>
                     <td className="py-3 px-3">{j.customerName}</td>
-                    <td className="py-3 px-3 font-mono">{j.containerNumber}</td>
+                    <td className="py-3 px-3 font-mono"><ContainerNo value={j.containerNumber} /></td>
                     <td className="py-3 px-3">
                       {j.terminalName} → {j.warehouseName}
                     </td>
@@ -362,7 +364,7 @@ export default function DrayageReportsPage() {
                   <tr key={a.id} className="hover:bg-[var(--bg-surface-hover)] transition-colors">
                     <td className="py-3 px-3 font-bold">{a.driverName}</td>
                     <td className="py-3 px-3 font-mono font-bold">{a.jobCode}</td>
-                    <td className="py-3 px-3 font-mono">{a.containerNumber}</td>
+                    <td className="py-3 px-3 font-mono"><ContainerNo value={a.containerNumber} /></td>
                     <td className="py-3 px-3">{a.routeSummary}</td>
                     <td className="py-3 px-3 font-mono font-bold text-emerald-400">
                       AED {a.totalAmountAed.toLocaleString()}

@@ -1,5 +1,7 @@
 'use client';
 
+import { ContainerNo } from '@/components/logistics/drayage/ContainerNo';
+
 import React, { useMemo, useState } from 'react';
 import { Clock, X } from 'lucide-react';
 
@@ -129,7 +131,7 @@ export function ExtendEtcModal({ job, actor, onClose, onSaved, onError }: Extend
               Offloading ETC: {job.jobCode}
             </h3>
             <p className="text-xs text-[var(--text-muted)] mt-1">
-              <span className="font-mono">{job.containerNumber}</span>
+              <span className="font-mono"><ContainerNo value={job.containerNumber} /></span>
               {job.warehouseName ? ` at ${job.warehouseName}` : ''} · {job.status.replace(/_/g, ' ')}
             </p>
           </div>

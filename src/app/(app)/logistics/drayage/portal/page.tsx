@@ -1,5 +1,7 @@
 'use client';
 
+import { ContainerNo } from '@/components/logistics/drayage/ContainerNo';
+
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
 import { formatAbuDhabiDate, formatAbuDhabiDateTime, formatAbuDhabiTime } from '@/lib/time/abu-dhabi';
@@ -571,7 +573,7 @@ export default function ConsigneeTrackingPortalPage() {
               >
                 <div className="flex items-center justify-between w-full mb-1">
                   <span className="font-mono font-bold text-xs text-[var(--text-main)]">
-                    {job.containerNumber}
+                    <ContainerNo value={job.containerNumber} />
                   </span>
                   <span
                     className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
@@ -606,7 +608,7 @@ export default function ConsigneeTrackingPortalPage() {
               <div>
                 <div className="flex flex-wrap items-center gap-2.5">
                   <span className="px-2.5 py-1 rounded-lg bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 font-mono font-black text-sm">
-                    {activeJob.containerNumber}
+                    <ContainerNo value={activeJob.containerNumber} />
                   </span>
                   <span className="text-xs font-bold text-[var(--text-main)]">
                     {activeJob.containerSize} · {activeJob.containerType} · {activeJob.shippingLine || 'Ocean Line'}
@@ -913,7 +915,7 @@ export default function ConsigneeTrackingPortalPage() {
                       {/* Stylized Container Seal Visual */}
                       <div className="h-28 rounded-lg bg-gradient-to-br from-slate-900 via-blue-950/60 to-slate-900 border border-slate-800 flex flex-col items-center justify-center p-3 text-center relative overflow-hidden">
                         <ShieldCheck className="w-7 h-7 text-cyan-400 mb-1" />
-                        <div className="font-mono font-bold text-[11px] text-white">
+                        <div className="font-mono font-extrabold text-[11px] text-white">
                           {activeJob.containerNumber}
                         </div>
                         <div className="font-mono text-[10px] text-emerald-400">
@@ -1056,7 +1058,7 @@ export default function ConsigneeTrackingPortalPage() {
                   Confirm Container Destuffing Complete
                 </h3>
                 <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                  {activeJob.containerNumber} at {activeJob.warehouseName}
+                  <ContainerNo value={activeJob.containerNumber} /> at {activeJob.warehouseName}
                 </p>
               </div>
               <button
@@ -1144,7 +1146,7 @@ export default function ConsigneeTrackingPortalPage() {
                   Digital Sign-on-Glass ePOD Certificate
                 </h3>
                 <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                  Container {activeJob.containerNumber} · {activeJob.jobCode}
+                  Container <ContainerNo value={activeJob.containerNumber} /> · {activeJob.jobCode}
                 </p>
               </div>
               <button

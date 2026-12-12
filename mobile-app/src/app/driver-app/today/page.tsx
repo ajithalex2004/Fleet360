@@ -2734,8 +2734,9 @@ export default function DriverTodayPage() {
             <ArrowLeft className="w-4 h-4" />
             <span>{tr('Back to My Jobs')}</span>
           </button>
-          <span className="font-mono text-xs font-bold bg-blue-800/70 px-2.5 py-1 rounded">
+          <span className="font-mono text-xs font-bold bg-blue-800/70 px-2.5 py-1 rounded text-right leading-tight">
             {selectedJob.jobCode}
+            <span className="block font-extrabold tracking-wide text-[11px]">{selectedJob.containerNumber}</span>
           </span>
         </header>
 
@@ -2896,7 +2897,10 @@ export default function DriverTodayPage() {
                   >
                     <div className="font-extrabold">📅 {tr('Next job after return to port')}</div>
                     <div className="font-bold mt-0.5">
-                      {selectedJob.plannedNextJob.jobCode} · {selectedJob.plannedNextJob.containerNumber}
+                      {selectedJob.plannedNextJob.jobCode} ·{' '}
+                      <span className="font-mono font-extrabold tracking-wide text-slate-950">
+                        {selectedJob.plannedNextJob.containerNumber}
+                      </span>
                     </div>
                     <div className="font-semibold">
                       {selectedJob.plannedNextJob.terminalName} → {selectedJob.plannedNextJob.warehouseName}
@@ -3232,6 +3236,16 @@ export default function DriverTodayPage() {
             </div>
 
             <div className="flex justify-between py-1.5 border-b border-slate-100">
+              <span className="text-slate-500 font-medium">{tr("Container")}</span>
+              <span data-testid="driver-detail-container" className="font-mono text-right">
+                <span className="font-extrabold tracking-wide text-slate-950">{selectedJob.containerNumber}</span>{' '}
+                <span className="font-semibold text-slate-600">
+                  ({selectedJob.containerSize} {selectedJob.containerType})
+                </span>
+              </span>
+            </div>
+
+            <div className="flex justify-between py-1.5 border-b border-slate-100">
               <span className="text-slate-500 font-medium">{tr("Customer")}</span>
               <span className="font-bold text-slate-900 text-right">
                 {selectedJob.customerName || 'N/A'}
@@ -3249,14 +3263,6 @@ export default function DriverTodayPage() {
               <span className="text-slate-500 font-medium">{tr("Client Destination")}</span>
               <span className="font-bold text-slate-900 text-right">
                 {selectedJob.clientDestination || selectedJob.warehouseName || 'N/A'}
-              </span>
-            </div>
-
-            <div className="flex justify-between py-1.5 border-b border-slate-100">
-              <span className="text-slate-500 font-medium">{tr("Container")}</span>
-              <span className="font-extrabold text-blue-700 font-mono">
-                {selectedJob.containerNumber} ({selectedJob.containerSize}{' '}
-                {selectedJob.containerType})
               </span>
             </div>
 
@@ -3430,7 +3436,7 @@ export default function DriverTodayPage() {
                   </h3>
                   <p className="text-xs text-slate-500 font-semibold mt-0.5">
                     {pendingActionAfterSign?.label || epodDeliveryStatusCode} · {selectedJob.jobCode} ·{' '}
-                    {selectedJob.containerNumber}
+                    <span className="font-mono font-extrabold tracking-wide text-slate-950">{selectedJob.containerNumber}</span>
                   </p>
                 </div>
                 <button
@@ -3973,6 +3979,9 @@ export default function DriverTodayPage() {
                 <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-100">
                   <div>
                     <div className="text-base font-extrabold text-slate-900">{job.jobCode}</div>
+                    <div data-testid="driver-job-container" className="text-sm font-mono font-extrabold tracking-wide text-slate-950">
+                      {job.containerNumber}
+                    </div>
                     {(job.tokenNumber || job.pcsTokenNumber) && (
                       <div className="mt-1 flex flex-wrap items-center gap-1.5">
                         <span className="inline-block bg-amber-300 text-slate-900 font-extrabold text-[11px] px-2 py-0.5 rounded">
@@ -4077,8 +4086,9 @@ export default function DriverTodayPage() {
                   </div>
                   <div className="flex justify-between">
                     <span className="text-slate-500 font-semibold">{tr('Container:')}</span>
-                    <span className="font-extrabold text-blue-700 font-mono">
-                      {job.containerNumber} ({job.containerSize} {job.containerType})
+                    <span className="font-mono text-right">
+                      <span className="font-extrabold tracking-wide text-slate-950">{job.containerNumber}</span>{' '}
+                      <span className="font-semibold text-slate-600">({job.containerSize} {job.containerType})</span>
                     </span>
                   </div>
                   {(job.tokenNumber || job.pcsTokenNumber || formatDriverTokenTimeSlot(job)) && (

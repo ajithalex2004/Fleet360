@@ -1,5 +1,7 @@
 'use client';
 
+import { ContainerNo } from '@/components/logistics/drayage/ContainerNo';
+
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CalendarClock, X } from 'lucide-react';
 import { formatAbuDhabiDate, formatAbuDhabiTime } from '@/lib/time/abu-dhabi';
@@ -125,7 +127,7 @@ export function PlanNextJobModal({ job, currentPlanCode, actor, onClose, onSaved
             </h3>
             <p className="text-xs text-[var(--text-muted)] mt-1">
               When the driver taps <b>Return to Port</b>,{' '}
-              <span className="font-mono font-bold text-[var(--text-main)]">{job.containerNumber}</span> goes to{' '}
+              <span className="font-mono font-bold text-[var(--text-main)]"><ContainerNo value={job.containerNumber} /></span> goes to{' '}
               <span className="font-bold text-[var(--text-main)]">{terminalName || 'the return terminal'}</span> and{' '}
               {job.assignedVehiclePlate || 'the same truck'}
               {job.assignedDriverName ? ` (${job.assignedDriverName})` : ''} then loads the L1 you plan here. The L1 is
@@ -207,7 +209,7 @@ export function PlanNextJobModal({ job, currentPlanCode, actor, onClose, onSaved
                         {c.jobId === currentPlanId ? ' (planned)' : ''}
                       </span>
                       <span className="font-mono text-[11px] text-[var(--text-main)]">
-                        {c.containerNumber} · {c.containerSize} {c.containerType}
+                        <ContainerNo value={c.containerNumber} /> · {c.containerSize} {c.containerType}
                       </span>
                     </span>
                     <span className="block text-[11px] text-[var(--text-muted)] truncate">

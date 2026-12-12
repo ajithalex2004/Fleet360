@@ -1,5 +1,7 @@
 'use client';
 
+import { ContainerNo } from '@/components/logistics/drayage/ContainerNo';
+
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Hourglass, Link2, X } from 'lucide-react';
 import { formatAbuDhabiDate, formatAbuDhabiTime } from '@/lib/time/abu-dhabi';
@@ -151,7 +153,7 @@ export function AwaitingTokenModal({
             <p className="text-xs text-[var(--text-muted)] mt-1">
               {job.assignedVehiclePlate || 'The truck'}
               {job.assignedDriverName ? ` (${job.assignedDriverName})` : ''} is waiting at the customer with{' '}
-              <span className="font-mono font-bold text-[var(--text-main)]">{job.containerNumber}</span>
+              <span className="font-mono font-bold text-[var(--text-main)]"><ContainerNo value={job.containerNumber} /></span>
               {typeof waitingMinutes === 'number' ? ` for ${waitingMinutes} min` : ''}. Booking the token lets the
               driver leave for {terminalName || 'the port'}.
             </p>
@@ -233,7 +235,7 @@ export function AwaitingTokenModal({
                             {c.jobCode}
                           </span>
                           <span className="font-mono text-[11px] text-[var(--text-main)]">
-                            {c.containerNumber} · {c.containerSize} {c.containerType}
+                            <ContainerNo value={c.containerNumber} /> · {c.containerSize} {c.containerType}
                           </span>
                         </span>
                         <span className="block text-[11px] text-[var(--text-muted)] truncate">
