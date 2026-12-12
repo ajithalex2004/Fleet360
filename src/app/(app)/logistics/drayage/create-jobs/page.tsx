@@ -1,5 +1,7 @@
 'use client';
 
+import { ContainerNo } from '@/components/logistics/drayage/ContainerNo';
+
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -1227,7 +1229,7 @@ export default function DrayageCreateJobsPage() {
                     </span>
                     {c.containerNumber ? (
                       <span className="font-mono text-xs px-2 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-blue-400 font-bold tracking-wide">
-                        {c.containerNumber}
+                        <ContainerNo value={c.containerNumber} />
                       </span>
                     ) : null}
                     {containerWarehouse ? (

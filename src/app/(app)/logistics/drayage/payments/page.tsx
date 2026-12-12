@@ -1,5 +1,7 @@
 'use client';
 
+import { ContainerNo } from '@/components/logistics/drayage/ContainerNo';
+
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { formatAbuDhabiDate, formatAbuDhabiDateTime, formatAbuDhabiIsoDate } from '@/lib/time/abu-dhabi';
 import {
@@ -911,7 +913,7 @@ export default function DrayagePaymentsPage() {
                             </span>
                           </div>
                           <div className="text-[10px] text-[var(--text-muted)] font-mono">
-                            {a.containerNumber}
+                            <ContainerNo value={a.containerNumber} />
                           </div>
                         </td>
                         <td className="py-3 px-3">
@@ -1142,7 +1144,7 @@ export default function DrayagePaymentsPage() {
                   Adjust Trip Allowance & Bonus Components
                 </h3>
                 <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                  {editingAllowance.jobCode} · {editingAllowance.driverName} · Container {editingAllowance.containerNumber}
+                  {editingAllowance.jobCode} · {editingAllowance.driverName} · Container <ContainerNo value={editingAllowance.containerNumber} />
                 </p>
               </div>
               <button
@@ -1601,7 +1603,7 @@ export default function DrayagePaymentsPage() {
                         {item.jobCode} ({item.tripPhase})
                       </td>
                       <td className="py-2.5 px-3 font-mono text-[var(--text-muted)]">
-                        {item.containerNumber}
+                        <ContainerNo value={item.containerNumber} />
                       </td>
                       <td className="py-2.5 px-3 text-[11px] max-w-[180px] truncate">
                         {item.routeSummary}

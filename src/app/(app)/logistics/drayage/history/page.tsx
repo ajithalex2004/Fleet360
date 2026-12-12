@@ -1,5 +1,6 @@
 'use client';
 
+import { ContainerNo } from '@/components/logistics/drayage/ContainerNo';
 import { formatDrayageStatusLabel } from '@/lib/logistics/drayage-driver-status';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
@@ -558,7 +559,7 @@ export default function DrayageHistoryPage() {
       filter: 'text',
       render: (job) => (
         <div>
-          <div className="font-mono font-semibold">{job.containerNumber}</div>
+          <div className="font-mono font-semibold"><ContainerNo value={job.containerNumber} /></div>
           <div className="text-[10px] text-[var(--text-muted)]">{job.containerSize}</div>
         </div>
       ),
@@ -840,7 +841,7 @@ export default function DrayageHistoryPage() {
                       {selectedJobForLifecycle.jobPhase === 'L2' ? 'Phase L2 (Empty Return)' : 'Phase L1 (Import Delivery)'}
                     </span>
                     <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-cyan-500/15 text-cyan-400 border border-cyan-500/30">
-                      {selectedJobForLifecycle.containerNumber} ({selectedJobForLifecycle.containerSize})
+                      <ContainerNo value={selectedJobForLifecycle.containerNumber} /> ({selectedJobForLifecycle.containerSize})
                     </span>
                   </div>
                   <p className="text-xs text-[var(--text-muted)] mt-0.5">
@@ -1456,7 +1457,7 @@ export default function DrayageHistoryPage() {
                 <div>
                   <span className="text-slate-500 block">Container & Size:</span>
                   <strong className="font-mono text-slate-900">
-                    {selectedJobForInvoice.containerNumber} ({selectedJobForInvoice.containerSize})
+                    <ContainerNo value={selectedJobForInvoice.containerNumber} /> ({selectedJobForInvoice.containerSize})
                   </strong>
                 </div>
                 <div>
@@ -1529,7 +1530,7 @@ export default function DrayageHistoryPage() {
                         Port Container Drayage & Haulage ({selectedJobForInvoice.jobPhase})
                       </div>
                       <div className="text-[10px] text-slate-500">
-                        Transport of container {selectedJobForInvoice.containerNumber} from {selectedJobForInvoice.terminalName} to {selectedJobForInvoice.warehouseName}
+                        Transport of container <ContainerNo value={selectedJobForInvoice.containerNumber} /> from {selectedJobForInvoice.terminalName} to {selectedJobForInvoice.warehouseName}
                       </div>
                     </td>
                     <td className="py-2.5 px-2 border-r border-slate-200 text-center font-mono">1 Trip</td>

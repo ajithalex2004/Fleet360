@@ -1,5 +1,6 @@
 'use client';
 
+import { ContainerNo } from '@/components/logistics/drayage/ContainerNo';
 import { formatDrayageStatusLabel } from '@/lib/logistics/drayage-driver-status';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
@@ -1410,7 +1411,7 @@ export default function DrayageJobTrackingPage() {
                           {job.jobCode}
                         </span>
                         <span className="font-mono text-xs font-semibold text-blue-400">
-                          {job.containerNumber} ({job.containerSize})
+                          <ContainerNo value={job.containerNumber} /> ({job.containerSize})
                         </span>
                         <StatusPill status={displayStatus} label={formatDrayageStatusLabel(displayStatus, job.shipmentType)} />
                       </div>
@@ -1610,7 +1611,7 @@ export default function DrayageJobTrackingPage() {
                   )}
 
                   <div className="font-mono font-semibold text-xs text-[var(--text-main)] flex items-center gap-2">
-                    <span>{job.containerNumber}</span>
+                    <span><ContainerNo value={job.containerNumber} /></span>
                     <span className="text-[10px] font-normal text-[var(--text-muted)]">({job.containerSize})</span>
                   </div>
 
@@ -1796,7 +1797,7 @@ export default function DrayageJobTrackingPage() {
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
                   <div className="p-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-subtle)]">
                     <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] block">Container</span>
-                    <strong className="font-mono text-[var(--text-main)] text-sm">{activeJob.containerNumber}</strong>
+                    <strong className="font-mono text-[var(--text-main)] text-sm"><ContainerNo value={activeJob.containerNumber} /></strong>
                     <div className="text-[10px] text-[var(--text-muted)]">{activeJob.containerSize} · {activeJob.containerType}</div>
                   </div>
 
@@ -3528,7 +3529,7 @@ export default function DrayageJobTrackingPage() {
               <div className="p-3.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-subtle)] space-y-1.5">
                 <div className="flex justify-between text-[var(--text-muted)]">
                   <span className="font-semibold">Container:</span>
-                  <span className="font-mono font-bold text-[var(--text-main)]">{activeJob.containerNumber}</span>
+                  <span className="font-mono font-bold text-[var(--text-main)]"><ContainerNo value={activeJob.containerNumber} /></span>
                 </div>
                 <div className="flex justify-between text-[var(--text-muted)]">
                   <span className="font-semibold">Facility / Ramp:</span>
@@ -3619,7 +3620,7 @@ export default function DrayageJobTrackingPage() {
                   <span>Change L2 Empty Return Terminal ({changingReturnTerminalJob.jobCode})</span>
                 </h4>
                 <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                  Container <strong className="font-mono text-[var(--text-main)]">{changingReturnTerminalJob.containerNumber}</strong> ({changingReturnTerminalJob.containerSize}) · Consignee: <strong className="text-[var(--text-main)]">{changingReturnTerminalJob.warehouseName}</strong>
+                  Container <strong className="font-mono text-[var(--text-main)]"><ContainerNo value={changingReturnTerminalJob.containerNumber} /></strong> ({changingReturnTerminalJob.containerSize}) · Consignee: <strong className="text-[var(--text-main)]">{changingReturnTerminalJob.warehouseName}</strong>
                 </p>
               </div>
               <button

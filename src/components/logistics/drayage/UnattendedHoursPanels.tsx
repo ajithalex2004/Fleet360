@@ -1,5 +1,7 @@
 'use client';
 
+import { ContainerNo } from '@/components/logistics/drayage/ContainerNo';
+
 import React, { useCallback, useEffect, useState } from 'react';
 import { Link2, Moon, Truck, Undo2 } from 'lucide-react';
 import type { OvernightChainDecision } from '@/lib/logistics/drayage-domain';
@@ -119,7 +121,7 @@ export function UnattendedHoursPanels<T extends NeedsNextJob>({
               <div key={d.logId} className="flex items-start justify-between gap-2 p-2 rounded-lg border border-[var(--border-subtle)]">
                 <div className="min-w-0 text-[11px]">
                   <div className="font-bold text-[var(--text-main)]">
-                    {d.l1JobCode} <span className="font-mono font-normal text-[var(--text-muted)]">{d.containerNumber}</span>
+                    {d.l1JobCode} <span className="font-mono font-normal text-[var(--text-muted)]"><ContainerNo value={d.containerNumber} /></span>
                   </div>
                   <div className="text-[var(--text-muted)] truncate">
                     After {d.l2JobCode || 'L2'} · {d.vehiclePlate || 'truck'} ({d.driverName || 'driver'}) · {fmtDubai(d.decidedAt)}
@@ -180,7 +182,7 @@ export function UnattendedHoursPanels<T extends NeedsNextJob>({
                     {j.assignedVehiclePlate || 'Truck'} · {j.assignedDriverName || 'driver'}
                   </div>
                   <div className="text-[var(--text-muted)] truncate">
-                    {j.jobCode} <span className="font-mono">{j.containerNumber}</span> ➔ {j.returnTerminalName || j.terminalName} ·{' '}
+                    {j.jobCode} <span className="font-mono"><ContainerNo value={j.containerNumber} /></span> ➔ {j.returnTerminalName || j.terminalName} ·{' '}
                     {j.status.replace(/_/g, ' ')}
                   </div>
                   {awaitingToken ? (

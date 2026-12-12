@@ -1,5 +1,7 @@
 'use client';
 
+import { ContainerNo } from '@/components/logistics/drayage/ContainerNo';
+
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Layers, Package, AlertTriangle, CheckCircle2, Clock, Plus,
@@ -556,7 +558,7 @@ export default function DrayageContainersPage() {
                 return (
                   <tr key={c.id} className="hover:bg-[var(--bg-surface-hover)] transition-colors">
                     <td className="py-3 px-3">
-                      <div className="font-mono font-bold text-sm text-[var(--text-main)]">{c.containerNumber}</div>
+                      <div className="font-mono font-bold text-sm text-[var(--text-main)]"><ContainerNo value={c.containerNumber} /></div>
                       <div className="text-[10px] text-[var(--text-muted)] truncate max-w-[140px]">{c.customerName}</div>
                     </td>
                     <td className="py-3 px-3">
@@ -696,7 +698,7 @@ export default function DrayageContainersPage() {
                   Port Inspection & Customs Clearance
                 </h3>
                 <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                  Container {inspectModal.container.containerNumber} at {inspectModal.container.terminalName}
+                  Container <ContainerNo value={inspectModal.container.containerNumber} /> at {inspectModal.container.terminalName}
                 </p>
               </div>
               <button
@@ -789,7 +791,7 @@ export default function DrayageContainersPage() {
                   Book PCS Terminal Gate e-Token
                 </h3>
                 <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                  Dubai Trade / ATLP e-Appointment for {tokenModal.container.containerNumber}
+                  Dubai Trade / ATLP e-Appointment for <ContainerNo value={tokenModal.container.containerNumber} />
                 </p>
               </div>
               <button

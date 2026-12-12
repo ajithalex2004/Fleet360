@@ -1,5 +1,7 @@
 'use client';
 
+import { ContainerNo } from '@/components/logistics/drayage/ContainerNo';
+
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { formatAbuDhabiDate, formatAbuDhabiTime } from '@/lib/time/abu-dhabi';
@@ -1983,7 +1985,7 @@ export default function DrayageAssignmentPage() {
       filter: 'text',
       render: (job) => (
         <div className="font-mono font-semibold flex items-center gap-1.5 whitespace-nowrap">
-          <span className="text-[var(--text-main)]">{job.containerNumber}</span>
+          <span className="text-[var(--text-main)]"><ContainerNo value={job.containerNumber} /></span>
           <span className="text-[10px] font-normal text-[var(--text-muted)]">({job.containerSize})</span>
         </div>
       ),
@@ -4235,7 +4237,7 @@ export default function DrayageAssignmentPage() {
                     <div className="space-y-1 w-full">
                       <div className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg-main)] border border-[var(--border-subtle)] space-y-0.5">
                         <div className="flex items-center justify-between gap-1.5 text-xs font-mono font-bold text-[var(--text-main)]">
-                          <span className="truncate">1. {combo.job1.containerNumber} (20FT)</span>
+                          <span className="truncate">1. <ContainerNo value={combo.job1.containerNumber} /> (20FT)</span>
                           <span className="text-[11px] text-emerald-400 font-normal shrink-0">{(combo.box1WeightKg / 1000).toFixed(1)}T</span>
                         </div>
                         <div className="w-full text-[13px] font-semibold text-[var(--text-main)] leading-tight truncate">
@@ -4245,7 +4247,7 @@ export default function DrayageAssignmentPage() {
 
                       <div className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg-main)] border border-[var(--border-subtle)] space-y-0.5">
                         <div className="flex items-center justify-between gap-1.5 text-xs font-mono font-bold text-[var(--text-main)]">
-                          <span className="truncate">2. {combo.job2.containerNumber} (20FT)</span>
+                          <span className="truncate">2. <ContainerNo value={combo.job2.containerNumber} /> (20FT)</span>
                           <span className="text-[11px] text-emerald-400 font-normal shrink-0">{(combo.box2WeightKg / 1000).toFixed(1)}T</span>
                         </div>
                         <div className="w-full text-[13px] font-semibold text-[var(--text-main)] leading-tight truncate">
@@ -4321,7 +4323,7 @@ export default function DrayageAssignmentPage() {
                                 : `1. L1 Placed at Ramp (${pair.inboundJob.jobCode})`
                               : `1. L2 Empty Return (${pair.inboundJob.jobCode})`}
                           </span>
-                          <span className="font-mono font-bold text-xs text-[var(--text-main)] shrink-0">{pair.inboundJob.containerNumber}</span>
+                          <span className="font-mono font-bold text-xs text-[var(--text-main)] shrink-0"><ContainerNo value={pair.inboundJob.containerNumber} /></span>
                         </div>
                         <div className="w-full text-[13px] font-semibold text-[var(--text-main)] leading-tight truncate">
                           {pair.originWarehouse} ➔ {pair.inboundJob.terminalName}
@@ -4351,7 +4353,7 @@ export default function DrayageAssignmentPage() {
                               ? '2. Outbound Export Loading'
                               : `2. L1 Import Full (${pair.exportJob.jobCode})`}
                           </span>
-                          <span className="font-mono font-bold text-xs text-[var(--text-main)] shrink-0">{pair.exportJob.containerNumber}</span>
+                          <span className="font-mono font-bold text-xs text-[var(--text-main)] shrink-0"><ContainerNo value={pair.exportJob.containerNumber} /></span>
                         </div>
                         <div className="w-full text-[13px] font-semibold text-[var(--text-main)] leading-tight truncate">
                           {pair.matchMode === 'INLAND_STREET_TURN'
@@ -4374,7 +4376,7 @@ export default function DrayageAssignmentPage() {
                               3. L2 Empty Return ({pair.leg3Job.jobCode})
                             </span>
                             <span className="font-mono text-xs font-bold text-[var(--text-main)] shrink-0">
-                              {pair.leg3Job.containerNumber}
+                              <ContainerNo value={pair.leg3Job.containerNumber} />
                             </span>
                           </div>
                           <div className="w-full text-[12px] font-semibold text-[var(--text-main)] leading-tight truncate">
@@ -4404,7 +4406,7 @@ export default function DrayageAssignmentPage() {
                               <span className={`font-bold whitespace-nowrap ${isL1 ? 'text-blue-400' : 'text-indigo-300'}`}>
                                 {legNo}. {isL1 ? 'L1 Import Full' : 'L2 Empty Return'} ({leg.jobCode})
                               </span>
-                              <span className="font-mono text-xs font-bold text-[var(--text-main)] shrink-0">{leg.containerNumber}</span>
+                              <span className="font-mono text-xs font-bold text-[var(--text-main)] shrink-0"><ContainerNo value={leg.containerNumber} /></span>
                             </div>
                             <div className="w-full text-[12px] font-semibold text-[var(--text-main)] leading-tight truncate">
                               {isL1
@@ -4468,7 +4470,7 @@ export default function DrayageAssignmentPage() {
 
                     <div className="px-2.5 py-1.5 rounded-lg bg-[var(--bg-main)] border border-[var(--border-subtle)] space-y-0.5 text-xs">
                       <div className="flex items-center justify-between font-mono font-bold text-[var(--text-main)]">
-                        <span>{item.job.containerNumber} ({item.job.containerSize})</span>
+                        <span><ContainerNo value={item.job.containerNumber} /> ({item.job.containerSize})</span>
                         <span className="text-[10px] text-emerald-400 font-sans">
                           {Math.floor(item.risk.hoursRemaining / 24)}d {item.risk.hoursRemaining % 24}h DO Free Time
                         </span>
@@ -4589,7 +4591,7 @@ export default function DrayageAssignmentPage() {
 
                     <div className="text-xs space-y-0.5">
                       <div className="font-bold font-mono text-[var(--text-main)] text-sm flex items-center justify-between">
-                        <span>{job.containerNumber} ({job.containerSize} · {job.containerType})</span>
+                        <span><ContainerNo value={job.containerNumber} /> ({job.containerSize} · {job.containerType})</span>
                         <span className="text-[10px] px-1.5 py-0.2 rounded bg-rose-600 text-white font-sans font-bold">
                           PRIORITY: CRITICAL
                         </span>
@@ -5025,7 +5027,7 @@ export default function DrayageAssignmentPage() {
                   Merge Jobs: {mergeJob.jobCode} → Direct to Port
                 </h3>
                 <p className="text-xs text-[var(--text-muted)] mt-1">
-                  Container <span className="font-mono font-bold text-[var(--text-main)]">{mergeJob.containerNumber}</span> is
+                  Container <span className="font-mono font-bold text-[var(--text-main)]"><ContainerNo value={mergeJob.containerNumber} /></span> is
                   collected at the {mergeJob.warehouseName} ramp and taken straight to{' '}
                   <span className="font-bold text-[var(--text-main)]">{mergeReturnTerminal || mergeJob.terminalName}</span>, with no yard
                   shunt. The L1 closes and its L2 is created and assigned to this truck now.
@@ -5171,7 +5173,7 @@ export default function DrayageAssignmentPage() {
                                 {c.jobCode}
                               </span>
                               <span className="font-mono text-[11px] text-[var(--text-main)]">
-                                {c.containerNumber} · {c.containerSize} {c.containerType}
+                                <ContainerNo value={c.containerNumber} /> · {c.containerSize} {c.containerType}
                               </span>
                             </span>
                             <span className="block text-[11px] text-[var(--text-muted)] truncate">
@@ -5324,7 +5326,7 @@ export default function DrayageAssignmentPage() {
                   Chain Jobs: {chainJob.jobCode} + next L1
                 </h3>
                 <p className="text-xs text-[var(--text-muted)] mt-1">
-                  The truck drops <span className="font-mono font-bold text-[var(--text-main)]">{chainJob.containerNumber}</span> at{' '}
+                  The truck drops <span className="font-mono font-bold text-[var(--text-main)]"><ContainerNo value={chainJob.containerNumber} /></span> at{' '}
                   <span className="font-bold text-[var(--text-main)]">{chainTerminal || chainJob.terminalName}</span>, then loads the L1
                   you pick from that same terminal. Both jobs are linked and leave Smart Analysis.
                 </p>
@@ -5464,7 +5466,7 @@ export default function DrayageAssignmentPage() {
                                 {c.jobCode}
                               </span>
                               <span className="font-mono text-[11px] text-[var(--text-main)]">
-                                {c.containerNumber} · {c.containerSize} {c.containerType}
+                                <ContainerNo value={c.containerNumber} /> · {c.containerSize} {c.containerType}
                               </span>
                             </span>
                             <span className="block text-[11px] text-[var(--text-muted)] truncate">
@@ -6168,7 +6170,7 @@ export default function DrayageAssignmentPage() {
                   <span>Change L2 Empty Return Terminal ({changingReturnTerminalJob.jobCode})</span>
                 </h4>
                 <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                  Container <strong className="font-mono text-[var(--text-main)]">{changingReturnTerminalJob.containerNumber}</strong> ({changingReturnTerminalJob.containerSize}) · Consignee: <strong className="text-[var(--text-main)]">{changingReturnTerminalJob.warehouseName}</strong>
+                  Container <strong className="font-mono text-[var(--text-main)]"><ContainerNo value={changingReturnTerminalJob.containerNumber} /></strong> ({changingReturnTerminalJob.containerSize}) · Consignee: <strong className="text-[var(--text-main)]">{changingReturnTerminalJob.warehouseName}</strong>
                 </p>
               </div>
               <button
@@ -6326,7 +6328,7 @@ export default function DrayageAssignmentPage() {
                     <span>Operations Status Update ({statusUpdateJob.jobCode})</span>
                   </h4>
                   <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                    Container <strong className="font-mono text-[var(--text-main)]">{statusUpdateJob.containerNumber}</strong> ({statusUpdateJob.containerSize}) · Driver: <strong className="text-[var(--text-main)]">{statusUpdateJob.assignedDriverName || 'Unassigned'}</strong>
+                    Container <strong className="font-mono text-[var(--text-main)]"><ContainerNo value={statusUpdateJob.containerNumber} /></strong> ({statusUpdateJob.containerSize}) · Driver: <strong className="text-[var(--text-main)]">{statusUpdateJob.assignedDriverName || 'Unassigned'}</strong>
                   </p>
                 </div>
                 <button
