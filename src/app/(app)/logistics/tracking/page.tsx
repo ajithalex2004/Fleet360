@@ -25,12 +25,14 @@ interface TripPosition {
 }
 
 const STATUS_LABEL: Record<string, string> = {
+  DRAYAGE: 'Drayage Truck',
   DISPATCHED: 'Dispatched', ENROUTE_PICKUP: 'En-route Pickup',
   LOADED: 'Loaded', ENROUTE_DELIVERY: 'En-route Delivery',
   ACTIVE: 'En-route', DELIVERED: 'Delivered',
 };
 
 const STATUS_COLOR: Record<string, string> = {
+  DRAYAGE: '#38bdf8',
   DISPATCHED: '#fb923c', ENROUTE_PICKUP: '#22d3ee', LOADED: '#facc15',
   ENROUTE_DELIVERY: '#4ade80', ACTIVE: '#4ade80', DELIVERED: '#2dd4bf',
 };
@@ -232,6 +234,53 @@ function TripPanel({ trip, isSelected, onSelect }: {
   );
 }
 
+// ── Drayage trucks with live driver-app GPS ───────────────────────────────────
+
+interface DrayageVehicleGps {
+  id: string;
+  plateNumber: string;
+  assignedDriverName?: string | null;
+  activeJobCode?: string | null;
+  lat?: number | null;
+  lng?: number | null;
+  hasLiveGps?: boolean;
+  updatedAt?: string | null;
+}
+
+interface DrayageJobLite {
+  jobCode: string;
+  containerNumber?: string | null;
+  terminalName?: string | null;
+  warehouseName?: string | null;
+  jobPhase?: string | null;
+  status?: string | null;
+}
+
+/** Trucks whose driver is logged in to the driver app with GPS on, as map positions (one per truck). */
+function drayageTrucksAsPositions(vehicles: DrayageVehicleGps[], jobs: DrayageJobLite[]): TripPosition[] {
+  const jobByCode = new Map(jobs.map((j) => [j.jobCode, j]));
+  return vehicles
+    .filter((v) => v.hasLiveGps && typeof v.lat === 'number' && typeof v.lng === 'number')
+    .map((v) => {
+      const job = v.activeJobCode ? jobByCode.get(v.activeJobCode) : undefined;
+      const isL2 = (job?.jobPhase || '').toUpperCase() === 'L2';
+      return {
+        id: `drayage-${v.id}`,
+        bookingRef: v.activeJobCode ? `${v.plateNumber} · ${v.activeJobCode}` : v.plateNumber,
+        status: 'DRAYAGE',
+        requestorName: null,
+        origin: job ? (isL2 ? job.warehouseName : job.terminalName) ?? null : null,
+        destination: job ? (isL2 ? job.terminalName : job.warehouseName) ?? null : null,
+        driverName: v.assignedDriverName ?? null,
+        vehiclePlate: job?.containerNumber ? `${v.plateNumber} · ${job.containerNumber}` : v.plateNumber,
+        shipmentType: 'DRAYAGE',
+        startDate: null,
+        endDate: null,
+        position: { lat: v.lat as number, lng: v.lng as number, ts: v.updatedAt || new Date().toISOString(), source: 'driver_update' as const },
+      };
+    });
+}
+
 // ── Main Page ─────────────────────────────────────────────────────────────────
 
 export default function LogisticsTrackingPage() {
@@ -243,9 +292,19 @@ export default function LogisticsTrackingPage() {
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch('/api/logistics/tracking', { cache: 'no-store' });
-      if (res.ok) {
-        setTrips(await res.json());
+      // Freight shipments in transit, plus drayage trucks whose driver app GPS is on
+      const [shipRes, drayRes] = await Promise.all([
+        fetch('/api/logistics/tracking', { cache: 'no-store' }),
+        fetch('/api/logistics/drayage?scope=jobs', { cache: 'no-store' }).catch(() => null),
+      ]);
+      const shipments: TripPosition[] = shipRes.ok ? await shipRes.json() : [];
+      let trucks: TripPosition[] = [];
+      if (drayRes && drayRes.ok) {
+        const d = await drayRes.json().catch(() => ({}));
+        trucks = drayageTrucksAsPositions(Array.isArray(d.vehicles) ? d.vehicles : [], Array.isArray(d.jobs) ? d.jobs : []);
+      }
+      if (shipRes.ok || (drayRes && drayRes.ok)) {
+        setTrips([...trucks, ...(Array.isArray(shipments) ? shipments : [])]);
         setLastRefresh(new Date());
       }
     } catch { /* silent */ }
@@ -258,7 +317,9 @@ export default function LogisticsTrackingPage() {
     return () => clearInterval(t);
   }, [load]);
 
-  const statuses = ['ALL', 'DISPATCHED', 'ENROUTE_PICKUP', 'LOADED', 'ENROUTE_DELIVERY'];
+  const statuses = ['ALL', 'DRAYAGE', 'DISPATCHED', 'ENROUTE_PICKUP', 'LOADED', 'ENROUTE_DELIVERY'];
+  const truckCount = trips.filter((t) => t.status === 'DRAYAGE').length;
+  const shipmentCount = trips.length - truckCount;
   const filtered = filter === 'ALL' ? trips : trips.filter(t => t.status === filter);
 
   return (
@@ -268,7 +329,8 @@ export default function LogisticsTrackingPage() {
         <div>
           <h1 className="text-2xl font-bold text-[var(--text-main)]">Live Fleet Tracking</h1>
           <p className="text-[var(--text-muted)] text-xs mt-0.5">
-            {trips.length} active shipment{trips.length !== 1 ? 's' : ''} · Auto-refresh every 15s
+            {truckCount} truck{truckCount !== 1 ? 's' : ''} with live driver GPS · {shipmentCount} active shipment
+            {shipmentCount !== 1 ? 's' : ''} · Auto-refresh every 15s
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -292,7 +354,7 @@ export default function LogisticsTrackingPage() {
                 ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
                 : 'text-[var(--text-muted)] border-[var(--border-subtle)] hover:border-[var(--border-strong)] hover:text-[var(--text-main)]'
             }`}>
-            {s === 'ALL' ? 'All Active' : STATUS_LABEL[s] ?? s}
+            {s === 'ALL' ? 'All Active' : s === 'DRAYAGE' ? 'Drayage Trucks' : STATUS_LABEL[s] ?? s}
             <span className="ml-1 opacity-60">
               ({s === 'ALL' ? trips.length : trips.filter(t => t.status === s).length})
             </span>
@@ -323,7 +385,8 @@ export default function LogisticsTrackingPage() {
             <div className="flex-1 flex items-center justify-center text-center text-[var(--text-faint)] p-6">
               <div>
                 <div className="text-4xl mb-3">🚛</div>
-                <p className="text-sm">No active shipments in transit</p>
+                <p className="text-sm">No trucks with live GPS and no shipments in transit</p>
+                <p className="text-xs mt-1">Trucks appear here while their driver is logged in to the driver app with GPS on.</p>
               </div>
             </div>
           ) : (
