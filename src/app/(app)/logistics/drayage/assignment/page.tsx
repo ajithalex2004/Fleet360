@@ -20,6 +20,7 @@ import {
   Zap,
   Link2,
   CalendarClock,
+  Smartphone,
   Clock,
   TrendingUp,
   AlertCircle,
@@ -73,6 +74,22 @@ import {
   drayageStatusRequiresTruck,
   isDrayageJobWithoutTruck,
 } from '@/lib/logistics/drayage-domain';
+import { getDrayageDriverStatus, type DrayageDriverStatusTone } from '@/lib/logistics/drayage-driver-status';
+
+/** Dark-theme chip colours for the Driver App status line in the Status column. */
+const DRIVER_STATUS_TONE_WEB_CLASSES: Record<DrayageDriverStatusTone, string> = {
+  amber: 'bg-amber-500/10 border-amber-500/30 text-amber-300',
+  orange: 'bg-orange-500/10 border-orange-500/30 text-orange-300',
+  blue: 'bg-blue-500/10 border-blue-500/30 text-blue-300',
+  sky: 'bg-sky-500/10 border-sky-500/30 text-sky-300',
+  cyan: 'bg-cyan-500/10 border-cyan-500/30 text-cyan-300',
+  purple: 'bg-purple-500/10 border-purple-500/30 text-purple-300',
+  violet: 'bg-violet-500/10 border-violet-500/30 text-violet-300',
+  indigo: 'bg-indigo-500/10 border-indigo-500/30 text-indigo-300',
+  emerald: 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300',
+  teal: 'bg-teal-500/10 border-teal-500/30 text-teal-300',
+  slate: 'bg-slate-500/10 border-slate-500/30 text-slate-300',
+};
 
 interface DrayageJob {
   id: string;
@@ -2143,7 +2160,9 @@ export default function DrayageAssignmentPage() {
       render: (job) => {
         const reassignState = evaluateDispatcherJobReassignState(job);
         const coupled = job.jobPhase === 'L1' && isDrayageJobCoupled(job);
+        const driverStatus = getDrayageDriverStatus(job);
         return (
+          <div className="flex flex-col items-start gap-1">
           <button
             type="button"
             onClick={(e) => {
@@ -2174,6 +2193,16 @@ export default function DrayageAssignmentPage() {
             )}
             <RefreshCw className="w-3 h-3 text-[var(--text-faint)] group-hover:text-emerald-400 transition-colors shrink-0" />
           </button>
+          <span
+            data-testid="driver-app-status"
+            data-tone={driverStatus.tone}
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-semibold leading-tight max-w-[220px] ${DRIVER_STATUS_TONE_WEB_CLASSES[driverStatus.tone]}`}
+            title="What the driver sees at the top of this job in the Driver App"
+          >
+            <Smartphone className="w-3 h-3 shrink-0" />
+            <span className="whitespace-normal">{driverStatus.label}</span>
+          </span>
+          </div>
         );
       },
     },
