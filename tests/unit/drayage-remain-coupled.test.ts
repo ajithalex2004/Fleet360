@@ -212,7 +212,7 @@ describe('Remain Coupled — Return to Port on the same truck', () => {
     expect(executed.length).toBe(0);
   });
 
-  it('closes the L1 and starts the L2 at Container Picked on the job’s own truck', async () => {
+  it('closes the L1 and starts the L2 at Awaiting Token on the job’s own truck', async () => {
     const { db, executed } = mockDb(l1Row({ status: 'UNLOAD_LOAD_COMPLETE', remain_coupled: true }));
     const res = await update(db, 'RETURN_TO_PORT');
     expect(res.status).toBe('COMPLETED');
@@ -224,8 +224,11 @@ describe('Remain Coupled — Return to Port on the same truck', () => {
     expect(assign?.params[2]).toBe('veh-1');
     expect(assign?.params[4]).toBe('drv-1');
     expect(assign?.params[6]).toBe('tr-1');
-    // L2 starts at Container Picked (container already on the chassis)
-    expect(executed.some((q) => q.sql.includes("SET status = 'CONTAINER_PICKED'") && q.params[0] === res.l2JobId)).toBe(true);
+    // Container already on the chassis, but no port token yet: the L2 waits at Awaiting Token
+    expect(
+      executed.some((q) => q.sql.includes('SET status = $3') && q.params[0] === res.l2JobId && q.params[2] === 'AWAITING_TOKEN'),
+    ).toBe(true);
+    expect(executed.some((q) => q.sql.includes("SET status = 'CONTAINER_PICKED'") && q.params[0] === res.l2JobId)).toBe(false);
   });
 
   it('from a coupled second yard placement closes the L1 at the yard', async () => {

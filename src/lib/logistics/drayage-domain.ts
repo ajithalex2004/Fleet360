@@ -372,6 +372,8 @@ export interface DrayageAutomationConfig {
   driverJobRejectEnabled: boolean;
   /** Remain Coupled: minutes after the ETC before dispatch is alerted that a truck is still coupled at the ramp. */
   coupledAlertGraceMinutes: number;
+  /** Awaiting Token: minutes a truck may wait for its port token before the dispatcher's row turns red. */
+  awaitingTokenAlertMinutes: number;
   /** Smart Analysis: longest chain it may propose (2–6). 2 = L2 + L1 only; 3 = 3-Leg Daisy-Chain; 4–6 = longer chains. */
   smartAnalysisMaxLegs: number;
   /** Dispatcher on-duty hours (Dubai time, "HH:MM"). A window may cross midnight (e.g. 22:00–06:00). */
@@ -397,6 +399,7 @@ export const DEFAULT_DRAYAGE_AUTOMATION_CONFIG: DrayageAutomationConfig = {
   criticalRiskWindowHours: 24,
   driverJobRejectEnabled: false,
   coupledAlertGraceMinutes: 30,
+  awaitingTokenAlertMinutes: 30,
   smartAnalysisMaxLegs: 3,
   dispatcherHoursStart: '07:00',
   dispatcherHoursEnd: '19:00',
@@ -559,6 +562,7 @@ const DRAYAGE_TRUCK_REQUIRED_STATUSES = new Set([
   'SHUNTING_TO_YARD',
   'SHUNTING_TO_RAMP',
   'RETURN_TO_PORT',
+  'AWAITING_TOKEN',
 ]);
 
 export function drayageStatusRequiresTruck(status?: string | null): boolean {
@@ -593,6 +597,15 @@ export const DRAYAGE_SHUNTING_TO_YARD = 'SHUNTING_TO_YARD';
 export const DRAYAGE_SHUNTING_TO_RAMP = 'SHUNTING_TO_RAMP';
 /** Driver action: take the coupled container straight back to the port; the job becomes the L2 on the same truck. */
 export const DRAYAGE_RETURN_TO_PORT = 'RETURN_TO_PORT';
+
+/**
+ * L2 gate after a coupled Return to Port with no port token: the container is on the truck at the customer and
+ * the driver waits there until dispatch books the token. Booking it moves the L2 on to Container Picked.
+ */
+export const DRAYAGE_AWAITING_TOKEN = 'AWAITING_TOKEN';
+
+/** Default minutes a truck may wait at Awaiting Token before the dispatcher's row turns red. */
+export const DEFAULT_AWAITING_TOKEN_ALERT_MINUTES = 30;
 
 /** Default grace after the ETC before dispatch is alerted about a truck still coupled at the ramp. */
 export const DEFAULT_COUPLED_ALERT_GRACE_MINUTES = 30;
@@ -5292,7 +5305,7 @@ export function getDrayageOperationalStageIndex(
     if (s === 'AWAITING_POD') {
       return DRAYAGE_L2_STAGE.AWAITING_POD;
     }
-    if (['LOADED', 'CONTAINER_PICKED', 'TRAILER_ATTACHED'].includes(s)) {
+    if (['LOADED', 'CONTAINER_PICKED', 'TRAILER_ATTACHED', DRAYAGE_AWAITING_TOKEN].includes(s)) {
       return 1;
     }
     return 0;
@@ -5732,15 +5745,17 @@ export async function returnCoupledJobToPort(
     );
   }
 
-  // The container is already on this truck's chassis: the L2 starts at Container Picked.
+  // The container is already on this truck's chassis, but nobody has booked the port token yet: the L2 waits at
+  // Awaiting Token (the driver stays at the customer) until dispatch books it, then moves on to Container Picked.
   await db.$executeRawUnsafe(
     `UPDATE logistics_drayage_jobs
-        SET status = 'CONTAINER_PICKED',
+        SET status = $3,
             trailer_detached = FALSE,
             updated_at = NOW()
       WHERE id = $1 AND tenant_id = $2`,
     merged.l2JobId,
     args.tenantId,
+    DRAYAGE_AWAITING_TOKEN,
   );
   await db.$executeRawUnsafe(
     `UPDATE logistics_drayage_jobs SET remain_coupled = FALSE, updated_at = NOW() WHERE id = $1 AND tenant_id = $2`,
@@ -5781,8 +5796,8 @@ export async function returnCoupledJobToPort(
     tenantId: args.tenantId,
     jobId: merged.l2JobId,
     jobCode: merged.l2JobCode,
-    status: 'CONTAINER_PICKED',
-    notes: `${label} from ${l1Code} (Remain Coupled): container already on the truck, no separate pickup`,
+    status: DRAYAGE_AWAITING_TOKEN,
+    notes: `${label} from ${l1Code} (Remain Coupled): container already on the truck. Waiting for dispatch to book the port token`,
     actor,
   });
   return {
@@ -6091,6 +6106,76 @@ export function isDrayageTokenMissing(job: {
   return !['COMPLETED', 'CANCELLED', 'CONTAINER_DROPPED', 'EMPTY_DEPOSITED', 'STREET_TURNED'].includes(st);
 }
 
+/** What the API needs to tell the driver once an Awaiting Token gate opens. */
+export interface DrayageTokenGateRelease {
+  jobId: string;
+  jobCode: string;
+  tokenNumber: string;
+  driverId: string | null;
+  nextL1JobCode?: string | null;
+}
+
+/**
+ * Opens the Awaiting Token gate: when the L2 is waiting for its port token, booking the token moves it on to
+ * Container Picked, and the driver is told in the job chat (and by push, from the API). No-op otherwise.
+ */
+export async function releaseDrayageAwaitingTokenGate(
+  db: DrayageDbClient,
+  args: { tenantId: string; jobId: string; tokenNumber: string; actor?: string; nextL1JobCode?: string | null },
+): Promise<DrayageTokenGateRelease | null> {
+  const rows = await db.$queryRawUnsafe<Array<Record<string, unknown>>>(
+    `SELECT id, job_code, status, assigned_driver_id, street_turn_job_id
+       FROM logistics_drayage_jobs WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+    args.jobId,
+    args.tenantId,
+  );
+  const job = rows[0];
+  if (!job || String(job.status || '').trim().toUpperCase() !== DRAYAGE_AWAITING_TOKEN) return null;
+  const jobCode = String(job.job_code || '');
+  // A next L1 already chained on this truck (planned the evening before, or auto-chained) is named too
+  let nextL1JobCode = args.nextL1JobCode ?? null;
+  if (!nextL1JobCode && job.street_turn_job_id) {
+    const next = await db
+      .$queryRawUnsafe<Array<{ job_code: string | null }>>(
+        `SELECT job_code FROM logistics_drayage_jobs WHERE id = $1 AND tenant_id = $2 LIMIT 1`,
+        String(job.street_turn_job_id),
+        args.tenantId,
+      )
+      .catch(() => []);
+    nextL1JobCode = next[0]?.job_code ? String(next[0].job_code) : null;
+  }
+  const token = String(args.tokenNumber || '').trim().toUpperCase();
+  await db.$executeRawUnsafe(
+    `UPDATE logistics_drayage_jobs SET status = 'CONTAINER_PICKED', updated_at = NOW() WHERE id = $1 AND tenant_id = $2`,
+    args.jobId,
+    args.tenantId,
+  );
+  const nextJob = nextL1JobCode ? ` Next job after the drop: ${nextL1JobCode}.` : '';
+  await logDrayageStatus(db, {
+    tenantId: args.tenantId,
+    jobId: args.jobId,
+    jobCode,
+    status: 'CONTAINER_PICKED',
+    notes: `Port token ${token} booked: the driver can leave for the port.${nextJob}`,
+    actor: args.actor || 'Dispatcher',
+  });
+  await sendDispatchChatMessage(db, {
+    tenantId: args.tenantId,
+    jobId: args.jobId,
+    senderRole: 'DISPATCHER',
+    senderName: args.actor || 'Dispatcher',
+    message: `Port token ${token} booked for ${jobCode}. Proceed to the port.${nextJob}`,
+    isUrgent: true,
+  }).catch(() => undefined);
+  return {
+    jobId: args.jobId,
+    jobCode,
+    tokenNumber: token,
+    driverId: job.assigned_driver_id ? String(job.assigned_driver_id) : null,
+    nextL1JobCode,
+  };
+}
+
 /** Dispatch books the real port token on a job (clears the "token missing" flag). */
 export async function bookDrayageJobToken(
   db: DrayageDbClient,
@@ -6133,7 +6218,13 @@ export async function bookDrayageJobToken(
     notes: `Port token booked: ${token}${previous && previous !== token ? ` (replaces ${previous})` : ''}`,
     actor: args.actor || 'Dispatcher',
   });
-  return { ok: true as const, jobCode: String(job.job_code || ''), tokenNumber: token };
+  const tokenGate = await releaseDrayageAwaitingTokenGate(db, {
+    tenantId: args.tenantId,
+    jobId: args.jobId,
+    tokenNumber: token,
+    actor: args.actor,
+  });
+  return { ok: true as const, jobCode: String(job.job_code || ''), tokenNumber: token, tokenGate };
 }
 
 /**
@@ -6435,6 +6526,17 @@ export async function updateDrayageJobExecutionStatus(
     );
   }
 
+  // Awaiting Token: only booking the port token (or a dispatcher override) moves the L2 on.
+  if (
+    currentStatusUpper === DRAYAGE_AWAITING_TOKEN &&
+    requestedStatusUpper !== currentStatusUpper &&
+    !args.operatorOverride
+  ) {
+    throw new Error(
+      `${String(job.job_code || 'This job')} is waiting for the port token. Stay with the container: the job moves on by itself as soon as dispatch books the token.`,
+    );
+  }
+
   let placement = args.placementLocation ?? (job.placement_location ? String(job.placement_location) : null);
   let detached = args.detachTrailer !== undefined ? args.detachTrailer : Boolean(job.trailer_detached);
 
@@ -6454,7 +6556,8 @@ export async function updateDrayageJobExecutionStatus(
             'DRIVER_EXPENSE_RECEIPT', 'REMAIN_COUPLED', 'UNLOAD_LOAD_COMPLETE',
             'SHUNTING_TO_YARD', 'SHUNTING_TO_RAMP', 'COUPLED_TRUCK_OVERDUE',
             'NEXT_JOB_PLANNED', 'NEXT_JOB_RELEASED', 'NEXT_JOB_STARTED',
-            'NEXT_JOB_AUTO_CHAINED', 'NEXT_JOB_UNDONE', 'NEXT_JOB_NOT_FOUND', 'TOKEN_BOOKED'
+            'NEXT_JOB_AUTO_CHAINED', 'NEXT_JOB_UNDONE', 'NEXT_JOB_NOT_FOUND', 'TOKEN_BOOKED',
+            'AWAITING_TOKEN'
           )
         ORDER BY created_at DESC
         LIMIT 1`,
@@ -7780,6 +7883,9 @@ export async function getTenantAutomationConfig(
     coupledAlertGraceMinutes: clampCoupledAlertGraceMinutes(
       parsed.coupledAlertGraceMinutes ?? DEFAULT_DRAYAGE_AUTOMATION_CONFIG.coupledAlertGraceMinutes,
     ),
+    awaitingTokenAlertMinutes: clampCoupledAlertGraceMinutes(
+      parsed.awaitingTokenAlertMinutes ?? DEFAULT_DRAYAGE_AUTOMATION_CONFIG.awaitingTokenAlertMinutes,
+    ),
     smartAnalysisMaxLegs: clampSmartAnalysisMaxLegs(
       parsed.smartAnalysisMaxLegs ?? DEFAULT_DRAYAGE_AUTOMATION_CONFIG.smartAnalysisMaxLegs,
     ),
@@ -7862,6 +7968,9 @@ export async function saveTenantAutomationConfig(
         : current.driverJobRejectEnabled,
     coupledAlertGraceMinutes: clampCoupledAlertGraceMinutes(
       args.config.coupledAlertGraceMinutes ?? current.coupledAlertGraceMinutes,
+    ),
+    awaitingTokenAlertMinutes: clampCoupledAlertGraceMinutes(
+      args.config.awaitingTokenAlertMinutes ?? current.awaitingTokenAlertMinutes,
     ),
     smartAnalysisMaxLegs: clampSmartAnalysisMaxLegs(args.config.smartAnalysisMaxLegs ?? current.smartAnalysisMaxLegs),
     dispatcherHoursStart: normalizeClockTime(args.config.dispatcherHoursStart, current.dispatcherHoursStart),
@@ -13031,10 +13140,20 @@ export async function chainL2WithNextL1(
     );
   }
 
+  // An L2 waiting at Awaiting Token now has its drop token: let the driver go, and tell them the next job.
+  const tokenGate = await releaseDrayageAwaitingTokenGate(db, {
+    tenantId: args.tenantId,
+    jobId: args.l2JobId,
+    tokenNumber: l2Token,
+    actor,
+    nextL1JobCode: pick.jobCode,
+  });
+
   return {
     ok: true,
     l2JobCode,
     l1JobCode: pick.jobCode,
+    tokenGate,
     terminalName,
     chainRef: chain.streetTurnRef,
     vehiclePlate: truck.vehiclePlate,
