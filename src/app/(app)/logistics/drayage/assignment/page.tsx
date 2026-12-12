@@ -5953,7 +5953,7 @@ export default function DrayageAssignmentPage() {
                 {submittingAssign
     ? 'Assigning Assets...'
     : activeStreetTurnPair
-    ? 'Confirm Street-Turn Triangulation'
+    ? 'Confirm'
     : isBogieAssign
     ? 'Confirm Dual-20FT Bogie Dispatch'
     : 'Confirm Assignment & Token'}
