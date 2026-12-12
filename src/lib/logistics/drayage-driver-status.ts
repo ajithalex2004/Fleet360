@@ -1,6 +1,6 @@
 /**
  * The status line the driver sees at the top of a job in the Driver App
- * ("Container Picked & En Route to Warehouse", "Reached Customer Loc, Placed @ Ramp", ...).
+ * ("Container Picked & En Route to Warehouse", "Reached Location & Placed @ Ramp", ...).
  *
  * Shared by the Driver App and the dispatcher's Job Assignment page so both always show
  * the same wording. Pure and dependency-free: the Driver App is a static export bundled
@@ -146,7 +146,7 @@ export function getDrayageDriverStatus(
     case "PLACED_AT_RAMP":
       return coupled
         ? { tone: "teal", label: coupledWorkLabel }
-        : { tone: "emerald", label: "Reached Customer Loc, Placed @ Ramp" };
+        : { tone: "emerald", label: "Reached Location & Placed @ Ramp" };
     case "PLACED_AT_YARD":
       return coupled
         ? { tone: "teal", label: "Coupled at Yard" }

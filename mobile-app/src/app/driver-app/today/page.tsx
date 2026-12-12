@@ -729,7 +729,7 @@ function getStatusBadgeStyle(job: DriverBadgeJob): { bg: string; text: string; l
     case 'EMPTY_AT_PORT':
       return { ...amber, label: 'At Port Terminal' };
     case 'PLACED_AT_RAMP':
-      return coupled ? { ...teal, label: coupledWorkLabel } : { ...emerald, label: 'Reached Customer Loc, Placed @ Ramp' };
+      return coupled ? { ...teal, label: coupledWorkLabel } : { ...emerald, label: 'Reached Location & Placed @ Ramp' };
     case 'PLACED_AT_YARD':
       return coupled ? { ...teal, label: 'Coupled at Yard' } : { ...amber, label: 'Reached Customer Loc, Placed @ Yard' };
     case 'REASSIGN_PLACED_AT_RAMP':
