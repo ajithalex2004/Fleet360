@@ -166,8 +166,15 @@ export function UnattendedHoursPanels<T extends NeedsNextJob>({
           <div className="text-[11px] text-[var(--text-muted)]">Every truck heading to the port has a next job.</div>
         ) : (
           <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1" data-testid="needs-next-l1">
-            {needsNextJobs.map((j) => (
-              <div key={j.id} className="flex items-center justify-between gap-2 p-2 rounded-lg border border-[var(--border-subtle)]">
+            {needsNextJobs.map((j) => {
+              const awaitingToken = j.status.toUpperCase() === 'AWAITING_TOKEN';
+              return (
+              <div
+                key={j.id}
+                className={`flex items-center justify-between gap-2 p-2 rounded-lg border ${
+                  awaitingToken ? 'border-amber-400 bg-amber-500/15' : 'border-[var(--border-subtle)]'
+                }`}
+              >
                 <div className="min-w-0 text-[11px]">
                   <div className="font-bold text-[var(--text-main)]">
                     {j.assignedVehiclePlate || 'Truck'} · {j.assignedDriverName || 'driver'}
@@ -176,10 +183,16 @@ export function UnattendedHoursPanels<T extends NeedsNextJob>({
                     {j.jobCode} <span className="font-mono">{j.containerNumber}</span> ➔ {j.returnTerminalName || j.terminalName} ·{' '}
                     {j.status.replace(/_/g, ' ')}
                   </div>
-                  {String(j.pcsTokenStatus || '').toUpperCase() === 'MISSING' && (
-                    <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 text-[10px] font-bold">
-                      🎫 Token missing
+                  {awaitingToken ? (
+                    <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-amber-500 text-white text-[10px] font-bold">
+                      ⏳ Awaiting Token: driver waiting at the customer, free after the drop
                     </span>
+                  ) : (
+                    String(j.pcsTokenStatus || '').toUpperCase() === 'MISSING' && (
+                      <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 text-[10px] font-bold">
+                        🎫 Token missing
+                      </span>
+                    )
                   )}
                 </div>
                 <button
@@ -189,10 +202,11 @@ export function UnattendedHoursPanels<T extends NeedsNextJob>({
                   className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 text-cyan-300 text-[11px] font-bold"
                 >
                   <Link2 className="w-3 h-3" />
-                  Chain Next L1
+                  {awaitingToken ? 'Book Token & Chain' : 'Chain Next L1'}
                 </button>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

@@ -13,6 +13,7 @@ import {
   validateCompletedJobEditReason,
 } from '@/lib/auth/completed-job-lock';
 import crypto from 'crypto';
+import { sendPushToDriver } from '@/lib/push/unified-dispatcher';
 import {
   getDrayageWorkspaceData,
   createDrayageJobsBatch,
@@ -49,6 +50,8 @@ import {
   undoChainedNextL1,
   listOvernightChainDecisions,
   bookDrayageJobToken,
+  releaseDrayageAwaitingTokenGate,
+  type DrayageTokenGateRelease,
   findBogiePairCandidates,
   executeBogiePairDispatch,
   consigneeConfirmEmptyReady,
@@ -660,11 +663,18 @@ export async function POST(req: NextRequest) {
             resolvedSlotStart,
             resolvedSlotEnd,
           ).catch(() => {});
+          const tokenGate = await releaseDrayageAwaitingTokenGate(tx, {
+            tenantId,
+            jobId: String(body.jobId),
+            tokenNumber: token,
+            actor: dispatcherActor,
+          });
           return {
             ok: true,
             tokenNumber: token,
             pcsSlotStart: resolvedSlotStart,
             pcsSlotEnd: resolvedSlotEnd,
+            tokenGate,
           };
         }
 
@@ -1902,6 +1912,23 @@ export async function POST(req: NextRequest) {
     });
 
     const dbMs = performance.now() - dbStart;
+    // Awaiting Token gate opened (token booked): tell the driver to leave for the port
+    const tokenGate = (result as { tokenGate?: DrayageTokenGateRelease | null } | null)?.tokenGate;
+    if (tokenGate?.driverId) {
+      void sendPushToDriver(
+        tokenGate.driverId,
+        {
+          title: `Port token booked: ${tokenGate.tokenNumber}`,
+          body: `${tokenGate.jobCode}: proceed to the port.${
+            tokenGate.nextL1JobCode ? ` Next job: ${tokenGate.nextL1JobCode}.` : ''
+          }`,
+          url: '/driver-app/today',
+          tag: `drayage-token-${tokenGate.jobId}`,
+          data: { type: 'DRAYAGE_TOKEN_BOOKED', jobId: tokenGate.jobId, tokenNumber: tokenGate.tokenNumber },
+        },
+        { tenantId, module: 'logistics' },
+      ).catch(() => undefined);
+    }
     // Invalidate shared workspace/master cache and push real-time SSE notification
     if (
       action === 'extend_etc_time' ||

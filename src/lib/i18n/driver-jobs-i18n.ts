@@ -279,6 +279,16 @@ export const DRIVER_JOBS_TRANSLATIONS: Record<string, Translation> = {
 
   // ── Remain Coupled buttons, steps and pop-ups ──────────────────────────────
   'Remain Coupled': { ar: 'البقاء مربوطًا', hi: 'जुड़ा रहने दें' },
+  'Waiting for Port Token': { ar: 'بانتظار تصريح الميناء', hi: 'पोर्ट टोकन की प्रतीक्षा' },
+  "Don't leave yet. Stay with the container: dispatch is booking the port token.": {
+    ar: 'لا تغادر بعد. ابقَ مع الحاوية: فريق الإرسال يحجز تصريح الميناء.',
+    hi: 'अभी न निकलें। कंटेनर के साथ रहें: डिस्पैच पोर्ट टोकन बुक कर रहा है।',
+  },
+  'This screen moves on by itself as soon as the token is booked. You will get a notification.': {
+    ar: 'تنتقل هذه الشاشة تلقائيًا بمجرد حجز التصريح. ستصلك إشعار.',
+    hi: 'टोकन बुक होते ही यह स्क्रीन अपने आप आगे बढ़ जाएगी। आपको सूचना मिलेगी।',
+  },
+  '⏳ Waiting for Port Token →': { ar: '⏳ بانتظار تصريح الميناء ←', hi: '⏳ पोर्ट टोकन की प्रतीक्षा →' },
   'Unloading Complete': { ar: 'اكتمل التفريغ', hi: 'अनलोडिंग पूरी' },
   'Loading Complete': { ar: 'اكتمل التحميل', hi: 'लोडिंग पूरी' },
   'Return Empty to Port': { ar: 'إرجاع الفارغة إلى الميناء', hi: 'खाली कंटेनर पोर्ट पर लौटाएँ' },
@@ -293,9 +303,9 @@ export const DRIVER_JOBS_TRANSLATIONS: Record<string, Translation> = {
     ar: 'اضغط عندما ينتهي العميل من تحميل الحاوية',
     hi: 'जब ग्राहक कंटेनर की लोडिंग पूरी कर ले, तब टैप करें',
   },
-  'Take the container straight to the port on this truck: the job continues as the L2': {
-    ar: 'خذ الحاوية مباشرة إلى الميناء بهذه الشاحنة: تستمر المهمة كـ L2',
-    hi: 'इसी ट्रक से कंटेनर सीधे पोर्ट ले जाएँ: जॉब L2 के रूप में जारी रहेगा',
+  'The job continues as the L2 on this truck. Wait here until dispatch books the port token': {
+    ar: 'تستمر المهمة كـ L2 بهذه الشاحنة. انتظر هنا حتى يحجز فريق الإرسال تصريح الميناء',
+    hi: 'जॉब इसी ट्रक पर L2 के रूप में जारी रहेगा। डिस्पैच के पोर्ट टोकन बुक करने तक यहीं रुकें',
   },
   'Confirm the container is placed at the Yard': {
     ar: 'أكّد أن الحاوية وُضعت في الساحة',

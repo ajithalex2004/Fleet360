@@ -123,6 +123,8 @@ export function getDrayageDriverStatus(
         tone: "purple",
         label: isL2 ? "Under Inspection" : "Waiting for Inspection",
       };
+    case "AWAITING_TOKEN":
+      return { tone: "amber", label: "Waiting for Port Token" };
     case "AWAITING_POD":
       return { tone: "violet", label: "Awaiting POD" };
     case "EN_ROUTE_WAREHOUSE":

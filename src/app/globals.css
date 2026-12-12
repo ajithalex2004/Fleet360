@@ -342,6 +342,45 @@ html.light tr.row-fcl-reassign-yard:hover {
   background-color: #e9d5ff !important;
 }
 
+/* Awaiting Token: a truck is waiting at the customer for its port token (high alert, pulsing stripe) */
+@keyframes awaiting-token-stripe {
+  0%, 100% { box-shadow: inset 6px 0 0 0 #f59e0b; }
+  50% { box-shadow: inset 6px 0 0 0 #fcd34d; }
+}
+tr.row-awaiting-token {
+  background-color: rgba(245, 158, 11, 0.26) !important;
+  animation: awaiting-token-stripe 1.6s ease-in-out infinite;
+}
+tr.row-awaiting-token:hover {
+  background-color: rgba(245, 158, 11, 0.34) !important;
+}
+html.light tr.row-awaiting-token {
+  background-color: #fde68a !important;
+}
+html.light tr.row-awaiting-token:hover {
+  background-color: #fcd34d !important;
+}
+/* Waited longer than the Engine Config limit: red */
+tr.row-awaiting-token-overdue {
+  background-color: rgba(244, 63, 94, 0.22) !important;
+  box-shadow: inset 6px 0 0 0 #e11d48;
+}
+tr.row-awaiting-token-overdue:hover {
+  background-color: rgba(244, 63, 94, 0.3) !important;
+}
+html.light tr.row-awaiting-token-overdue {
+  background-color: #fecdd3 !important;
+}
+html.light tr.row-awaiting-token-overdue:hover {
+  background-color: #fda4af !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  tr.row-awaiting-token {
+    animation: none;
+    box-shadow: inset 6px 0 0 0 #f59e0b;
+  }
+}
+
 /* ── Prominent Horizontal Scrollbar for Data Grids ── */
 .fleet-grid-hscroll {
   scrollbar-width: auto;

@@ -1020,6 +1020,54 @@ export function DrayageSuperAdminConfigModal({
               />
               <span style={{ fontSize: '0.74rem', color: '#475569' }}>minutes after ETC</span>
             </div>
+            <div style={{ fontSize: '0.74rem', color: '#475569', margin: '0.8rem 0 0.4rem' }}>
+              <b>Awaiting Token:</b> after <b>Return to Port</b> with no port token, the driver waits at the customer.
+              The dispatcher&apos;s row turns <b>red</b> once the truck has waited this many minutes (5 to 240).
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              {[15, 30, 60].map((min) => (
+                <button
+                  key={min}
+                  type="button"
+                  onClick={() => setDraft((prev) => ({ ...prev, awaitingTokenAlertMinutes: min }))}
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: '8px',
+                    fontSize: '0.74rem',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    background: draft.awaitingTokenAlertMinutes === min ? '#b45309' : '#f1f5f9',
+                    color: draft.awaitingTokenAlertMinutes === min ? '#ffffff' : '#0f172a',
+                    border: '1px solid #cbd5e1',
+                  }}
+                >
+                  {min} min
+                </button>
+              ))}
+              <input
+                type="number"
+                min={5}
+                max={240}
+                data-testid="cfg-awaiting-token-alert"
+                aria-label="Awaiting Token alert minutes"
+                value={draft.awaitingTokenAlertMinutes ?? 30}
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    awaitingTokenAlertMinutes: Math.max(5, Math.min(240, Number(e.target.value) || 30)),
+                  }))
+                }
+                style={{
+                  width: '80px',
+                  padding: '6px 8px',
+                  borderRadius: '8px',
+                  border: '1px solid #cbd5e1',
+                  fontSize: '0.76rem',
+                  fontWeight: 800,
+                  color: '#0f172a',
+                }}
+              />
+            </div>
           </div>
 
           {/* Section 7: Smart Analysis chain length */}

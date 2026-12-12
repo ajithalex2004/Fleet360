@@ -21,6 +21,7 @@ import {
   Link2,
   CalendarClock,
   Smartphone,
+  Hourglass,
   Clock,
   TrendingUp,
   AlertCircle,
@@ -73,7 +74,10 @@ import {
   type MergeNextL1Candidate,
   drayageStatusRequiresTruck,
   isDrayageJobWithoutTruck,
+  DRAYAGE_AWAITING_TOKEN,
+  DEFAULT_AWAITING_TOKEN_ALERT_MINUTES,
 } from '@/lib/logistics/drayage-domain';
+import { AwaitingTokenModal } from '@/components/logistics/drayage/AwaitingTokenModal';
 import { getDrayageDriverStatus, type DrayageDriverStatusTone } from '@/lib/logistics/drayage-driver-status';
 
 /** Dark-theme chip colours for the Driver App status line in the Status column. */
@@ -136,6 +140,7 @@ interface DrayageJob {
   pcsSlotStart?: string | null;
   pcsSlotEnd?: string | null;
   pcsTokenStatus?: string | null;
+  updatedAt?: string | null;
   inspectionStatus?: string | null;
   doStatus?: string | null;
   placementLocation?: 'RAMP' | 'YARD' | null;
@@ -419,6 +424,13 @@ export default function DrayageAssignmentPage() {
   const [warehouses, setWarehouses] = useState<DrayageWarehouse[]>(cached?.warehouses || []);
   const [customers, setCustomers] = useState<EditJobMasterOption[]>(cached?.customers || []);
   const [editJobTarget, setEditJobTarget] = useState<DrayageJob | null>(null);
+  // Awaiting Token: L2s whose driver waits at the customer for dispatch to book the port token
+  const [awaitingTokenJob, setAwaitingTokenJob] = useState<DrayageJob | null>(null);
+  const [awaitingTokenNow, setAwaitingTokenNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setAwaitingTokenNow(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, []);
   const [selectedJobIds, setSelectedJobIds] = useState<string[]>([]);
 
   // Smart Analysis UI state (always expanded showing Matches by default on load;
@@ -908,6 +920,11 @@ export default function DrayageAssignmentPage() {
   const activeQueueJobs = useMemo(
     () => (showCompletedJobs ? jobs : jobs.filter((j) => !isJobCompletedOrSuperseded(j))),
     [jobs, showCompletedJobs, isJobCompletedOrSuperseded],
+  );
+
+  const awaitingTokenJobs = useMemo(
+    () => jobs.filter((j) => (j.status || '').toUpperCase() === DRAYAGE_AWAITING_TOKEN),
+    [jobs],
   );
 
   const completedJobsCount = useMemo(
@@ -1886,6 +1903,19 @@ export default function DrayageAssignmentPage() {
   // =========================================================================
   // FLEET DATA GRID (SMART DATA TABLE) COLUMNS
   // =========================================================================
+  // Awaiting Token: minutes the truck has waited (since the L2 last changed) and the Engine Config red limit
+  const awaitingTokenLimit = automationConfig.awaitingTokenAlertMinutes ?? DEFAULT_AWAITING_TOKEN_ALERT_MINUTES;
+  const getAwaitingTokenMinutes = useCallback(
+    (job: DrayageJob): number | null => {
+      if ((job.status || '').toUpperCase() !== DRAYAGE_AWAITING_TOKEN || !job.updatedAt) return null;
+      const since = Date.parse(job.updatedAt);
+      return Number.isNaN(since) ? null : Math.max(0, Math.floor((awaitingTokenNow - since) / 60000));
+    },
+    [awaitingTokenNow],
+  );
+  const openAwaitingTokenRef = useRef<(job: DrayageJob) => void>(() => {});
+  openAwaitingTokenRef.current = (job: DrayageJob) => setAwaitingTokenJob(job);
+
   const assignmentColumns: DataGridColumn<DrayageJob>[] = useMemo(() => [
     {
       key: 'jobCode',
@@ -2139,6 +2169,7 @@ export default function DrayageAssignmentPage() {
         'PENDING',
         'ASSIGNED',
         'RE-ASSIGNED',
+        'AWAITING_TOKEN',
         'MT_Reassign to Yard',
         'FCL_Reassign to Yard',
         'FCL_Reassign to Ramp',
@@ -2172,8 +2203,29 @@ export default function DrayageAssignmentPage() {
             className="inline-flex items-center gap-1 group rounded-lg focus:outline-none"
             title={`Click to update status for ${job.jobCode} (Syncs automatically with Driver App)`}
           >
-            <StatusPill status={reassignState.displayStatus} label={reassignState.displayStatus} />
-            {isDrayageTokenMissing(job) && (
+            {(job.status || '').toUpperCase() === DRAYAGE_AWAITING_TOKEN ? (
+              (() => {
+                const mins = getAwaitingTokenMinutes(job);
+                const overdue = mins !== null && mins >= awaitingTokenLimit;
+                return (
+                  <span
+                    data-testid="awaiting-token-pill"
+                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold font-mono border shadow-sm ${
+                      overdue ? 'bg-rose-600 text-white border-rose-300' : 'bg-amber-500 text-white border-amber-300'
+                    }`}
+                    title={`The driver is waiting at the customer for the port token${
+                      mins !== null ? ` (${mins} min)` : ''
+                    }. Book it to release the truck.`}
+                  >
+                    <Hourglass className="w-3 h-3 animate-pulse" />
+                    AWAITING TOKEN{mins !== null ? ` · ${mins}m` : ''}
+                  </span>
+                );
+              })()
+            ) : (
+              <StatusPill status={reassignState.displayStatus} label={reassignState.displayStatus} />
+            )}
+            {isDrayageTokenMissing(job) && (job.status || '').toUpperCase() !== DRAYAGE_AWAITING_TOKEN && (
               <span
                 data-testid="token-missing-badge"
                 className="inline-flex items-center px-1.5 py-0.5 rounded-md border border-rose-500/40 bg-rose-500/15 text-rose-300 text-[10px] font-bold whitespace-nowrap"
@@ -2288,7 +2340,8 @@ export default function DrayageAssignmentPage() {
             icon: <Key className="w-3.5 h-3.5" />,
             testId: 'row-action-book-token',
             tone: missing ? 'rose' : 'amber',
-            onSelect: () => void handleBookToken(job),
+            onSelect: () =>
+              stUpper === DRAYAGE_AWAITING_TOKEN ? openAwaitingTokenRef.current(job) : void handleBookToken(job),
           });
         }
         if (!completed && canPlanNextJob(job)) {
@@ -2321,7 +2374,7 @@ export default function DrayageAssignmentPage() {
 
         // Chain Next L1 and Extend ETC are kept out of the menu too: they're the most used actions
         const chainBtn =
-          !completed && isChainableL2(job) ? (
+          !completed && isChainableL2(job) && stUpper !== DRAYAGE_AWAITING_TOKEN ? (
             <button
               type="button"
               onClick={() => openChainRef.current(job)}
@@ -2362,6 +2415,20 @@ export default function DrayageAssignmentPage() {
               <CheckCircle2 className="w-3 h-3 text-emerald-400" />
               <span>{job.jobPhase === 'L1' && job.l2Activated ? 'L2 Activated' : 'Completed'}</span>
             </span>
+          );
+        } else if (stUpper === DRAYAGE_AWAITING_TOKEN) {
+          // The driver is waiting at the customer: booking the token (and optionally chaining the next L1) releases them
+          primary = (
+            <button
+              type="button"
+              onClick={() => openAwaitingTokenRef.current(job)}
+              data-testid="row-primary-action"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-500 text-white hover:bg-amber-400 text-[11px] font-bold transition-colors whitespace-nowrap shadow-sm"
+              title="Book the port token for this L2 (and chain the next L1): the driver is waiting"
+            >
+              <Hourglass className="w-3 h-3 animate-pulse" />
+              <span>Book Token</span>
+            </button>
           );
         } else if (stUpper === 'PENDING' && job.reservedForJobId) {
           // Reserved as another truck's planned next job: no other assignment
@@ -2447,6 +2514,8 @@ export default function DrayageAssignmentPage() {
     isJobCompletedOrSuperseded,
     extractStartHourFromJob,
     formatJobTokenWindowBadge,
+    getAwaitingTokenMinutes,
+    awaitingTokenLimit,
   ]);
 
   // =========================================================================
@@ -3138,7 +3207,9 @@ export default function DrayageAssignmentPage() {
     setChainAcceptRisk(false);
   };
 
-  openChainRef.current = handleOpenChain;
+  // An L2 waiting at Awaiting Token is chained from the Book Token dialog (token first, then the next L1)
+  openChainRef.current = (job: DrayageJob) =>
+    (job.status || '').toUpperCase() === DRAYAGE_AWAITING_TOKEN ? setAwaitingTokenJob(job) : handleOpenChain(job);
 
   const closeChain = () => {
     if (chainSubmitting) return;
@@ -4534,6 +4605,10 @@ export default function DrayageAssignmentPage() {
         stickyBottomScrollbar={true}
         tableMinWidth="max(2100px, calc(100% + 520px))"
         rowClassName={(job) => {
+          if ((job.status || '').toUpperCase() === DRAYAGE_AWAITING_TOKEN) {
+            const mins = getAwaitingTokenMinutes(job);
+            return mins !== null && mins >= awaitingTokenLimit ? 'row-awaiting-token-overdue' : 'row-awaiting-token';
+          }
           const evalState = evaluateDispatcherJobReassignState(job);
           const normDisplay = (evalState.displayStatus || '')
             .trim()
@@ -4567,6 +4642,18 @@ export default function DrayageAssignmentPage() {
           exportName: 'drayage_job_assignment',
           actions: (
             <div className="flex flex-wrap items-center gap-2">
+              {awaitingTokenJobs.length > 0 && (
+                <button
+                  type="button"
+                  data-testid="awaiting-token-count"
+                  onClick={() => setAwaitingTokenJob(awaitingTokenJobs[0])}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-300 bg-amber-500 text-white text-xs font-bold shadow-sm animate-pulse hover:animate-none"
+                  title={`Drivers waiting for a port token: ${awaitingTokenJobs.map((j) => j.jobCode).join(', ')}. Click to book the first one.`}
+                >
+                  <Hourglass className="w-3.5 h-3.5" />
+                  <span>Awaiting Token ({awaitingTokenJobs.length})</span>
+                </button>
+              )}
               <div className="hidden sm:flex items-center gap-1.5 mr-1">
                 <span
                   className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[10px] font-bold bg-amber-500/15 text-amber-400 border border-amber-500/40"
@@ -5060,6 +5147,27 @@ export default function DrayageAssignmentPage() {
           onClose={() => setEtcJob(null)}
           onSaved={(message) => {
             setEtcJob(null);
+            invalidateDrayageClientCache();
+            showToast('success', message);
+            void loadData(true);
+          }}
+          onError={(message) => showToast('error', message)}
+        />
+      )}
+
+      {awaitingTokenJob && (
+        <AwaitingTokenModal
+          job={awaitingTokenJob}
+          chainedNextCode={
+            awaitingTokenJob.streetTurnJobId
+              ? jobs.find((j) => j.id === awaitingTokenJob.streetTurnJobId)?.jobCode ?? null
+              : null
+          }
+          waitingMinutes={getAwaitingTokenMinutes(awaitingTokenJob)}
+          actor={user?.username || undefined}
+          onClose={() => setAwaitingTokenJob(null)}
+          onDone={(message) => {
+            setAwaitingTokenJob(null);
             invalidateDrayageClientCache();
             showToast('success', message);
             void loadData(true);

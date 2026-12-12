@@ -328,7 +328,7 @@ function returnToPortStep(job: DrayageAssignment): NextStepMeta {
   return {
     nextStatus: 'RETURN_TO_PORT',
     label: isExport ? 'Return FCL to Port' : 'Return Empty to Port',
-    description: 'Take the container straight to the port on this truck: the job continues as the L2',
+    description: 'The job continues as the L2 on this truck. Wait here until dispatch books the port token',
     color: '#2563eb',
   };
 }
@@ -392,6 +392,8 @@ const HISTORY_STATUSES = new Set([
  */
 function getNextStep(job: DrayageAssignment): NextStepMeta | null {
   const status = (job.status || 'ASSIGNED').toUpperCase();
+  // Awaiting Token: nothing to tap. The job moves on by itself when dispatch books the port token.
+  if (status === 'AWAITING_TOKEN') return null;
   const isL2 = job.jobPhase === 'L2' || (job.jobCode && job.jobCode.includes('-L2'));
   const isReassign =
     status === 'RE-ASSIGNED' ||
@@ -2689,6 +2691,7 @@ export default function DriverTodayPage() {
   // ══════════════════════════════════════════════════════════════════════════
   if (selectedJob) {
     const isJobLocked = isDriverJobLockedForRole(selectedJob.status, 'DRIVER');
+    const isAwaitingToken = (selectedJob.status || '').toUpperCase() === 'AWAITING_TOKEN';
     const nextStep = isJobLocked ? null : getNextStep(selectedJob);
     const statusLockLeftMs = statusLock.remainingForRender(selectedJob.id);
     const isStatusActionLocked = statusLockLeftMs > 0;
@@ -2783,7 +2786,23 @@ export default function DriverTodayPage() {
               )}
             </div>
 
-            {nextStep ? (
+            {isAwaitingToken ? (
+              <div
+                role="status"
+                aria-live="polite"
+                data-testid="driver-awaiting-token"
+                className="bg-amber-50 border-2 border-amber-400 rounded-xl p-4 text-amber-900 text-center space-y-2 shadow-inner"
+              >
+                <div className="text-3xl animate-pulse" aria-hidden="true">⏳</div>
+                <div className="font-extrabold text-base">{tr('Waiting for Port Token')}</div>
+                <p className="text-xs font-semibold">
+                  {tr("Don't leave yet. Stay with the container: dispatch is booking the port token.")}
+                </p>
+                <p className="text-[11px] text-amber-800">
+                  {tr('This screen moves on by itself as soon as the token is booked. You will get a notification.')}
+                </p>
+              </div>
+            ) : nextStep ? (
               <div className="bg-white rounded-xl p-4 text-slate-900 shadow-inner space-y-3">
                 <div>
                   <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
@@ -4168,6 +4187,8 @@ export default function DriverTodayPage() {
                   <span>
                     {isInactiveL1
                       ? tr('🔒 Inactive — Complete L2 Job First')
+                      : (job.status || '').toUpperCase() === 'AWAITING_TOKEN'
+                      ? tr('⏳ Waiting for Port Token →')
                       : nextStep?.nextStatus === 'ACCEPTED'
                       ? tr('✓ Accept Job →')
                       : nextStep

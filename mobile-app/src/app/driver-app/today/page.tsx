@@ -47,6 +47,10 @@ import {
   isDriverJobLockedForRole,
 } from '@/lib/auth/completed-job-lock';
 import {
+  getDrayageDriverStatus,
+  type DrayageDriverStatusTone,
+} from '@/lib/logistics/drayage-driver-status';
+import {
   formatAbuDhabiDateTime,
   formatAbuDhabiTime,
   parseAbuDhabiDateTimeToIso,
@@ -324,7 +328,7 @@ function returnToPortStep(job: DrayageAssignment): NextStepMeta {
   return {
     nextStatus: 'RETURN_TO_PORT',
     label: isExport ? 'Return FCL to Port' : 'Return Empty to Port',
-    description: 'Take the container straight to the port on this truck: the job continues as the L2',
+    description: 'The job continues as the L2 on this truck. Wait here until dispatch books the port token',
     color: '#2563eb',
   };
 }
@@ -388,6 +392,8 @@ const HISTORY_STATUSES = new Set([
  */
 function getNextStep(job: DrayageAssignment): NextStepMeta | null {
   const status = (job.status || 'ASSIGNED').toUpperCase();
+  // Awaiting Token: nothing to tap. The job moves on by itself when dispatch books the port token.
+  if (status === 'AWAITING_TOKEN') return null;
   const isL2 = job.jobPhase === 'L2' || (job.jobCode && job.jobCode.includes('-L2'));
   const isReassign =
     status === 'RE-ASSIGNED' ||
@@ -668,103 +674,25 @@ type DriverBadgeJob = Pick<
   'status' | 'jobPhase' | 'jobCode' | 'shipmentType' | 'placementLocation' | 'remainCoupled' | 'trailerDetached'
 >;
 
-/** Status shown to the driver (texts from the L1 → L2 Workflow with Remain Coupled). */
+/** Light badge colours for each tone of the shared driver status line. */
+const DRIVER_STATUS_TONE_CLASSES: Record<DrayageDriverStatusTone, { bg: string; text: string }> = {
+  amber: { bg: 'bg-amber-100 border-amber-300', text: 'text-amber-800' },
+  orange: { bg: 'bg-orange-100 border-orange-300', text: 'text-orange-800' },
+  blue: { bg: 'bg-blue-100 border-blue-300', text: 'text-blue-800' },
+  sky: { bg: 'bg-sky-100 border-sky-300', text: 'text-sky-800' },
+  cyan: { bg: 'bg-cyan-100 border-cyan-300', text: 'text-cyan-800' },
+  purple: { bg: 'bg-purple-100 border-purple-300', text: 'text-purple-800' },
+  violet: { bg: 'bg-violet-100 border-violet-300', text: 'text-violet-800' },
+  indigo: { bg: 'bg-indigo-100 border-indigo-300', text: 'text-indigo-800' },
+  emerald: { bg: 'bg-emerald-100 border-emerald-300', text: 'text-emerald-800' },
+  teal: { bg: 'bg-teal-100 border-teal-400', text: 'text-teal-900' },
+  slate: { bg: 'bg-slate-100 border-slate-300', text: 'text-slate-700' },
+};
+
+/** Status shown to the driver (shared with the dispatcher's Job Assignment page). */
 function getStatusBadgeStyle(job: DriverBadgeJob): { bg: string; text: string; label: string } {
-  const s = (job.status || 'ASSIGNED').toUpperCase();
-  const isL2 = job.jobPhase === 'L2' || Boolean(job.jobCode && job.jobCode.includes('-L2'));
-  const isExport = job.shipmentType === 'EXPORT';
-  const coupled = isDriverJobCoupled(job);
-  const origin = (job.placementLocation || '').toUpperCase();
-  const amber = { bg: 'bg-amber-100 border-amber-300', text: 'text-amber-800' };
-  const emerald = { bg: 'bg-emerald-100 border-emerald-300', text: 'text-emerald-800' };
-  const teal = { bg: 'bg-teal-100 border-teal-400', text: 'text-teal-900' };
-  const indigo = { bg: 'bg-indigo-100 border-indigo-300', text: 'text-indigo-800' };
-  const cyan = { bg: 'bg-cyan-100 border-cyan-300', text: 'text-cyan-800' };
-  const coupledWorkLabel = isExport ? 'Coupled, Loading in Progress' : 'Coupled, Unloading in Progress';
-
-  if (s.includes('REASSIGN')) {
-    // MT_Reassign to Yard, FCL_Reassign to Ramp, ... (after a detach, the driver's leg is done)
-    const prefix = s.startsWith('MT') ? 'MT' : 'FCL';
-    const dir = s.includes('YARD') ? ' to Yard' : s.includes('RAMP') ? ' to Ramp' : '';
-    if (s !== 'REASSIGN_PLACED_AT_RAMP' && s !== 'REASSIGN_PLACED_AT_YARD' && s !== 'REASSIGN_TRAILER_DETACHED') {
-      return { ...emerald, label: `${prefix} Reassign${dir}` };
-    }
-  }
-
-  switch (s) {
-    case 'ASSIGNED':
-    case 'PENDING':
-      return { ...amber, label: 'Assigned' };
-    case 'RE-ASSIGNED':
-      return { bg: 'bg-orange-100 border-orange-300', text: 'text-orange-800', label: 'Re-assigned' };
-    case 'ACCEPTED':
-      return { bg: 'bg-blue-100 border-blue-300', text: 'text-blue-800', label: 'Accepted & Moving to Container Location' };
-    case 'AWAITING_CONTAINER':
-      return { bg: 'bg-sky-100 border-sky-300', text: 'text-sky-800', label: 'Reached Terminal & Waiting for Container' };
-    case 'CONTAINER_PICKED':
-    case 'LOADED':
-      return { ...cyan, label: isL2 ? 'Container Picked (L2)' : 'Container Picked' };
-    case 'TRAILER_ATTACHED':
-      if (isL2) return { ...cyan, label: 'Container Picked (L2)' };
-      return {
-        ...cyan,
-        label: origin === 'YARD' ? 'Trailer Attached & Moving to Ramp' : 'Trailer attached & Moving to Yard',
-      };
-    case 'UNDER_INSPECTION':
-      return {
-        bg: 'bg-purple-100 border-purple-300',
-        text: 'text-purple-800',
-        label: isL2 ? 'Under Inspection' : 'Waiting for Inspection',
-      };
-    case 'AWAITING_POD':
-      return { bg: 'bg-violet-100 border-violet-300', text: 'text-violet-800', label: 'Awaiting POD' };
-    case 'EN_ROUTE_WAREHOUSE':
-      return { ...indigo, label: 'Container Picked & En Route to Warehouse' };
-    case 'EN_ROUTE_TERMINAL':
-      return { ...indigo, label: 'En Route to Terminal' };
-    case 'IN_TRANSIT':
-      return { ...indigo, label: isL2 ? 'En Route to Terminal' : 'Container Picked & En Route to Warehouse' };
-    case 'ARRIVED_AT_PORT':
-    case 'AT_PORT':
-    case 'EMPTY_AT_PORT':
-      return { ...amber, label: 'At Port Terminal' };
-    case 'PLACED_AT_RAMP':
-      return coupled ? { ...teal, label: coupledWorkLabel } : { ...emerald, label: 'Reached Location & Placed @ Ramp' };
-    case 'PLACED_AT_YARD':
-      return coupled ? { ...teal, label: 'Coupled at Yard' } : { ...amber, label: 'Reached Customer Loc, Placed @ Yard' };
-    case 'REASSIGN_PLACED_AT_RAMP':
-      return coupled ? { ...teal, label: coupledWorkLabel } : { ...emerald, label: 'Placed @ Ramp (shunted)' };
-    case 'REASSIGN_PLACED_AT_YARD':
-      return coupled
-        ? { ...teal, label: 'Coupled at Yard, Awaiting Return' }
-        : { ...amber, label: 'Placed @ Yard (shunted)' };
-    case 'UNLOAD_LOAD_COMPLETE':
-      return {
-        ...teal,
-        label: isExport ? 'Loading Complete, Awaiting Return' : 'Unloading Complete, Awaiting Return',
-      };
-    case 'SHUNTING_TO_YARD':
-      return { ...amber, label: 'Shunting to Yard' };
-    case 'SHUNTING_TO_RAMP':
-      return { ...emerald, label: 'Shunting to Ramp' };
-    case 'TRAILER_DETACHED':
-    case 'CONTAINER_DETACHED':
-      if (origin === 'YARD') return { ...emerald, label: 'Trailer Detached @ Yard' };
-      return {
-        ...emerald,
-        label: isExport ? 'Trailer Detached, Loading in Progress' : 'Trailer Detached, Unloading in Progress',
-      };
-    case 'REASSIGN_TRAILER_DETACHED':
-      return { ...emerald, label: 'Detached at Ramp' };
-    case 'READY_FOR_PICKUP':
-      return { ...emerald, label: 'Ready for Pickup' };
-    case 'CONTAINER_DROPPED':
-    case 'COMPLETED':
-    case 'EMPTY_DEPOSITED':
-      return { ...emerald, label: 'Job Completed' };
-    default:
-      return { bg: 'bg-slate-100 border-slate-300', text: 'text-slate-700', label: s.replace(/_/g, ' ') };
-  }
+  const { tone, label } = getDrayageDriverStatus(job);
+  return { ...DRIVER_STATUS_TONE_CLASSES[tone], label };
 }
 
 function getPickupAndDropoff(job: DrayageAssignment) {
@@ -2763,6 +2691,7 @@ export default function DriverTodayPage() {
   // ══════════════════════════════════════════════════════════════════════════
   if (selectedJob) {
     const isJobLocked = isDriverJobLockedForRole(selectedJob.status, 'DRIVER');
+    const isAwaitingToken = (selectedJob.status || '').toUpperCase() === 'AWAITING_TOKEN';
     const nextStep = isJobLocked ? null : getNextStep(selectedJob);
     const statusLockLeftMs = statusLock.remainingForRender(selectedJob.id);
     const isStatusActionLocked = statusLockLeftMs > 0;
@@ -2857,7 +2786,23 @@ export default function DriverTodayPage() {
               )}
             </div>
 
-            {nextStep ? (
+            {isAwaitingToken ? (
+              <div
+                role="status"
+                aria-live="polite"
+                data-testid="driver-awaiting-token"
+                className="bg-amber-50 border-2 border-amber-400 rounded-xl p-4 text-amber-900 text-center space-y-2 shadow-inner"
+              >
+                <div className="text-3xl animate-pulse" aria-hidden="true">⏳</div>
+                <div className="font-extrabold text-base">{tr('Waiting for Port Token')}</div>
+                <p className="text-xs font-semibold">
+                  {tr("Don't leave yet. Stay with the container: dispatch is booking the port token.")}
+                </p>
+                <p className="text-[11px] text-amber-800">
+                  {tr('This screen moves on by itself as soon as the token is booked. You will get a notification.')}
+                </p>
+              </div>
+            ) : nextStep ? (
               <div className="bg-white rounded-xl p-4 text-slate-900 shadow-inner space-y-3">
                 <div>
                   <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
@@ -4242,6 +4187,8 @@ export default function DriverTodayPage() {
                   <span>
                     {isInactiveL1
                       ? tr('🔒 Inactive — Complete L2 Job First')
+                      : (job.status || '').toUpperCase() === 'AWAITING_TOKEN'
+                      ? tr('⏳ Waiting for Port Token →')
                       : nextStep?.nextStatus === 'ACCEPTED'
                       ? tr('✓ Accept Job →')
                       : nextStep
