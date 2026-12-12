@@ -360,6 +360,20 @@ html.light tr.row-awaiting-token {
 html.light tr.row-awaiting-token:hover {
   background-color: #fcd34d !important;
 }
+/* Container left in the customer's yard waiting for its port token (nobody waiting: steady amber) */
+tr.row-yard-awaiting-token {
+  background-color: rgba(245, 158, 11, 0.2) !important;
+  box-shadow: inset 6px 0 0 0 #f59e0b;
+}
+tr.row-yard-awaiting-token:hover {
+  background-color: rgba(245, 158, 11, 0.28) !important;
+}
+html.light tr.row-yard-awaiting-token {
+  background-color: #fef3c7 !important;
+}
+html.light tr.row-yard-awaiting-token:hover {
+  background-color: #fde68a !important;
+}
 /* Waited longer than the Engine Config limit: red */
 tr.row-awaiting-token-overdue {
   background-color: rgba(244, 63, 94, 0.22) !important;

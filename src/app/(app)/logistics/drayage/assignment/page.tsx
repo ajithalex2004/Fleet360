@@ -76,6 +76,8 @@ import {
   isDrayageJobWithoutTruck,
   DRAYAGE_AWAITING_TOKEN,
   DEFAULT_AWAITING_TOKEN_ALERT_MINUTES,
+  isDrayageL2AwaitingDispatchToken,
+  canPrebookL2Token,
 } from '@/lib/logistics/drayage-domain';
 import { AwaitingTokenModal } from '@/components/logistics/drayage/AwaitingTokenModal';
 import { getDrayageDriverStatus, type DrayageDriverStatusTone } from '@/lib/logistics/drayage-driver-status';
@@ -141,6 +143,7 @@ interface DrayageJob {
   pcsSlotEnd?: string | null;
   pcsTokenStatus?: string | null;
   updatedAt?: string | null;
+  l2PrebookedToken?: string | null;
   inspectionStatus?: string | null;
   doStatus?: string | null;
   placementLocation?: 'RAMP' | 'YARD' | null;
@@ -923,7 +926,10 @@ export default function DrayageAssignmentPage() {
   );
 
   const awaitingTokenJobs = useMemo(
-    () => jobs.filter((j) => (j.status || '').toUpperCase() === DRAYAGE_AWAITING_TOKEN),
+    () =>
+      jobs.filter(
+        (j) => (j.status || '').toUpperCase() === DRAYAGE_AWAITING_TOKEN || isDrayageL2AwaitingDispatchToken(j),
+      ),
     [jobs],
   );
 
@@ -1263,6 +1269,8 @@ export default function DrayageAssignmentPage() {
         return false;
       }
       if (j.jobPhase === 'L2') {
+        // A yard container waiting for its port token is not dispatchable yet
+        if (isDrayageL2AwaitingDispatchToken(j)) return false;
         return j.status === 'PENDING' || j.status === 'WAITING_MT_RETURN' || !j.assignedVehicleId;
       }
       if (j.jobPhase === 'L1' && !j.l2Activated) {
@@ -1915,6 +1923,33 @@ export default function DrayageAssignmentPage() {
   );
   const openAwaitingTokenRef = useRef<(job: DrayageJob) => void>(() => {});
   openAwaitingTokenRef.current = (job: DrayageJob) => setAwaitingTokenJob(job);
+  // Book the L2 return token early, while the container is still being moved to the yard
+  const prebookL2TokenRef = useRef<(job: DrayageJob) => Promise<void>>(async () => {});
+  prebookL2TokenRef.current = async (job: DrayageJob) => {
+    const entered = window.prompt(
+      `Port token for the L2 empty return of ${job.jobCode} (${job.containerNumber}). It is applied when the trailer is detached at the yard.`,
+      '',
+    );
+    if (entered === null) return;
+    if (!entered.trim()) {
+      showToast('error', 'Enter the port token');
+      return;
+    }
+    try {
+      const res = await fetch('/api/logistics/drayage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'prebook_l2_token', jobId: job.id, tokenNumber: entered.trim(), actor: user?.username || undefined }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not book the L2 token');
+      invalidateDrayageClientCache();
+      showToast('success', `🎫 ${data.jobCode}: L2 return token ${data.tokenNumber} booked`);
+      await loadData(true);
+    } catch (err) {
+      showToast('error', err instanceof Error ? err.message : 'Could not book the L2 token');
+    }
+  };
 
   const assignmentColumns: DataGridColumn<DrayageJob>[] = useMemo(() => [
     {
@@ -2203,7 +2238,16 @@ export default function DrayageAssignmentPage() {
             className="inline-flex items-center gap-1 group rounded-lg focus:outline-none"
             title={`Click to update status for ${job.jobCode} (Syncs automatically with Driver App)`}
           >
-            {(job.status || '').toUpperCase() === DRAYAGE_AWAITING_TOKEN ? (
+            {isDrayageL2AwaitingDispatchToken(job) ? (
+              <span
+                data-testid="yard-awaiting-token-pill"
+                className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold font-mono border shadow-sm bg-amber-500 text-white border-amber-300"
+                title="The container is in the customer's yard. Book the port token before dispatching a truck."
+              >
+                <Hourglass className="w-3 h-3" />
+                AWAITING TOKEN
+              </span>
+            ) : (job.status || '').toUpperCase() === DRAYAGE_AWAITING_TOKEN ? (
               (() => {
                 const mins = getAwaitingTokenMinutes(job);
                 const overdue = mins !== null && mins >= awaitingTokenLimit;
@@ -2245,6 +2289,15 @@ export default function DrayageAssignmentPage() {
             )}
             <RefreshCw className="w-3 h-3 text-[var(--text-faint)] group-hover:text-emerald-400 transition-colors shrink-0" />
           </button>
+          {isDrayageL2AwaitingDispatchToken(job) ? (
+            <span
+              data-testid="yard-awaiting-token-note"
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-semibold leading-tight max-w-[220px] bg-amber-500/10 border-amber-500/30 text-amber-300"
+            >
+              <Key className="w-3 h-3 shrink-0" />
+              <span className="whitespace-normal">Container in yard: book port token before dispatch</span>
+            </span>
+          ) : (
           <span
             data-testid="driver-app-status"
             data-tone={driverStatus.tone}
@@ -2254,6 +2307,33 @@ export default function DrayageAssignmentPage() {
             <Smartphone className="w-3 h-3 shrink-0" />
             <span className="whitespace-normal">{driverStatus.label}</span>
           </span>
+          )}
+          {!isJobCompletedOrSuperseded(job) && canPrebookL2Token(job) && (
+            job.l2PrebookedToken ? (
+              <span
+                data-testid="l2-token-prebooked"
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-semibold bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                title="The L2 return gets this token when the trailer is detached at the yard"
+              >
+                <Key className="w-3 h-3 shrink-0" />
+                L2 token: {job.l2PrebookedToken}
+              </span>
+            ) : (
+              <button
+                type="button"
+                data-testid="l2-token-prebook"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void prebookL2TokenRef.current(job);
+                }}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-bold bg-amber-500/15 border-amber-500/40 text-amber-300 hover:bg-amber-500/25"
+                title="Book the port token for the L2 empty return now, so the container can be dispatched as soon as it is left in the yard"
+              >
+                <Key className="w-3 h-3 shrink-0" />
+                Book L2 token
+              </button>
+            )
+          )}
           </div>
         );
       },
@@ -2331,6 +2411,17 @@ export default function DrayageAssignmentPage() {
             onSelect: () => handleOpenStatusUpdate(job),
           },
         ];
+        if (!completed && isDrayageL2AwaitingDispatchToken(job)) {
+          menuItems.push({
+            key: 'token',
+            label: 'Book Port Token',
+            hint: 'Container in yard: needed before dispatch',
+            icon: <Key className="w-3.5 h-3.5" />,
+            testId: 'row-action-book-token',
+            tone: 'amber',
+            onSelect: () => openAwaitingTokenRef.current(job),
+          });
+        }
         if (!completed && job.assignedVehicleId) {
           const missing = isDrayageTokenMissing(job);
           menuItems.push({
@@ -2374,7 +2465,7 @@ export default function DrayageAssignmentPage() {
 
         // Chain Next L1 and Extend ETC are kept out of the menu too: they're the most used actions
         const chainBtn =
-          !completed && isChainableL2(job) && stUpper !== DRAYAGE_AWAITING_TOKEN ? (
+          !completed && isChainableL2(job) && stUpper !== DRAYAGE_AWAITING_TOKEN && !isDrayageL2AwaitingDispatchToken(job) ? (
             <button
               type="button"
               onClick={() => openChainRef.current(job)}
@@ -2415,6 +2506,20 @@ export default function DrayageAssignmentPage() {
               <CheckCircle2 className="w-3 h-3 text-emerald-400" />
               <span>{job.jobPhase === 'L1' && job.l2Activated ? 'L2 Activated' : 'Completed'}</span>
             </span>
+          );
+        } else if (isDrayageL2AwaitingDispatchToken(job)) {
+          // Container left in the customer's yard with no port token: book it before any truck is dispatched
+          primary = (
+            <button
+              type="button"
+              onClick={() => openAwaitingTokenRef.current(job)}
+              data-testid="row-primary-action"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-amber-300 bg-amber-500 text-white hover:bg-amber-400 text-[11px] font-bold transition-colors whitespace-nowrap shadow-sm"
+              title="Book the port token for this L2 before assigning a truck"
+            >
+              <Key className="w-3 h-3" />
+              <span>Book Token</span>
+            </button>
           );
         } else if (stUpper === DRAYAGE_AWAITING_TOKEN) {
           // The driver is waiting at the customer: booking the token (and optionally chaining the next L1) releases them
@@ -4605,6 +4710,7 @@ export default function DrayageAssignmentPage() {
         stickyBottomScrollbar={true}
         tableMinWidth="max(2100px, calc(100% + 520px))"
         rowClassName={(job) => {
+          if (isDrayageL2AwaitingDispatchToken(job)) return 'row-yard-awaiting-token';
           if ((job.status || '').toUpperCase() === DRAYAGE_AWAITING_TOKEN) {
             const mins = getAwaitingTokenMinutes(job);
             return mins !== null && mins >= awaitingTokenLimit ? 'row-awaiting-token-overdue' : 'row-awaiting-token';
@@ -5164,6 +5270,7 @@ export default function DrayageAssignmentPage() {
               : null
           }
           waitingMinutes={getAwaitingTokenMinutes(awaitingTokenJob)}
+          yardContainer={isDrayageL2AwaitingDispatchToken(awaitingTokenJob)}
           actor={user?.username || undefined}
           onClose={() => setAwaitingTokenJob(null)}
           onDone={(message) => {

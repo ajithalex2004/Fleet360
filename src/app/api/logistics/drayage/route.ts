@@ -51,6 +51,7 @@ import {
   listOvernightChainDecisions,
   bookDrayageJobToken,
   releaseDrayageAwaitingTokenGate,
+  prebookDrayageL2Token,
   type DrayageTokenGateRelease,
   findBogiePairCandidates,
   executeBogiePairDispatch,
@@ -806,6 +807,16 @@ export async function POST(req: NextRequest) {
           return bookDrayageJobToken(tx, {
             tenantId,
             jobId: String(body.jobId),
+            tokenNumber: String(body.tokenNumber),
+            actor: dispatcherActor,
+          });
+        }
+        // Yard Awaiting Token: book the L2 return token while the container is still being moved to the yard
+        case 'prebook_l2_token': {
+          if (!body.jobId || !body.tokenNumber) throw new Error('jobId and tokenNumber are required');
+          return prebookDrayageL2Token(tx, {
+            tenantId,
+            l1JobId: String(body.jobId),
             tokenNumber: String(body.tokenNumber),
             actor: dispatcherActor,
           });
