@@ -82,7 +82,16 @@ interface DrayageTrailer {
   operationalStatus: string;
   linkedContainerNumber: string | null;
   currentLocation: string | null;
+  liveLocation?: string | null;
+  liveLocationSource?: 'ON_JOB' | 'CUSTOMER' | 'PORT' | 'TYPED' | null;
 }
+
+const LOCATION_SOURCE_HINT: Record<string, string> = {
+  ON_JOB: 'Coupled to a truck on an active job (truck GPS)',
+  CUSTOMER: 'Left at the customer (trailer detached)',
+  PORT: 'Last job finished at this port terminal',
+  TYPED: 'Location typed on the trailer record',
+};
 
 import {
   fetchDrayageWorkspaceCached,
@@ -378,7 +387,7 @@ export default function DrayageTrailersPage() {
       t.masterStatus,
       t.operationalStatus,
       t.linkedContainerNumber || 'None',
-      `"${t.currentLocation || 'Jebel Ali'}"`,
+      `"${t.liveLocation || t.currentLocation || ''}"`,
     ]);
     const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
     const encoded = encodeURI(csvContent);
@@ -400,7 +409,8 @@ export default function DrayageTrailersPage() {
           t.plateNumber.toLowerCase().includes(q) ||
           t.trailerType.toLowerCase().includes(q) ||
           (t.linkedContainerNumber && t.linkedContainerNumber.toLowerCase().includes(q)) ||
-          (t.currentLocation && t.currentLocation.toLowerCase().includes(q))
+          (t.currentLocation && t.currentLocation.toLowerCase().includes(q)) ||
+          (t.liveLocation && t.liveLocation.toLowerCase().includes(q))
         );
       }
       return true;
@@ -590,9 +600,25 @@ export default function DrayageTrailersPage() {
                       )}
                     </td>
                     <td className="py-3 px-3 text-[var(--text-muted)]">
-                      <div className="flex items-center gap-1">
-                        <MapPin className="w-3 h-3 text-[var(--text-muted)]" />
-                        <span>{t.currentLocation || 'Jebel Ali Yard'}</span>
+                      <div
+                        className="flex items-center gap-1"
+                        data-testid="trailer-live-location"
+                        title={LOCATION_SOURCE_HINT[t.liveLocationSource || ''] || 'Location not known yet'}
+                      >
+                        <MapPin
+                          className={`w-3 h-3 ${
+                            t.liveLocationSource === 'ON_JOB'
+                              ? 'text-emerald-400'
+                              : t.liveLocationSource === 'CUSTOMER'
+                                ? 'text-amber-400'
+                                : t.liveLocationSource === 'PORT'
+                                  ? 'text-blue-400'
+                                  : 'text-[var(--text-muted)]'
+                          }`}
+                        />
+                        <span className={t.liveLocationSource && t.liveLocationSource !== 'TYPED' ? 'text-[var(--text-main)] font-semibold' : ''}>
+                          {t.liveLocation || t.currentLocation || 'Not known yet'}
+                        </span>
                       </div>
                     </td>
                     <td className="py-3 px-3 text-right">
