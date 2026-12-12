@@ -249,11 +249,11 @@ export const DRIVER_JOBS_TRANSLATIONS: Record<string, Translation> = {
   },
   'Placed @ Ramp (shunted)': { ar: 'وُضعت على الرصيف (منقولة)', hi: 'रैंप पर रखा (शंट किया गया)' },
   'Placed @ Yard (shunted)': { ar: 'وُضعت في الساحة (منقولة)', hi: 'यार्ड में रखा (शंट किया गया)' },
-  'Unloading Complete, Awaiting Return': {
+  'Unloading Completed, Awaiting Return': {
     ar: 'اكتمل التفريغ، بانتظار الإرجاع',
     hi: 'अनलोडिंग पूरी, वापसी की प्रतीक्षा',
   },
-  'Loading Complete, Awaiting Return': {
+  'Loading Completed, Awaiting Return': {
     ar: 'اكتمل التحميل، بانتظار الإرجاع',
     hi: 'लोडिंग पूरी, वापसी की प्रतीक्षा',
   },

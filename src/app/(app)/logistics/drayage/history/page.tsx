@@ -1,5 +1,6 @@
 'use client';
 
+import { formatDrayageStatusLabel } from '@/lib/logistics/drayage-driver-status';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   History,
@@ -592,7 +593,9 @@ export default function DrayageHistoryPage() {
       accessor: (j) => j.status,
       filter: 'select',
       selectOptions: ['COMPLETED', 'IN_TRANSIT', 'PENDING', 'CANCELLED'],
-      render: (job) => <StatusPill status={job.status.toLowerCase()} label={job.status} />,
+      render: (job) => (
+        <StatusPill status={job.status.toLowerCase()} label={formatDrayageStatusLabel(job.status, job.shipmentType)} />
+      ),
     },
     {
       key: 'actions',
@@ -846,7 +849,10 @@ export default function DrayageHistoryPage() {
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                <StatusPill status={selectedJobForLifecycle.status.toLowerCase()} label={selectedJobForLifecycle.status} />
+                <StatusPill
+                  status={selectedJobForLifecycle.status.toLowerCase()}
+                  label={formatDrayageStatusLabel(selectedJobForLifecycle.status, selectedJobForLifecycle.shipmentType)}
+                />
                 <button
                   onClick={() => setSelectedJobForLifecycle(null)}
                   className="text-[var(--text-muted)] hover:text-[var(--text-main)] p-1.5 rounded-lg hover:bg-[var(--bg-surface-hover)] transition-colors"
