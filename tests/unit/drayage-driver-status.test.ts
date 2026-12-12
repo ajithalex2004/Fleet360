@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { getDrayageDriverStatus, isDrayageDriverJobCoupled } from '@/lib/logistics/drayage-driver-status';
+import {
+  formatDrayageStatusLabel,
+  getDrayageDriverStatus,
+  isDrayageDriverJobCoupled,
+} from '@/lib/logistics/drayage-driver-status';
 
 const label = (job: Parameters<typeof getDrayageDriverStatus>[0]) => getDrayageDriverStatus(job).label;
 
@@ -28,7 +32,8 @@ describe('getDrayageDriverStatus (Driver App status line, shown on the web too)'
     expect(label(coupledRamp)).toBe('Coupled, Unloading in Progress');
     expect(label({ ...coupledRamp, shipmentType: 'EXPORT' })).toBe('Coupled, Loading in Progress');
     expect(label({ ...coupledRamp, trailerDetached: true })).toBe('Reached Location & Placed @ Ramp');
-    expect(label({ status: 'UNLOAD_LOAD_COMPLETE' })).toBe('Unloading Complete, Awaiting Return');
+    expect(label({ status: 'UNLOAD_LOAD_COMPLETE' })).toBe('Unloading Completed, Awaiting Return');
+    expect(label({ status: 'UNLOAD_LOAD_COMPLETE', shipmentType: 'EXPORT' })).toBe('Loading Completed, Awaiting Return');
     expect(label({ status: 'TRAILER_DETACHED', placementLocation: 'YARD' })).toBe('Trailer Detached @ Yard');
     expect(label({ status: 'TRAILER_DETACHED', placementLocation: 'RAMP', shipmentType: 'EXPORT' })).toBe(
       'Trailer Detached, Loading in Progress',
@@ -41,5 +46,16 @@ describe('getDrayageDriverStatus (Driver App status line, shown on the web too)'
     expect(label({ status: 'REASSIGN_PLACED_AT_RAMP' })).toBe('Placed @ Ramp (shunted)');
     expect(label({ status: 'SOMETHING_NEW' })).toBe('SOMETHING NEW');
     expect(getDrayageDriverStatus({ status: 'SOMETHING_NEW' }).tone).toBe('slate');
+  });
+});
+
+describe('formatDrayageStatusLabel (status shown to dispatchers)', () => {
+  it('names Unload/Load Complete by shipment type and leaves other statuses alone', () => {
+    expect(formatDrayageStatusLabel('UNLOAD_LOAD_COMPLETE', 'IMPORT')).toBe('UNLOADING COMPLETED');
+    expect(formatDrayageStatusLabel('UNLOAD_LOAD_COMPLETE', 'EXPORT')).toBe('LOADING COMPLETED');
+    expect(formatDrayageStatusLabel('unload_load_complete', null)).toBe('UNLOADING COMPLETED');
+    expect(formatDrayageStatusLabel('PLACED_AT_RAMP', 'EXPORT')).toBe('PLACED_AT_RAMP');
+    expect(formatDrayageStatusLabel('MT_Reassign to Yard')).toBe('MT_Reassign to Yard');
+    expect(formatDrayageStatusLabel(null)).toBe('');
   });
 });

@@ -78,7 +78,11 @@ import {
   DEFAULT_AWAITING_TOKEN_ALERT_MINUTES,
 } from '@/lib/logistics/drayage-domain';
 import { AwaitingTokenModal } from '@/components/logistics/drayage/AwaitingTokenModal';
-import { getDrayageDriverStatus, type DrayageDriverStatusTone } from '@/lib/logistics/drayage-driver-status';
+import {
+  formatDrayageStatusLabel,
+  getDrayageDriverStatus,
+  type DrayageDriverStatusTone,
+} from '@/lib/logistics/drayage-driver-status';
 
 /** Dark-theme chip colours for the Driver App status line in the Status column. */
 const DRIVER_STATUS_TONE_WEB_CLASSES: Record<DrayageDriverStatusTone, string> = {
@@ -2163,7 +2167,7 @@ export default function DrayageAssignmentPage() {
     {
       key: 'status',
       header: 'Status',
-      accessor: (j) => evaluateDispatcherJobReassignState(j).displayStatus,
+      accessor: (j) => formatDrayageStatusLabel(evaluateDispatcherJobReassignState(j).displayStatus, j.shipmentType),
       filter: 'select',
       selectOptions: [
         'PENDING',
@@ -2179,7 +2183,8 @@ export default function DrayageAssignmentPage() {
         'REASSIGN_PLACED_AT_RAMP',
         'PLACED_AT_YARD',
         'REASSIGN_PLACED_AT_YARD',
-        'UNLOAD_LOAD_COMPLETE',
+        'UNLOADING COMPLETED',
+        'LOADING COMPLETED',
         'SHUNTING_TO_YARD',
         'SHUNTING_TO_RAMP',
         'TRAILER_DETACHED',
@@ -2223,7 +2228,10 @@ export default function DrayageAssignmentPage() {
                 );
               })()
             ) : (
-              <StatusPill status={reassignState.displayStatus} label={reassignState.displayStatus} />
+              <StatusPill
+                status={reassignState.displayStatus}
+                label={formatDrayageStatusLabel(reassignState.displayStatus, job.shipmentType)}
+              />
             )}
             {isDrayageTokenMissing(job) && (job.status || '').toUpperCase() !== DRAYAGE_AWAITING_TOKEN && (
               <span
@@ -6270,7 +6278,7 @@ export default function DrayageAssignmentPage() {
                       Current Job Status
                     </span>
                     <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                      <StatusPill status={currentDisp} label={currentDisp} />
+                      <StatusPill status={currentDisp} label={formatDrayageStatusLabel(currentDisp, statusUpdateJob.shipmentType)} />
                       {doesJobRequireInspection(statusUpdateJob) ? (
                         <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-purple-500/15 text-purple-300 border border-purple-500/30">
                           🛃 Inspection Required ({getActiveJobInspectionLabels(statusUpdateJob).join(', ') || 'Hold Active'})
@@ -6333,7 +6341,7 @@ export default function DrayageAssignmentPage() {
                     <option value="REASSIGN_PLACED_AT_RAMP" disabled={noTruck && drayageStatusRequiresTruck('REASSIGN_PLACED_AT_RAMP')}>REASSIGN_PLACED_AT_RAMP (Shunted to Ramp)</option>
                     <option value="REASSIGN_PLACED_AT_YARD" disabled={noTruck && drayageStatusRequiresTruck('REASSIGN_PLACED_AT_YARD')}>REASSIGN_PLACED_AT_YARD (Shunted to Yard)</option>
                     <option value="REMAIN_COUPLED" disabled={noTruck && drayageStatusRequiresTruck('REMAIN_COUPLED')}>REMAIN_COUPLED (Keep Trailer Coupled at Placement)</option>
-                    <option value="UNLOAD_LOAD_COMPLETE" disabled={noTruck && drayageStatusRequiresTruck('UNLOAD_LOAD_COMPLETE')}>UNLOAD_LOAD_COMPLETE (Coupled: Unloading / Loading Complete)</option>
+                    <option value="UNLOAD_LOAD_COMPLETE" disabled={noTruck && drayageStatusRequiresTruck('UNLOAD_LOAD_COMPLETE')}>{statusUpdateJob.shipmentType === 'EXPORT' ? 'LOADING COMPLETED (Coupled: loading done, awaiting return)' : 'UNLOADING COMPLETED (Coupled: unloading done, awaiting return)'}</option>
                     <option value="SHUNTING_TO_YARD" disabled={noTruck && drayageStatusRequiresTruck('SHUNTING_TO_YARD')}>SHUNTING_TO_YARD (Coupled: Move to Yard, reason in notes)</option>
                     <option value="SHUNTING_TO_RAMP" disabled={noTruck && drayageStatusRequiresTruck('SHUNTING_TO_RAMP')}>SHUNTING_TO_RAMP (Coupled: Move to Ramp)</option>
                     <option value="RETURN_TO_PORT" disabled={noTruck && drayageStatusRequiresTruck('RETURN_TO_PORT')}>RETURN_TO_PORT (Coupled: Return to Port as L2, same truck)</option>
