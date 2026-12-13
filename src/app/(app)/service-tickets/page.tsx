@@ -17,7 +17,7 @@
 
 import { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import Link from 'next/link';
-import { Headphones, Plus, AlertCircle, Clock, ChevronRight, Star, Send, Inbox, ExternalLink, ListTree, Users, Calendar, Smartphone, ShieldCheck, BarChart3, FileSpreadsheet, ClipboardCheck, MapPin } from 'lucide-react';
+import { Headphones, Plus, AlertCircle, Clock, ChevronRight, ChevronDown, Star, Send, Inbox, ExternalLink, ListTree, Users, Calendar, Smartphone, ShieldCheck, BarChart3, FileSpreadsheet, ClipboardCheck, MapPin, LayoutGrid } from 'lucide-react';
 import { PageHeader } from '@/components/ui/page-theme';
 import SmartDataGrid, { type SmartDataGridColumn, type KpiTile, type BulkAction } from '@/components/ui/SmartDataGrid';
 import { TICKET_PRIORITIES } from '@/types/service-tickets';
@@ -83,22 +83,22 @@ const TONE_FG: Record<string, string> = {
   violet: 'text-violet-700 dark:text-violet-300', cyan: 'text-cyan-700 dark:text-cyan-300',
 };
 const STATUS_BADGE: Record<string, string> = {
-  'Awaiting Approval': 'bg-amber-500/30 text-amber-200 border-amber-500/60 ring-1 ring-amber-500/30',
-  Pending:      'bg-amber-500/20 text-amber-300 border-amber-500/40',
-  Acknowledged: 'bg-blue-500/20 text-blue-300 border-blue-500/40',
-  Assigned:     'bg-violet-500/20 text-violet-300 border-violet-500/40',
-  Escalated:    'bg-rose-500/20 text-rose-300 border-rose-500/40',
-  'In Progress':'bg-cyan-500/20 text-cyan-300 border-cyan-500/40',
-  Resolved:     'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
-  Completed:    'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
-  Rejected:     'bg-rose-500/20 text-rose-300 border-rose-500/40',
-  Closed:       'bg-slate-500/20 text-slate-300 border-slate-500/40',
+  'Awaiting Approval': 'bg-amber-500/20 text-amber-800 dark:text-amber-200 border-amber-500/50 ring-1 ring-amber-500/30',
+  Pending:      'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/40',
+  Acknowledged: 'bg-blue-500/15 text-blue-800 dark:text-blue-300 border-blue-500/40',
+  Assigned:     'bg-violet-500/15 text-violet-800 dark:text-violet-300 border-violet-500/40',
+  Escalated:    'bg-rose-500/15 text-rose-800 dark:text-rose-300 border-rose-500/40',
+  'In Progress':'bg-cyan-500/15 text-cyan-800 dark:text-cyan-300 border-cyan-500/40',
+  Resolved:     'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border-emerald-500/40',
+  Completed:    'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border-emerald-500/40',
+  Rejected:     'bg-rose-500/15 text-rose-800 dark:text-rose-300 border-rose-500/40',
+  Closed:       'bg-slate-500/15 text-slate-700 dark:text-slate-300 border-slate-500/35',
 };
 const PRIORITY_FG: Record<string, string> = {
-  Low:    'text-emerald-400',
-  Medium: 'text-amber-400',
-  High:   'text-rose-400',
-  Critical: 'text-rose-300 font-bold',
+  Low:    'text-emerald-700 dark:text-emerald-400',
+  Medium: 'text-amber-700 dark:text-amber-400',
+  High:   'text-rose-700 dark:text-rose-400',
+  Critical: 'text-rose-700 dark:text-rose-300 font-bold',
 };
 
 // ── SLA aging helper ─────────────────────────────────────────────────────────
@@ -154,7 +154,27 @@ export default function ServiceTicketsHome() {
   const [activeType, setActiveType]             = useState<TicketType | 'ALL'>('ALL');
   const [activeDepartment, setActiveDepartment] = useState<TicketDepartment | 'ALL'>('ALL');
   const [showForm, setShowForm]                 = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen]         = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const [drawerTicketId, setDrawerTicketId]     = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setMoreMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMoreMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [moreMenuOpen]);
   const [forwardingTicket, setForwardingTicket] = useState<ServiceTicket | null>(null);
   const [assignModal, setAssignModal]           = useState<{
     mode: 'Assigned' | 'Escalated';
@@ -451,7 +471,7 @@ export default function ServiceTicketsHome() {
         key: 'id', header: 'Request',
         accessor: (t) => t.readableId ?? t.id.slice(0, 12),
         render: (t) => (
-          <span className="text-[11px] font-mono font-semibold text-slate-300 bg-slate-700/40 px-2 py-0.5 rounded whitespace-nowrap" title={t.id}>
+          <span className="text-[11px] font-mono font-semibold text-[var(--text-main)] bg-[var(--bg-main)] border border-[var(--border-subtle)] px-2 py-0.5 rounded whitespace-nowrap" title={t.id}>
             {t.readableId ?? t.id.slice(0, 12)}
           </span>
         ),
@@ -478,8 +498,8 @@ export default function ServiceTicketsHome() {
         accessor: (t) => t.title,
         render: (t) => (
           <div className="min-w-[180px] max-w-[280px]">
-            <div className="text-sm font-semibold text-white truncate" title={t.title}>{t.title}</div>
-            {t.description && <div className="text-[11px] text-slate-500 truncate" title={t.description}>{t.description}</div>}
+            <div className="text-sm font-semibold text-[var(--text-main)] truncate" title={t.title}>{t.title}</div>
+            {t.description && <div className="text-[11px] text-[var(--text-muted)] truncate" title={t.description}>{t.description}</div>}
           </div>
         ),
       },
@@ -508,12 +528,12 @@ export default function ServiceTicketsHome() {
         accessor: (t) => pendingAge(t)?.hours ?? null,
         render: (t) => {
           const age = pendingAge(t);
-          if (!age) return <span className="text-slate-600 text-xs">—</span>;
+          if (!age) return <span className="text-[var(--text-faint)] text-xs">—</span>;
           return (
             <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold border tabular-nums inline-flex items-center gap-1 ${
-              age.tone === 'breach' ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
-              : age.tone === 'warn' ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-              : 'bg-slate-500/20 text-slate-400 border-slate-500/40'
+              age.tone === 'breach' ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/40'
+              : age.tone === 'warn' ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/40'
+              : 'bg-slate-500/15 text-slate-700 dark:text-slate-300 border-slate-500/35'
             }`} title={age.targetHours ? `SLA target ${age.targetHours}h` : 'Pending'}>
               <Clock className="w-2.5 h-2.5" /> {ageLabel(age.hours)}
             </span>
@@ -532,18 +552,18 @@ export default function ServiceTicketsHome() {
         key: 'vehicle', header: 'Vehicle',
         accessor: (t) => t.vehicleId ?? '',
         render: (t) => t.vehicleId
-          ? <span className="text-slate-300 font-mono text-[11px]"><VehicleRef id={t.vehicleId} /></span>
-          : <span className="text-slate-600 text-xs">—</span>,
+          ? <span className="text-[var(--text-main)] font-mono text-[11px]"><VehicleRef id={t.vehicleId} /></span>
+          : <span className="text-[var(--text-faint)] text-xs">—</span>,
       },
       {
         key: 'assignee', header: 'Assignee',
         accessor: (t) => t.assignedTo ?? '',
-        render: (t) => <span className="text-xs text-slate-300 truncate max-w-[160px] inline-block" title={t.assignedTo ?? ''}>{t.assignedTo || '—'}</span>,
+        render: (t) => <span className="text-xs text-[var(--text-main)] truncate max-w-[160px] inline-block" title={t.assignedTo ?? ''}>{t.assignedTo || '—'}</span>,
       },
       {
         key: 'created', header: 'Created', filter: false,
         accessor: (t) => t.createdAt,
-        render: (t) => <span className="text-xs text-slate-400 whitespace-nowrap tabular-nums">{String(t.createdAt).replace('T', ' ').slice(0, 16)}</span>,
+        render: (t) => <span className="text-xs text-[var(--text-muted)] whitespace-nowrap tabular-nums">{String(t.createdAt).replace('T', ' ').slice(0, 16)}</span>,
       },
       {
         key: 'actions', header: 'Actions', sortable: false, filter: false,
@@ -584,75 +604,66 @@ export default function ServiceTicketsHome() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Link
-              href="/service-tickets/dashboard"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 border border-indigo-500/40 px-3.5 py-2 text-xs font-semibold text-indigo-300 hover:bg-indigo-950/40 hover:border-indigo-500/70 transition-all shadow-sm"
-            >
-              <BarChart3 className="w-3.5 h-3.5 text-indigo-400" /> Executive Dashboard
-            </Link>
-            <Link
-              href="/service-tickets/reports"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 border border-teal-500/30 px-3.5 py-2 text-xs font-semibold text-teal-300 hover:bg-teal-950/40 hover:border-teal-500/60 transition-all shadow-sm"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5 text-teal-400" /> Reports &amp; Exports
-            </Link>
-            <Link
               href="/service-tickets/dispatch"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 border border-sky-500/30 px-3.5 py-2 text-xs font-semibold text-sky-300 hover:bg-sky-950/40 hover:border-sky-500/60 transition-all shadow-sm"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] px-3.5 py-2 text-xs font-semibold text-[var(--text-main)] hover:bg-[var(--bg-surface-hover)] hover:border-violet-500/40 transition-all shadow-sm"
             >
-              <Calendar className="w-3.5 h-3.5 text-sky-400" /> Dispatch &amp; Map
+              <Calendar className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400" /> Dispatch &amp; Map
             </Link>
-            <Link
-              href="/service-tickets/field-app"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 border border-emerald-500/30 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-950/40 hover:border-emerald-500/60 transition-all shadow-sm"
-            >
-              <Smartphone className="w-3.5 h-3.5 text-emerald-400" /> Field App
-            </Link>
-            <Link
-              href="/service-tickets/checklists"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 border border-lime-500/30 px-3.5 py-2 text-xs font-semibold text-lime-300 hover:bg-lime-950/40 hover:border-lime-500/60 transition-all shadow-sm"
-            >
-              <ClipboardCheck className="w-3.5 h-3.5 text-lime-400" /> Checklists
-            </Link>
-            <Link
-              href="/service-tickets/technicians"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 border border-cyan-500/30 px-3.5 py-2 text-xs font-semibold text-cyan-300 hover:bg-cyan-950/40 hover:border-cyan-500/60 transition-all shadow-sm"
-            >
-              <Users className="w-3.5 h-3.5 text-cyan-400" /> Technicians &amp; Teams
-            </Link>
-            <Link
-              href="/service-tickets/contracts"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 border border-indigo-500/30 px-3.5 py-2 text-xs font-semibold text-indigo-300 hover:bg-indigo-950/40 hover:border-indigo-500/60 transition-all shadow-sm"
-            >
-              <ShieldCheck className="w-3.5 h-3.5 text-indigo-400" /> AMC &amp; Warranties
-            </Link>
-            <Link
-              href="/service-tickets/sla"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 border border-rose-500/30 px-3.5 py-2 text-xs font-semibold text-rose-300 hover:bg-rose-950/40 hover:border-rose-500/60 transition-all shadow-sm"
-            >
-              <AlertCircle className="w-3.5 h-3.5 text-rose-400" /> SLA Control Tower
-            </Link>
-            <Link
-              href="/service-tickets/sites"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 border border-emerald-500/30 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-950/40 hover:border-emerald-500/60 transition-all shadow-sm"
-            >
-              <MapPin className="w-3.5 h-3.5 text-emerald-400" /> Entities / Sites
-            </Link>
-            <Link
-              href="/service-tickets/catalog"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 border border-violet-500/30 px-3.5 py-2 text-xs font-semibold text-violet-300 hover:bg-violet-950/40 hover:border-violet-500/60 transition-all shadow-sm"
-            >
-              <ListTree className="w-3.5 h-3.5 text-violet-400" /> Service Catalog &amp; SLA
-            </Link>
-            <Link
-              href="/service-tickets/csat"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 border border-amber-500/30 px-3.5 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-950/40 hover:border-amber-500/60 transition-all shadow-sm"
-            >
-              <Star className="w-3.5 h-3.5 text-amber-400 fill-amber-400" /> CSAT & Feedback
-            </Link>
-            <button onClick={() => setShowForm(s => !s)}
+
+            <div className="relative" ref={moreMenuRef}>
+              <button
+                type="button"
+                aria-expanded={moreMenuOpen}
+                aria-haspopup="menu"
+                onClick={() => setMoreMenuOpen((v) => !v)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] px-3.5 py-2 text-xs font-semibold text-[var(--text-main)] hover:bg-[var(--bg-surface-hover)] transition-all shadow-sm"
+              >
+                <LayoutGrid className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />
+                <span>FSM Modules</span>
+                <ChevronDown className={`w-3.5 h-3.5 text-[var(--text-muted)] transition-transform ${moreMenuOpen ? 'rotate-180' : ''}`} />
+              </button>
+
+              {moreMenuOpen && (
+                <div
+                  role="menu"
+                  className="absolute right-0 mt-1.5 w-60 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-xl p-1.5 z-40 space-y-0.5"
+                >
+                  {[
+                    { href: '/service-tickets/dashboard', label: 'Executive Dashboard', icon: BarChart3, color: 'text-indigo-600 dark:text-indigo-400' },
+                    { href: '/service-tickets/technicians', label: 'Technicians & Teams', icon: Users, color: 'text-cyan-600 dark:text-cyan-400' },
+                    { href: '/service-tickets/sites', label: 'Entities / Sites Master', icon: MapPin, color: 'text-emerald-600 dark:text-emerald-400' },
+                    { href: '/service-tickets/catalog', label: 'Service Catalog & SLA', icon: ListTree, color: 'text-violet-600 dark:text-violet-400' },
+                    { href: '/service-tickets/contracts', label: 'AMC & Warranties', icon: ShieldCheck, color: 'text-indigo-600 dark:text-indigo-400' },
+                    { href: '/service-tickets/sla', label: 'SLA Control Tower', icon: AlertCircle, color: 'text-rose-600 dark:text-rose-400' },
+                    { href: '/service-tickets/field-app', label: 'Technician Field App', icon: Smartphone, color: 'text-emerald-600 dark:text-emerald-400' },
+                    { href: '/service-tickets/checklists', label: 'Checklist Templates', icon: ClipboardCheck, color: 'text-lime-600 dark:text-lime-400' },
+                    { href: '/service-tickets/csat', label: 'CSAT & Feedback', icon: Star, color: 'text-amber-600 dark:text-amber-400' },
+                    { href: '/service-tickets/reports', label: 'Reports & Exports', icon: FileSpreadsheet, color: 'text-teal-600 dark:text-teal-400' },
+                  ].map((item) => {
+                    const ItemIcon = item.icon;
+                    return (
+                      <Link
+                        key={item.href}
+                        href={item.href}
+                        role="menuitem"
+                        onClick={() => setMoreMenuOpen(false)}
+                        className="flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium text-[var(--text-main)] hover:bg-[var(--bg-surface-hover)] transition-colors"
+                      >
+                        <ItemIcon className={`w-3.5 h-3.5 shrink-0 ${item.color}`} />
+                        <span>{item.label}</span>
+                      </Link>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <button
+              onClick={() => setShowForm((s) => !s)}
               disabled={enabledTypes.length === 0}
               title={enabledTypes.length === 0 ? (loading ? 'Loading service types…' : 'No service types are enabled for this tenant') : undefined}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-purple-600 px-4 py-2 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50 transition-all shadow-lg shadow-violet-500/30">
+              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-purple-600 px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 transition-all shadow-md shadow-violet-500/25"
+            >
               <Plus className="w-4 h-4" /> {showForm ? 'Hide form' : loading && enabledTypes.length === 0 ? 'Loading…' : 'New Request'}
             </button>
           </div>
@@ -660,13 +671,13 @@ export default function ServiceTicketsHome() {
       />
 
       {error && (
-        <div className="bg-rose-500/10 border border-rose-500/30 rounded-xl px-4 py-3 text-rose-300 text-sm flex items-center gap-2">
-          <AlertCircle className="w-4 h-4" /> {error}
+        <div className="bg-rose-500/10 border border-rose-500/30 rounded-xl px-4 py-3 text-rose-700 dark:text-rose-300 text-sm flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" /> {error}
         </div>
       )}
 
       {/* Filters — department + type dropdowns */}
-      <div className="sdg flex flex-wrap items-end gap-3 bg-slate-900/60 border border-white/10 rounded-2xl px-4 py-3">
+      <div className="flex flex-wrap items-end gap-3 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl px-4 py-3 shadow-sm">
         <FilterSelect
           label="Department"
           icon={Inbox}
@@ -693,7 +704,7 @@ export default function ServiceTicketsHome() {
         {(activeDepartment !== 'ALL' || activeType !== 'ALL') && (
           <button
             onClick={() => { setActiveDepartment('ALL'); setActiveType('ALL'); }}
-            className="text-xs text-slate-400 hover:text-white underline underline-offset-2 pb-2"
+            className="text-xs text-[var(--text-muted)] hover:text-[var(--text-main)] underline underline-offset-2 pb-2"
           >
             Reset filters
           </button>
@@ -701,9 +712,9 @@ export default function ServiceTicketsHome() {
         {countByDept.OPERATIONS_TRIAGE > 0 && (
           <button
             onClick={() => setActiveDepartment('OPERATIONS_TRIAGE')}
-            className="ml-auto text-xs font-semibold text-amber-300 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 px-2.5 py-1 rounded-full flex items-center gap-2 transition-colors cursor-pointer"
+            className="ml-auto text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 px-2.5 py-1 rounded-full flex items-center gap-2 transition-colors cursor-pointer"
           >
-            <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
+            <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping" />
             <span>{countByDept.OPERATIONS_TRIAGE} requests pending triage</span>
           </button>
         )}
@@ -745,7 +756,7 @@ export default function ServiceTicketsHome() {
           exportName: 'field-service-requests',
           actions: (
             <button onClick={() => void load()}
-              className="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-white/10">
+              className="text-xs px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] text-[var(--text-main)] border border-[var(--border-subtle)] font-medium transition-colors">
               Refresh
             </button>
           ),
@@ -830,11 +841,11 @@ function FilterSelect({ label, value, onChange, options, icon: Icon }: {
 }) {
   return (
     <label className="flex flex-col gap-1 min-w-[220px]">
-      <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider inline-flex items-center gap-1.5">
-        {Icon && <Icon className="w-3.5 h-3.5 text-violet-400" />} {label}
+      <span className="text-[11px] font-semibold text-[var(--text-muted)] uppercase tracking-wider inline-flex items-center gap-1.5">
+        {Icon && <Icon className="w-3.5 h-3.5 text-violet-600 dark:text-violet-400" />} {label}
       </span>
       <select value={value} onChange={(e) => onChange(e.target.value)}
-        className="bg-slate-800 border border-white/10 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-violet-500">
+        className="bg-[var(--bg-main)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-sm text-[var(--text-main)] focus:outline-none focus:ring-2 focus:ring-violet-500">
         {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
       </select>
     </label>
@@ -862,11 +873,11 @@ function RowActions({ ticket, actions }: {
   return (
     <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
       <Link href={`/service-tickets/${ticket.id}`} title="Request details & cost ledger"
-        className={`${btn} bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 inline-flex items-center gap-1`}>
+        className={`${btn} bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] text-[var(--text-main)] border border-[var(--border-subtle)] inline-flex items-center gap-1`}>
         <ExternalLink className="w-3 h-3" /> Details
       </Link>
       <button onClick={(e) => { e.stopPropagation(); actions.openForward(ticket); }} title="Forward to a department"
-        className={`${btn} bg-violet-600/20 hover:bg-violet-600/30 text-violet-200 border border-violet-500/40 inline-flex items-center gap-1`}>
+        className={`${btn} bg-violet-500/15 hover:bg-violet-500/25 text-violet-700 dark:text-violet-200 border border-violet-500/35 inline-flex items-center gap-1`}>
         <Send className="w-3 h-3" /> Forward
       </button>
       {awaitingApproval && (
@@ -897,33 +908,33 @@ const DEPT_BADGE_STYLE: Record<
   'OPERATIONS_TRIAGE' | 'WORKSHOP_MAINTENANCE' | 'RECOVERY_DISPATCH' | 'SAFETY_COMPLIANCE' | 'CUSTOMER_SERVICE' | 'FACILITIES_CLEANING',
   { label: string; bg: string; text: string; border: string }
 > = {
-  OPERATIONS_TRIAGE: { label: 'Triage Hopper', bg: 'bg-slate-500/20', text: 'text-slate-300', border: 'border-slate-500/40' },
-  WORKSHOP_MAINTENANCE: { label: 'Workshop', bg: 'bg-amber-500/20', text: 'text-amber-300', border: 'border-amber-500/40' },
-  RECOVERY_DISPATCH: { label: 'Recovery', bg: 'bg-rose-500/20', text: 'text-rose-300', border: 'border-rose-500/40' },
-  SAFETY_COMPLIANCE: { label: 'Compliance', bg: 'bg-violet-500/20', text: 'text-violet-300', border: 'border-violet-500/40' },
-  CUSTOMER_SERVICE: { label: 'Customer Care', bg: 'bg-blue-500/20', text: 'text-blue-300', border: 'border-blue-500/40' },
-  FACILITIES_CLEANING: { label: 'Cleaning', bg: 'bg-emerald-500/20', text: 'text-emerald-300', border: 'border-emerald-500/40' },
+  OPERATIONS_TRIAGE: { label: 'Triage Hopper', bg: 'bg-slate-500/15', text: 'text-slate-700 dark:text-slate-300', border: 'border-slate-500/35' },
+  WORKSHOP_MAINTENANCE: { label: 'Workshop', bg: 'bg-amber-500/15', text: 'text-amber-800 dark:text-amber-300', border: 'border-amber-500/40' },
+  RECOVERY_DISPATCH: { label: 'Recovery', bg: 'bg-rose-500/15', text: 'text-rose-700 dark:text-rose-300', border: 'border-rose-500/40' },
+  SAFETY_COMPLIANCE: { label: 'Compliance', bg: 'bg-violet-500/15', text: 'text-violet-700 dark:text-violet-300', border: 'border-violet-500/40' },
+  CUSTOMER_SERVICE: { label: 'Customer Care', bg: 'bg-blue-500/15', text: 'text-blue-700 dark:text-blue-300', border: 'border-blue-500/40' },
+  FACILITIES_CLEANING: { label: 'Cleaning', bg: 'bg-emerald-500/15', text: 'text-emerald-700 dark:text-emerald-300', border: 'border-emerald-500/40' },
 };
 
 const SOURCE_BADGES: Record<string, { label: string; cls: string }> = {
-  DRIVER_APP: { label: 'Driver App', cls: 'bg-indigo-500/20 text-indigo-300 border-indigo-500/40' },
-  WHATSAPP: { label: 'WhatsApp', cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' },
-  DVIR: { label: 'DVIR Defect', cls: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
-  TELEMATICS: { label: 'Telematics', cls: 'bg-purple-500/20 text-purple-300 border-purple-500/40' },
-  WEB: { label: 'Web Portal', cls: 'bg-slate-500/20 text-slate-300 border-slate-500/40' },
-  BOOKING_PORTAL: { label: 'Booking Portal', cls: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40' },
+  DRIVER_APP: { label: 'Driver App', cls: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/35' },
+  WHATSAPP: { label: 'WhatsApp', cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35' },
+  DVIR: { label: 'DVIR Defect', cls: 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/35' },
+  TELEMATICS: { label: 'Telematics', cls: 'bg-purple-500/15 text-purple-700 dark:text-purple-300 border-purple-500/35' },
+  WEB: { label: 'Web Portal', cls: 'bg-slate-500/15 text-slate-700 dark:text-slate-300 border-slate-500/35' },
+  BOOKING_PORTAL: { label: 'Booking Portal', cls: 'bg-cyan-500/15 text-cyan-800 dark:text-cyan-300 border-cyan-500/35' },
 };
 
 /** Badge colours for tenant-defined departments, by tone. */
 const DEPT_TONE_STYLE: Record<string, { bg: string; text: string; border: string }> = {
-  slate:   { bg: 'bg-slate-500/20',   text: 'text-slate-300',   border: 'border-slate-500/40' },
-  amber:   { bg: 'bg-amber-500/20',   text: 'text-amber-300',   border: 'border-amber-500/40' },
-  rose:    { bg: 'bg-rose-500/20',    text: 'text-rose-300',    border: 'border-rose-500/40' },
-  emerald: { bg: 'bg-emerald-500/20', text: 'text-emerald-300', border: 'border-emerald-500/40' },
-  blue:    { bg: 'bg-blue-500/20',    text: 'text-blue-300',    border: 'border-blue-500/40' },
-  violet:  { bg: 'bg-violet-500/20',  text: 'text-violet-300',  border: 'border-violet-500/40' },
-  cyan:    { bg: 'bg-cyan-500/20',    text: 'text-cyan-300',    border: 'border-cyan-500/40' },
-  gold:    { bg: 'bg-yellow-500/20',  text: 'text-yellow-300',  border: 'border-yellow-500/40' },
+  slate:   { bg: 'bg-slate-500/15',   text: 'text-slate-700 dark:text-slate-300',     border: 'border-slate-500/35' },
+  amber:   { bg: 'bg-amber-500/15',   text: 'text-amber-800 dark:text-amber-300',     border: 'border-amber-500/40' },
+  rose:    { bg: 'bg-rose-500/15',    text: 'text-rose-700 dark:text-rose-300',       border: 'border-rose-500/40' },
+  emerald: { bg: 'bg-emerald-500/15', text: 'text-emerald-700 dark:text-emerald-300', border: 'border-emerald-500/40' },
+  blue:    { bg: 'bg-blue-500/15',    text: 'text-blue-700 dark:text-blue-300',       border: 'border-blue-500/40' },
+  violet:  { bg: 'bg-violet-500/15',  text: 'text-violet-700 dark:text-violet-300',   border: 'border-violet-500/40' },
+  cyan:    { bg: 'bg-cyan-500/15',    text: 'text-cyan-800 dark:text-cyan-300',       border: 'border-cyan-500/40' },
+  gold:    { bg: 'bg-yellow-500/15',  text: 'text-yellow-800 dark:text-yellow-300',   border: 'border-yellow-500/40' },
 };
 
 /** Department badge — built-in departments keep their colours; renamed or

@@ -36,15 +36,15 @@ interface CatalogResponse {
 type Row = CatalogType & { categoryName: string };
 
 const PRIORITY_STYLE: Record<TicketPriority, string> = {
-  Critical: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
-  High:     'bg-amber-500/20 text-amber-300 border-amber-500/40',
-  Medium:   'bg-blue-500/20 text-blue-300 border-blue-500/40',
-  Low:      'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
+  Critical: 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/40',
+  High:     'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/40',
+  Medium:   'bg-blue-500/15 text-blue-700 dark:text-blue-300 border-blue-500/40',
+  Low:      'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/40',
 };
 
-const inputCls = 'w-full bg-slate-800 border border-white/10 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:ring-2 focus:ring-violet-500';
+const inputCls = 'w-full bg-[var(--bg-main)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-sm text-[var(--text-main)] focus:outline-none focus:ring-2 focus:ring-violet-500';
 const btnPrimary = 'inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-purple-600 px-3.5 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 transition-all';
-const btnGhost = 'inline-flex items-center gap-1.5 rounded-lg border border-white/10 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-white/5 disabled:opacity-50';
+const btnGhost = 'inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-main)] hover:bg-[var(--bg-surface-hover)] disabled:opacity-50 transition-colors';
 
 async function post(body: Record<string, unknown>) {
   const res = await fetch('/api/service-tickets/catalog', {
@@ -142,14 +142,14 @@ export default function ServiceCatalogPage() {
   const columns = useMemo<SmartDataGridColumn<Row>[]>(() => [
     {
       key: 'category', header: 'Service category', filter: 'select', accessor: (r) => r.categoryName,
-      render: (r) => <span className={`text-xs whitespace-nowrap ${r.enabled ? 'text-slate-300' : 'text-slate-500'}`}>{r.categoryName}</span>,
+      render: (r) => <span className={`text-xs whitespace-nowrap ${r.enabled ? 'text-[var(--text-main)]' : 'text-[var(--text-faint)]'}`}>{r.categoryName}</span>,
     },
     {
       key: 'name', header: 'Service type', accessor: (r) => r.name,
       render: (r) => (
         <div className={`min-w-[220px] ${r.enabled ? '' : 'opacity-60'}`}>
-          <div className={`text-sm font-semibold text-white ${r.enabled ? '' : 'line-through'}`}>{r.name}</div>
-          {r.prefix && <div className="text-[10px] font-mono text-slate-500">Request prefix {r.prefix}</div>}
+          <div className={`text-sm font-semibold text-[var(--text-main)] ${r.enabled ? '' : 'line-through'}`}>{r.name}</div>
+          {r.prefix && <div className="text-[10px] font-mono text-[var(--text-muted)]">Request prefix {r.prefix}</div>}
         </div>
       ),
     },
@@ -167,11 +167,11 @@ export default function ServiceCatalogPage() {
             onClick={() => toggleType(r)}
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors whitespace-nowrap disabled:opacity-60 ${
               r.enabled
-                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/30'
-                : 'bg-rose-500/15 text-rose-300 border-rose-500/35 hover:bg-rose-500/25'
+                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/25'
+                : 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/35 hover:bg-rose-500/25'
             }`}
           >
-            <span className={`w-1.5 h-1.5 rounded-full ${r.enabled ? 'bg-emerald-400' : 'bg-rose-400'}`} />
+            <span className={`w-1.5 h-1.5 rounded-full ${r.enabled ? 'bg-emerald-500' : 'bg-rose-500'}`} />
             {r.enabled ? 'Enabled' : 'Disabled'}
           </button>
         </div>
@@ -190,24 +190,24 @@ export default function ServiceCatalogPage() {
     {
       key: 'response', header: 'SLA response', align: 'right', filter: false,
       accessor: (r) => r.sla.responseHours,
-      render: (r) => <span className="text-sm tabular-nums text-slate-200 whitespace-nowrap">{formatSlaHours(r.sla.responseHours)}</span>,
+      render: (r) => <span className="text-sm tabular-nums text-[var(--text-main)] whitespace-nowrap">{formatSlaHours(r.sla.responseHours)}</span>,
     },
     {
       key: 'onsite', header: 'SLA on-site arrival', align: 'right', filter: false,
       accessor: (r) => r.sla.onSiteHours,
-      render: (r) => <span className="text-sm tabular-nums text-slate-200 whitespace-nowrap">{formatSlaHours(r.sla.onSiteHours)}</span>,
+      render: (r) => <span className="text-sm tabular-nums text-[var(--text-main)] whitespace-nowrap">{formatSlaHours(r.sla.onSiteHours)}</span>,
     },
     {
       key: 'resolution', header: 'SLA resolution', align: 'right', filter: false,
       accessor: (r) => r.sla.resolutionHours,
-      render: (r) => <span className="text-sm tabular-nums text-slate-200 whitespace-nowrap">{formatSlaHours(r.sla.resolutionHours)}</span>,
+      render: (r) => <span className="text-sm tabular-nums text-[var(--text-main)] whitespace-nowrap">{formatSlaHours(r.sla.resolutionHours)}</span>,
     },
     {
       key: 'approval', header: 'Approval workflow', filter: 'select', selectOptions: ['Yes', 'No'], align: 'center',
       accessor: (r) => (r.approvalRequired ? 'Yes' : 'No'),
       render: (r) => (
         <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border whitespace-nowrap ${
-          r.approvalRequired ? 'bg-amber-500/20 text-amber-300 border-amber-500/40' : 'bg-slate-500/20 text-slate-300 border-slate-500/40'
+          r.approvalRequired ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border-amber-500/40' : 'bg-slate-500/15 text-slate-700 dark:text-slate-300 border-slate-500/35'
         }`}>
           {r.approvalRequired ? 'Yes' : 'No'}
         </span>
@@ -215,11 +215,11 @@ export default function ServiceCatalogPage() {
     },
     {
       key: 'vehicleUsage', header: 'Vehicle usage', filter: 'select', accessor: (r) => r.vehicleUsage,
-      render: (r) => <span className="text-xs text-slate-300 whitespace-nowrap">{r.vehicleUsage}</span>,
+      render: (r) => <span className="text-xs text-[var(--text-main)] whitespace-nowrap">{r.vehicleUsage}</span>,
     },
     {
       key: 'trigger', header: 'Trigger', accessor: (r) => r.trigger ?? '',
-      render: (r) => <span className="text-xs text-slate-400">{r.trigger || '—'}</span>,
+      render: (r) => <span className="text-xs text-[var(--text-muted)]">{r.trigger || '—'}</span>,
     },
     ...(canEdit ? [{
       key: 'actions', header: '', filter: false as const, sortable: false,
@@ -228,7 +228,7 @@ export default function ServiceCatalogPage() {
           <button type="button" className={btnGhost} onClick={() => setTypeEdit(r)} aria-label={`Edit ${r.name}`}>
             <Pencil className="w-3.5 h-3.5" /> Edit
           </button>
-          <button type="button" className={`${btnGhost} text-rose-300`} onClick={() => deleteType(r)} aria-label={`Delete ${r.name}`}>
+          <button type="button" className={`${btnGhost} text-rose-600 dark:text-rose-300`} onClick={() => deleteType(r)} aria-label={`Delete ${r.name}`}>
             <Trash2 className="w-3.5 h-3.5" />
           </button>
         </div>
@@ -277,26 +277,26 @@ export default function ServiceCatalogPage() {
       />
 
       {error && (
-        <div role="alert" className="flex items-center gap-2 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2 text-rose-300 text-sm">
-          <AlertCircle className="w-4 h-4" /> {error}
+        <div role="alert" className="flex items-center gap-2 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2 text-rose-700 dark:text-rose-300 text-sm">
+          <AlertCircle className="w-4 h-4 shrink-0" /> {error}
         </div>
       )}
       {notice && !error && (
-        <div role="status" className="flex items-center gap-2 bg-emerald-500/10 border border-emerald-500/30 rounded-lg px-3 py-2 text-emerald-300 text-sm">
-          <Check className="w-4 h-4" /> {notice}
+        <div role="status" className="flex items-center gap-2 bg-emerald-500/10 border border-emerald-500/30 rounded-lg px-3 py-2 text-emerald-700 dark:text-emerald-300 text-sm">
+          <Check className="w-4 h-4 shrink-0" /> {notice}
         </div>
       )}
       {loaded && !canEdit && (
-        <p className="text-xs text-slate-500 inline-flex items-center gap-1.5">
+        <p className="text-xs text-[var(--text-muted)] inline-flex items-center gap-1.5">
           <Info className="w-3.5 h-3.5" /> View only — a tenant administrator can change the catalogue.
         </p>
       )}
 
       {loaded && categories.length === 0 ? (
-        <div className="sdg rounded-2xl border border-white/10 bg-slate-900/60 p-8 text-center space-y-3">
-          <ListTree className="w-8 h-8 text-violet-400 mx-auto" />
-          <h2 className="text-base font-semibold text-white">No service categories yet</h2>
-          <p className="text-sm text-slate-400 max-w-xl mx-auto">
+        <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-8 text-center space-y-3 shadow-sm">
+          <ListTree className="w-8 h-8 text-violet-500 mx-auto" />
+          <h2 className="text-base font-semibold text-[var(--text-main)]">No service categories yet</h2>
+          <p className="text-sm text-[var(--text-muted)] max-w-xl mx-auto">
             Load the standard Field Service catalogue ({data?.standard.categories ?? 11} categories, {data?.standard.types ?? 33} service
             types with priorities and SLA timers), or add your own categories.
           </p>
@@ -314,27 +314,27 @@ export default function ServiceCatalogPage() {
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-[18rem_minmax(0,1fr)] gap-4 items-start">
           {/* Categories */}
-          <aside className="sdg rounded-2xl border border-white/10 bg-slate-900/60 p-3 space-y-1" aria-label="Service categories">
+          <aside className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 space-y-1 shadow-sm" aria-label="Service categories">
             <div className="flex items-center justify-between px-1 pb-2">
-              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">Service categories</h2>
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">Service categories</h2>
               {canEdit && (
                 <button type="button" className={btnGhost} onClick={() => setCategoryEdit({ id: null, name: '', description: '' })}>
                   <Plus className="w-3.5 h-3.5" /> Add
                 </button>
               )}
             </div>
-            {!loaded && <p className="px-2.5 py-2 text-sm text-slate-500">Loading…</p>}
+            {!loaded && <p className="px-2.5 py-2 text-sm text-[var(--text-muted)]">Loading…</p>}
             {loaded && <CategoryButton label="All categories" count={totalTypes} active={selected === 'all'} onClick={() => setSelected('all')} />}
             {categories.map((c) => (
               <div key={c.id} className="group flex items-center gap-1">
                 <CategoryButton label={c.name} count={c.types.length} active={selected === c.id} onClick={() => setSelected(c.id)} />
                 {canEdit && (
-                  <div className="flex shrink-0 opacity-60 group-hover:opacity-100">
-                    <button type="button" className="p-1 text-slate-400 hover:text-white" aria-label={`Edit ${c.name}`}
+                  <div className="flex shrink-0 opacity-70 group-hover:opacity-100">
+                    <button type="button" className="p-1 text-[var(--text-muted)] hover:text-[var(--text-main)]" aria-label={`Edit ${c.name}`}
                       onClick={() => setCategoryEdit({ id: c.id, name: c.name, description: c.description ?? '' })}>
                       <Pencil className="w-3.5 h-3.5" />
                     </button>
-                    <button type="button" className="p-1 text-slate-400 hover:text-rose-400" aria-label={`Delete ${c.name}`}
+                    <button type="button" className="p-1 text-[var(--text-muted)] hover:text-rose-500" aria-label={`Delete ${c.name}`}
                       onClick={() => deleteCategory(c)}>
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -366,13 +366,13 @@ export default function ServiceCatalogPage() {
       )}
 
       {/* Priority tiers reference */}
-      <section className="sdg rounded-2xl border border-white/10 bg-slate-900/60 p-4" aria-label="Priority tiers">
-        <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">Priority tiers</h2>
+      <section className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 shadow-sm" aria-label="Priority tiers">
+        <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-3">Priority tiers</h2>
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-2">
           {PRIORITY_TIERS.map((p) => (
-            <div key={p.tier} className="rounded-xl border border-white/10 bg-slate-950/40 p-3">
+            <div key={p.tier} className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-main)] p-3">
               <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${PRIORITY_STYLE[p.priority]}`}>{p.label}</span>
-              <p className="text-xs text-slate-400 mt-2">{p.definition}</p>
+              <p className="text-xs text-[var(--text-muted)] mt-2">{p.definition}</p>
             </div>
           ))}
         </div>
@@ -417,10 +417,10 @@ function CategoryButton({ label, count, active, onClick }: { label: string; coun
   return (
     <button type="button" onClick={onClick} aria-pressed={active}
       className={`flex-1 min-w-0 flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition-colors ${
-        active ? 'bg-violet-500/15 text-violet-300 font-semibold' : 'text-slate-300 hover:bg-white/5'
+        active ? 'bg-violet-500/15 text-violet-700 dark:text-violet-300 font-semibold' : 'text-[var(--text-main)] hover:bg-[var(--bg-surface-hover)]'
       }`}>
       <span className="truncate" title={label}>{label}</span>
-      <span className="shrink-0 text-[10px] tabular-nums text-slate-500">{count}</span>
+      <span className="shrink-0 text-[10px] tabular-nums text-[var(--text-muted)]">{count}</span>
     </button>
   );
 }
@@ -432,11 +432,11 @@ function Dialog({ title, children, onCancel }: { title: string; children: React.
     return () => window.removeEventListener('keydown', onKey);
   }, [onCancel]);
   return (
-    <div className="sdg fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-label={title}>
-      <div className="w-full max-w-xl rounded-2xl border border-white/10 bg-slate-900 shadow-2xl">
-        <div className="flex items-center justify-between border-b border-white/10 px-5 py-3">
-          <h2 className="text-base font-semibold text-white">{title}</h2>
-          <button type="button" onClick={onCancel} className="p-1 text-slate-400 hover:text-white" aria-label="Close"><X className="w-4 h-4" /></button>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-label={title}>
+      <div className="w-full max-w-xl rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl">
+        <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-5 py-3">
+          <h2 className="text-base font-semibold text-[var(--text-main)]">{title}</h2>
+          <button type="button" onClick={onCancel} className="p-1 text-[var(--text-muted)] hover:text-[var(--text-main)]" aria-label="Close"><X className="w-4 h-4" /></button>
         </div>
         <div className="p-5">{children}</div>
       </div>
@@ -447,7 +447,7 @@ function Dialog({ title, children, onCancel }: { title: string; children: React.
 function Label({ text, children }: { text: string; children: React.ReactNode }) {
   return (
     <label className="block space-y-1">
-      <span className="text-xs font-medium text-slate-400 uppercase tracking-wide">{text}</span>
+      <span className="text-xs font-medium text-[var(--text-muted)] uppercase tracking-wide">{text}</span>
       {children}
     </label>
   );
@@ -532,7 +532,7 @@ function TypeDialog({ initial, categories, defaultCategoryId, busy, onSave, onCa
             <input className={inputCls} type="number" min={0.25} step={0.25} value={resolution} onChange={(e) => setResolution(e.target.value)} required />
           </Label>
         </div>
-        <p className="text-[11px] text-slate-500 -mt-2">Hours; use 0.25 for 15 minutes. Applies to new requests only.</p>
+        <p className="text-[11px] text-[var(--text-muted)] -mt-2">Hours; use 0.25 for 15 minutes. Applies to new requests only.</p>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <Label text="Approval workflow required">
             <select className={inputCls} value={approvalRequired ? 'Yes' : 'No'} onChange={(e) => setApprovalRequired(e.target.value === 'Yes')}>
@@ -547,7 +547,7 @@ function TypeDialog({ initial, categories, defaultCategoryId, busy, onSave, onCa
           </Label>
         </div>
         {approvalRequired && (
-          <p className="text-[11px] text-amber-300/90 -mt-2">New requests of this type start in Awaiting Approval, including P1 and P2.</p>
+          <p className="text-[11px] text-amber-700 dark:text-amber-300 -mt-2">New requests of this type start in Awaiting Approval, including P1 and P2.</p>
         )}
         <Label text="Trigger">
           <input className={inputCls} value={trigger} onChange={(e) => setTrigger(e.target.value)} maxLength={300}

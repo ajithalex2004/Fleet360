@@ -4,14 +4,26 @@
  * FsmLiveFieldMap — Interactive live map of FSM technicians, service territories,
  * and scheduled visit sites.
  *
- * - Uses Mapbox GL JS (CDN) automatically when NEXT_PUBLIC_MAPBOX_TOKEN is present.
- * - Automatically renders a crisp interactive SVG geographic coordinate map with
- *   territory rings, live technician pins, visit site pins, and EN_ROUTE connectors
- *   whenever no Mapbox token is configured — ensuring zero blank map panels in any env.
+ * - Uses Google Maps JavaScript API via `@/lib/google-maps-loader` automatically
+ *   when `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY` (or `NEXT_PUBLIC_GOOGLE_MAPS_EMBED_API_KEY`)
+ *   is configured.
+ * - Renders territory radius circles, live technician pins, visit site pins,
+ *   unscheduled site markers, and EN_ROUTE / IN_PROGRESS polylines.
+ * - Automatically falls back to a crisp interactive SVG geographic coordinate map
+ *   whenever no Google Maps key is configured or offline — ensuring zero blank panels.
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { MapPin, Navigation, Radio, Users, Clock, Battery, Compass } from 'lucide-react';
+import {
+  loadGoogleMaps,
+  type GMapsCircle,
+  type GMapsInfoWindow,
+  type GMapsMap,
+  type GMapsMarker,
+  type GMapsPolyline,
+  type GoogleCtors,
+} from '@/lib/google-maps-loader';
 import type { FsmTechnician, FsmTerritory } from '@/lib/service-tickets/workforce';
 import type { FsmWorkVisit, UnscheduledTicketCard } from '@/lib/service-tickets/dispatch';
 
@@ -47,61 +59,12 @@ const VISIT_COLORS: Record<string, string> = {
   CANCELLED: '#94a3b8',
 };
 
-interface MapboxMapLike {
-  on(event: string, cb: () => void): void;
-  addControl(control: object, position?: string): void;
-  fitBounds(bounds: MapboxBoundsLike, opts: object): void;
-  remove(): void;
-}
-interface MapboxMarkerLike {
-  setLngLat(coords: [number, number]): MapboxMarkerLike;
-  setPopup(popup: MapboxPopupLike): MapboxMarkerLike;
-  addTo(map: MapboxMapLike): MapboxMarkerLike;
-  remove(): void;
-}
-interface MapboxBoundsLike {
-  extend(coords: [number, number]): MapboxBoundsLike;
-}
-interface MapboxPopupLike {
-  setHTML(html: string): MapboxPopupLike;
-}
-interface MapboxGLLike {
-  accessToken: string;
-  Map: new (opts: object) => MapboxMapLike;
-  Marker: new (opts?: object) => MapboxMarkerLike;
-  NavigationControl: new (opts?: object) => object;
-  LngLatBounds: new () => MapboxBoundsLike;
-  Popup: new (opts?: object) => MapboxPopupLike;
-}
+const UAE_CENTER = { lat: 25.2048, lng: 55.2708 };
 
-function getMapbox(): MapboxGLLike | null {
-  return (window as unknown as { mapboxgl?: MapboxGLLike }).mapboxgl ?? null;
-}
-
-function loadMapboxCdn(): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (getMapbox()) {
-      resolve();
-      return;
-    }
-    const existing = document.querySelector('script[data-mapbox-gl="true"]');
-    if (existing) {
-      existing.addEventListener('load', () => resolve(), { once: true });
-      return;
-    }
-    const link = document.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = 'https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.css';
-    document.head.appendChild(link);
-
-    const script = document.createElement('script');
-    script.src = 'https://api.mapbox.com/mapbox-gl-js/v3.3.0/mapbox-gl.js';
-    script.dataset.mapboxGl = 'true';
-    script.onload = () => resolve();
-    script.onerror = () => reject(new Error('Failed to load Mapbox GL JS'));
-    document.head.appendChild(script);
-  });
-}
+const GOOGLE_MAPS_KEY =
+  process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ||
+  process.env.NEXT_PUBLIC_GOOGLE_MAPS_EMBED_API_KEY ||
+  '';
 
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] ?? c));
@@ -117,12 +80,16 @@ export function FsmLiveFieldMap({
   onSelectTech,
   className = 'h-[460px]',
 }: FsmLiveFieldMapProps) {
-  const token = process.env.NEXT_PUBLIC_MAPBOX_TOKEN || '';
-  const mapboxContainerRef = useRef<HTMLDivElement>(null);
-  const mapboxMapRef = useRef<MapboxMapLike | null>(null);
-  const markersRef = useRef<MapboxMarkerLike[]>([]);
-  const [mapboxReady, setMapboxReady] = useState(false);
-  const [mapboxFailed, setMapboxFailed] = useState(false);
+  const mapContainerRef = useRef<HTMLDivElement>(null);
+  const mapRef = useRef<GMapsMap | null>(null);
+  const ctorsRef = useRef<GoogleCtors | null>(null);
+  const infoWindowRef = useRef<GMapsInfoWindow | null>(null);
+  const markersRef = useRef<GMapsMarker[]>([]);
+  const circlesRef = useRef<GMapsCircle[]>([]);
+  const polylinesRef = useRef<GMapsPolyline[]>([]);
+
+  const [googleReady, setGoogleReady] = useState(false);
+  const [googleFailed, setGoogleFailed] = useState(false);
   const [focused, setFocused] = useState<
     | { kind: 'tech'; tech: FsmTechnician }
     | { kind: 'visit'; visit: FsmWorkVisit }
@@ -164,99 +131,240 @@ export function FsmLiveFieldMap({
     [territories],
   );
 
-  // Initialize Mapbox if token exists
+  const unscheduledWithCoords = useMemo(
+    () =>
+      unscheduledTickets.filter(
+        (t) => typeof t.siteLat === 'number' && typeof t.siteLng === 'number',
+      ),
+    [unscheduledTickets],
+  );
+
+  // Initialize Google Maps when a key is configured
   useEffect(() => {
-    if (!token || !mapboxContainerRef.current) return;
+    if (!GOOGLE_MAPS_KEY || !mapContainerRef.current) return;
     let disposed = false;
-    loadMapboxCdn()
-      .then(() => {
-        if (disposed || !mapboxContainerRef.current || mapboxMapRef.current) return;
-        const mb = getMapbox();
-        if (!mb) {
-          setMapboxFailed(true);
-          return;
-        }
-        mb.accessToken = token;
-        const map = new mb.Map({
-          container: mapboxContainerRef.current,
-          style: 'mapbox://styles/mapbox/streets-v12',
-          center: [55.2708, 25.2048], // Dubai default
+
+    loadGoogleMaps()
+      .then((ctors) => {
+        if (disposed || !mapContainerRef.current || mapRef.current) return;
+        ctorsRef.current = ctors;
+        const map = new ctors.Map(mapContainerRef.current, {
+          center: UAE_CENTER,
           zoom: 10,
+          mapTypeControl: true,
+          streetViewControl: false,
+          fullscreenControl: true,
         });
-        map.addControl(new mb.NavigationControl({}), 'top-right');
-        map.on('load', () => {
-          if (!disposed) setMapboxReady(true);
-        });
-        mapboxMapRef.current = map;
+        mapRef.current = map;
+        infoWindowRef.current = new ctors.InfoWindow();
+        setGoogleReady(true);
       })
       .catch(() => {
-        if (!disposed) setMapboxFailed(true);
+        if (!disposed) setGoogleFailed(true);
       });
 
     return () => {
       disposed = true;
-      markersRef.current.forEach((m) => m.remove());
+      markersRef.current.forEach((m) => m.setMap(null));
       markersRef.current = [];
-      mapboxMapRef.current?.remove();
-      mapboxMapRef.current = null;
+      circlesRef.current.forEach((c) => c.setMap(null));
+      circlesRef.current = [];
+      polylinesRef.current.forEach((p) => p.setMap(null));
+      polylinesRef.current = [];
+      infoWindowRef.current?.close();
+      infoWindowRef.current = null;
+      mapRef.current = null;
+      setGoogleReady(false);
     };
-  }, [token]);
+  }, []);
 
-  // Sync Mapbox markers whenever data updates
+  // Sync Google Maps overlays whenever technicians, visits, or territories update
   useEffect(() => {
-    const mb = getMapbox();
-    const map = mapboxMapRef.current;
-    if (!mapboxReady || !mb || !map) return;
+    const ctors = ctorsRef.current;
+    const map = mapRef.current;
+    const infoWindow = infoWindowRef.current;
+    if (!googleReady || !ctors || !map) return;
 
-    markersRef.current.forEach((m) => m.remove());
+    markersRef.current.forEach((m) => m.setMap(null));
     markersRef.current = [];
+    circlesRef.current.forEach((c) => c.setMap(null));
+    circlesRef.current = [];
+    polylinesRef.current.forEach((p) => p.setMap(null));
+    polylinesRef.current = [];
 
-    const bounds = new mb.LngLatBounds();
-    let count = 0;
+    const bounds = new ctors.LatLngBounds();
+    let pointCount = 0;
 
-    for (const p of techPins) {
-      const el = document.createElement('div');
-      el.style.cssText = `width:28px;height:28px;border-radius:9999px;background:${TECH_COLORS[p.tech.availabilityStatus] ?? '#6366f1'};border:2px solid #ffffff;box-shadow:0 2px 8px rgba(0,0,0,0.35);display:flex;align-items:center;justify-content:center;color:#fff;font-size:10px;font-weight:700;cursor:pointer;`;
-      el.textContent = p.tech.fullName
+    // 1. Service territories (radius circles)
+    for (const tp of territoryPins) {
+      const circle = new ctors.Circle({
+        map,
+        center: { lat: tp.lat, lng: tp.lng },
+        radius: tp.radiusKm * 1000,
+        fillColor: '#8b5cf6',
+        fillOpacity: 0.09,
+        strokeColor: '#8b5cf6',
+        strokeOpacity: 0.45,
+        strokeWeight: 1.5,
+        clickable: true,
+      });
+      circle.addListener('click', () => {
+        setFocused({ kind: 'territory', territory: tp.territory });
+      });
+      circlesRef.current.push(circle);
+      bounds.extend({ lat: tp.lat, lng: tp.lng });
+      pointCount++;
+    }
+
+    // 2. Unscheduled work order sites
+    for (const u of unscheduledWithCoords) {
+      const marker = new ctors.Marker({
+        map,
+        position: { lat: u.siteLat!, lng: u.siteLng! },
+        title: `Unscheduled: ${u.readableId ?? ''} ${u.title}`,
+        icon: {
+          path: ctors.SymbolPath.CIRCLE,
+          scale: 6,
+          fillColor: '#f43f5e',
+          fillOpacity: 0.9,
+          strokeColor: '#ffffff',
+          strokeWeight: 2,
+        },
+      });
+      if (infoWindow) {
+        marker.addListener('click', () => {
+          infoWindow.setContent(
+            `<div style="font-size:12px;color:#0f172a;max-width:220px"><strong>${escapeHtml(u.readableId ?? 'Request')}</strong><br/>${escapeHtml(u.title)}<br/><span style="color:#e11d48;font-weight:600">Unscheduled</span></div>`,
+          );
+          infoWindow.open({ map, anchor: marker });
+        });
+      }
+      markersRef.current.push(marker);
+      bounds.extend({ lat: u.siteLat!, lng: u.siteLng! });
+      pointCount++;
+    }
+
+    // 3. Scheduled visit sites
+    for (const vp of visitPins) {
+      const color = VISIT_COLORS[vp.visit.status] ?? '#8b5cf6';
+      const isSelected = vp.visit.id === selectedVisitId;
+      const marker = new ctors.Marker({
+        map,
+        position: { lat: vp.lat, lng: vp.lng },
+        title: `${vp.visit.ticketReadableId ?? 'Visit'} · V${vp.visit.visitNumber}`,
+        label: {
+          text: `V${vp.visit.visitNumber}`,
+          color: '#ffffff',
+          fontSize: '10px',
+          fontWeight: '700',
+        },
+        icon: {
+          path: ctors.SymbolPath.CIRCLE,
+          scale: isSelected ? 14 : 11,
+          fillColor: color,
+          fillOpacity: 1,
+          strokeColor: '#ffffff',
+          strokeWeight: isSelected ? 3 : 2,
+        },
+      });
+      marker.addListener('click', () => {
+        setFocused({ kind: 'visit', visit: vp.visit });
+        onSelectVisit?.(vp.visit);
+        if (infoWindow) {
+          infoWindow.setContent(
+            `<div style="font-size:12px;color:#0f172a;max-width:240px"><strong>${escapeHtml(vp.visit.ticketReadableId ?? 'Visit')} · #${vp.visit.visitNumber}</strong><br/>${escapeHtml(vp.visit.ticketTitle)}<br/><em>${escapeHtml(vp.visit.status.replace('_', ' '))}</em></div>`,
+          );
+          infoWindow.open({ map, anchor: marker });
+        }
+      });
+      markersRef.current.push(marker);
+      bounds.extend({ lat: vp.lat, lng: vp.lng });
+      pointCount++;
+    }
+
+    // 4. Live technician pins
+    const techMap = new Map(techPins.map((p) => [p.tech.id, p]));
+    for (const tp of techPins) {
+      const color = TECH_COLORS[tp.tech.availabilityStatus] ?? '#6366f1';
+      const initials = tp.tech.fullName
         .split(' ')
         .map((w) => w[0])
         .join('')
         .slice(0, 2)
         .toUpperCase();
-      el.addEventListener('click', () => {
-        setFocused({ kind: 'tech', tech: p.tech });
-        onSelectTech?.(p.tech);
+      const marker = new ctors.Marker({
+        map,
+        position: { lat: tp.lat, lng: tp.lng },
+        title: `${tp.tech.fullName} (${tp.tech.availabilityStatus})`,
+        label: {
+          text: initials,
+          color: '#ffffff',
+          fontSize: '10px',
+          fontWeight: '700',
+        },
+        icon: {
+          path: ctors.SymbolPath.CIRCLE,
+          scale: 13,
+          fillColor: color,
+          fillOpacity: 1,
+          strokeColor: '#ffffff',
+          strokeWeight: 2.5,
+        },
       });
-      const popup = new mb.Popup().setHTML(
-        `<div style="font-size:12px;color:#0f172a"><strong>${escapeHtml(p.tech.fullName)}</strong><br/>${escapeHtml(p.tech.availabilityStatus)} · ${p.isLiveGps ? 'Live GPS' : 'Home Base'}</div>`,
-      );
-      const marker = new mb.Marker({ element: el }).setLngLat([p.lng, p.lat]).setPopup(popup).addTo(map);
+      marker.addListener('click', () => {
+        setFocused({ kind: 'tech', tech: tp.tech });
+        onSelectTech?.(tp.tech);
+        if (infoWindow) {
+          infoWindow.setContent(
+            `<div style="font-size:12px;color:#0f172a"><strong>${escapeHtml(tp.tech.fullName)}</strong><br/>${escapeHtml(tp.tech.availabilityStatus.replace('_', ' '))} · ${tp.isLiveGps ? 'Live GPS' : 'Home Base'}</div>`,
+          );
+          infoWindow.open({ map, anchor: marker });
+        }
+      });
       markersRef.current.push(marker);
-      bounds.extend([p.lng, p.lat]);
-      count++;
+      bounds.extend({ lat: tp.lat, lng: tp.lng });
+      pointCount++;
     }
 
+    // 5. Active tech-to-visit connectors
     for (const vp of visitPins) {
-      const el = document.createElement('div');
-      el.style.cssText = `width:22px;height:22px;border-radius:6px;background:${VISIT_COLORS[vp.visit.status] ?? '#8b5cf6'};border:2px solid #ffffff;box-shadow:0 2px 6px rgba(0,0,0,0.3);display:flex;align-items:center;justify-content:center;color:#fff;font-size:9px;font-weight:700;cursor:pointer;`;
-      el.textContent = `V${vp.visit.visitNumber}`;
-      el.addEventListener('click', () => {
-        setFocused({ kind: 'visit', visit: vp.visit });
-        onSelectVisit?.(vp.visit);
+      if (!['EN_ROUTE', 'ON_SITE', 'IN_PROGRESS'].includes(vp.visit.status)) continue;
+      const lead = vp.visit.crew.find((c) => c.role === 'LEAD') ?? vp.visit.crew[0];
+      if (!lead) continue;
+      const tp = techMap.get(lead.technicianId);
+      if (!tp) continue;
+      const polyline = new ctors.Polyline({
+        map,
+        path: [
+          { lat: tp.lat, lng: tp.lng },
+          { lat: vp.lat, lng: vp.lng },
+        ],
+        strokeColor: VISIT_COLORS[vp.visit.status] ?? '#06b6d4',
+        strokeOpacity: 0.8,
+        strokeWeight: 3,
       });
-      const popup = new mb.Popup().setHTML(
-        `<div style="font-size:12px;color:#0f172a"><strong>${escapeHtml(vp.visit.ticketReadableId ?? 'Visit')}</strong><br/>${escapeHtml(vp.visit.ticketTitle)}<br/><em>${escapeHtml(vp.visit.status)}</em></div>`,
-      );
-      const marker = new mb.Marker({ element: el }).setLngLat([vp.lng, vp.lat]).setPopup(popup).addTo(map);
-      markersRef.current.push(marker);
-      bounds.extend([vp.lng, vp.lat]);
-      count++;
+      polylinesRef.current.push(polyline);
     }
 
-    if (count > 0) {
-      map.fitBounds(bounds, { padding: 55, maxZoom: 13 });
+    if (pointCount > 1) {
+      map.fitBounds(bounds, 55);
+    } else if (pointCount === 1) {
+      const first = techPins[0] ?? visitPins[0] ?? territoryPins[0];
+      if (first) {
+        map.panTo({ lat: first.lat, lng: first.lng });
+        map.setZoom(13);
+      }
     }
-  }, [mapboxReady, techPins, visitPins, onSelectTech, onSelectVisit]);
+  }, [
+    googleReady,
+    techPins,
+    visitPins,
+    territoryPins,
+    unscheduledWithCoords,
+    selectedVisitId,
+    onSelectTech,
+    onSelectVisit,
+  ]);
 
   // Compute SVG projection bounds for fallback interactive map
   const projection = useMemo(() => {
@@ -274,7 +382,6 @@ export function FsmLiveFieldMap({
       lats.push(p.lat);
       lngs.push(p.lng);
     });
-    // Default bounding box around UAE / Dubai if no coordinates are populated yet
     const minLat = lats.length ? Math.min(...lats) - 0.06 : 25.05;
     const maxLat = lats.length ? Math.max(...lats) + 0.06 : 25.32;
     const minLng = lngs.length ? Math.min(...lngs) - 0.08 : 55.1;
@@ -290,7 +397,7 @@ export function FsmLiveFieldMap({
     return { project, kmToPx, hasPoints: lats.length > 0 };
   }, [techPins, visitPins, territoryPins]);
 
-  // Active tech-to-visit links for EN_ROUTE / ON_SITE / IN_PROGRESS
+  // Active tech-to-visit links for SVG fallback
   const activeLinks = useMemo(() => {
     const techMap = new Map(techPins.map((p) => [p.tech.id, p]));
     const links: Array<{ id: string; from: { x: number; y: number }; to: { x: number; y: number }; color: string }> = [];
@@ -310,10 +417,7 @@ export function FsmLiveFieldMap({
     return links;
   }, [techPins, visitPins, projection]);
 
-  const useMapbox = Boolean(token) && !mapboxFailed;
-  const unscheduledWithCoords = unscheduledTickets.filter(
-    (t) => typeof t.siteLat === 'number' && typeof t.siteLng === 'number',
-  );
+  const useGoogleMaps = Boolean(GOOGLE_MAPS_KEY) && !googleFailed;
 
   return (
     <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden flex flex-col">
@@ -321,7 +425,7 @@ export function FsmLiveFieldMap({
       <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs font-bold text-[var(--text-main)]">
           <Compass className="w-4 h-4 text-cyan-500" />
-          <span>Live Field Operations Map</span>
+          <span>Live Field Operations Map (Google Maps)</span>
           <span className="text-[11px] font-normal text-[var(--text-muted)]">
             ({techPins.length} techs · {visitPins.length} visit sites · {territoryPins.length} zones)
           </span>
@@ -344,11 +448,10 @@ export function FsmLiveFieldMap({
 
       {/* Map canvas */}
       <div className={`relative w-full ${className} bg-slate-100 dark:bg-slate-950`}>
-        {useMapbox ? (
-          <div ref={mapboxContainerRef} className="w-full h-full" />
+        {useGoogleMaps ? (
+          <div ref={mapContainerRef} className="w-full h-full" />
         ) : (
           <svg viewBox="0 0 600 380" className="w-full h-full select-none" role="img" aria-label="Live Field Map">
-            {/* Subtle coordinate grid */}
             <defs>
               <pattern id="fsm-map-grid" width="40" height="40" patternUnits="userSpaceOnUse">
                 <path d="M 40 0 L 0 0 0 40" fill="none" stroke="currentColor" strokeOpacity="0.08" strokeWidth="1" />
@@ -356,7 +459,6 @@ export function FsmLiveFieldMap({
             </defs>
             <rect width="600" height="380" fill="url(#fsm-map-grid)" className="text-slate-600 dark:text-slate-300" />
 
-            {/* Service territories */}
             {territoryPins.map((tp) => {
               const pt = projection.project(tp.lat, tp.lng);
               const r = projection.kmToPx(tp.radiusKm);
@@ -374,7 +476,6 @@ export function FsmLiveFieldMap({
               );
             })}
 
-            {/* Active travel/work connectors */}
             {activeLinks.map((lnk) => (
               <line
                 key={lnk.id}
@@ -389,7 +490,6 @@ export function FsmLiveFieldMap({
               />
             ))}
 
-            {/* Unscheduled tickets with site coordinates */}
             {unscheduledWithCoords.map((t) => {
               const pt = projection.project(t.siteLat!, t.siteLng!);
               return (
@@ -400,7 +500,6 @@ export function FsmLiveFieldMap({
               );
             })}
 
-            {/* Scheduled visit site pins */}
             {visitPins.map((vp) => {
               const pt = projection.project(vp.lat, vp.lng);
               const isSelected = vp.visit.id === selectedVisitId;
@@ -426,7 +525,6 @@ export function FsmLiveFieldMap({
               );
             })}
 
-            {/* Live technician pins */}
             {techPins.map((tp) => {
               const pt = projection.project(tp.lat, tp.lng);
               const color = TECH_COLORS[tp.tech.availabilityStatus] ?? '#6366f1';

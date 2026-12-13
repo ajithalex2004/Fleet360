@@ -7,7 +7,7 @@
  *   - Unscheduled & open work order queue with 1-click Best-Fit Smart Scheduling
  *   - Technician resource timeline (Gantt calendar 07:00–20:00) with visits,
  *     non-job activities (training/meetings/permits), and leave/blocked overlays
- *   - Split / Full Live Field Operations Map (Mapbox GL JS or interactive SVG fallback)
+ *   - Split / Full Live Field Operations Map (Google Maps or interactive SVG fallback)
  *   - Quick visit inspector (reschedule, reassign, transition status, delete)
  */
 
@@ -817,6 +817,28 @@ export default function FsmDispatchBoardPage() {
 
 // ── Schedule Visit Modal ─────────────────────────────────────────────────────
 
+const VISIT_DURATION_PRESETS = [
+  { label: '30m', mins: 30 },
+  { label: '1h', mins: 60 },
+  { label: '2h', mins: 120 },
+  { label: '4h', mins: 240 },
+] as const;
+
+function addMinutesToLocalInput(localValue: string, mins: number): string {
+  const iso = parseAbuDhabiDateTimeLocalToIso(localValue);
+  if (!iso) return localValue;
+  const end = new Date(new Date(iso).getTime() + mins * 60_000);
+  return formatAbuDhabiDateTimeLocalInput(end.toISOString());
+}
+
+function diffMinutesLocalInput(startVal: string, endVal: string): number | null {
+  const sIso = parseAbuDhabiDateTimeLocalToIso(startVal);
+  const eIso = parseAbuDhabiDateTimeLocalToIso(endVal);
+  if (!sIso || !eIso) return null;
+  const mins = Math.round((new Date(eIso).getTime() - new Date(sIso).getTime()) / 60_000);
+  return mins > 0 ? mins : null;
+}
+
 function ScheduleVisitModal({
   board,
   initial,
@@ -836,10 +858,36 @@ function ScheduleVisitModal({
   const [teamId, setTeamId] = useState('');
   const [startLocal, setStartLocal] = useState(initial.startLocal ?? '');
   const [endLocal, setEndLocal] = useState(initial.endLocal ?? '');
+  const [durationMins, setDurationMins] = useState<number>(() => {
+    if (initial.startLocal && initial.endLocal) {
+      return diffMinutesLocalInput(initial.startLocal, initial.endLocal) ?? 60;
+    }
+    return 60;
+  });
   const [dispatchNotes, setDispatchNotes] = useState('');
   const [allowConflicts, setAllowConflicts] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const handleStartChange = (nextStart: string) => {
+    setStartLocal(nextStart);
+    if (nextStart) {
+      setEndLocal(addMinutesToLocalInput(nextStart, durationMins));
+    }
+  };
+
+  const handleDurationSelect = (mins: number) => {
+    setDurationMins(mins);
+    if (startLocal) {
+      setEndLocal(addMinutesToLocalInput(startLocal, mins));
+    }
+  };
+
+  const handleEndChange = (nextEnd: string) => {
+    setEndLocal(nextEnd);
+    const computed = startLocal && nextEnd ? diffMinutesLocalInput(startLocal, nextEnd) : null;
+    if (computed) setDurationMins(computed);
+  };
 
   const selectedTicket = board.unscheduledTickets.find((t) => t.id === ticketId) ?? null;
 
@@ -1006,25 +1054,49 @@ function ScheduleVisitModal({
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-3">
-            <label className="block space-y-1">
-              <span className="font-semibold text-[var(--text-muted)]">Start *</span>
-              <input
-                type="datetime-local"
-                value={startLocal}
-                onChange={(e) => setStartLocal(e.target.value)}
-                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] px-2.5 py-1.5 text-[var(--text-main)]"
-              />
-            </label>
-            <label className="block space-y-1">
-              <span className="font-semibold text-[var(--text-muted)]">End *</span>
-              <input
-                type="datetime-local"
-                value={endLocal}
-                onChange={(e) => setEndLocal(e.target.value)}
-                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] px-2.5 py-1.5 text-[var(--text-main)]"
-              />
-            </label>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="font-semibold text-[var(--text-muted)]">Visit Window &amp; Duration *</span>
+              <div className="inline-flex items-center gap-1" role="group" aria-label="Quick duration presets">
+                {VISIT_DURATION_PRESETS.map((preset) => {
+                  const active = durationMins === preset.mins;
+                  return (
+                    <button
+                      key={preset.mins}
+                      type="button"
+                      onClick={() => handleDurationSelect(preset.mins)}
+                      className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border transition-colors ${
+                        active
+                          ? 'bg-violet-600 text-white border-violet-600 shadow-sm'
+                          : 'bg-[var(--bg-main)] text-[var(--text-muted)] border-[var(--border-subtle)] hover:text-[var(--text-main)] hover:border-violet-500/40'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-[var(--text-muted)]">Start *</span>
+                <input
+                  type="datetime-local"
+                  value={startLocal}
+                  onChange={(e) => handleStartChange(e.target.value)}
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] px-2.5 py-1.5 text-[var(--text-main)]"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium text-[var(--text-muted)]">End * (auto-calculated)</span>
+                <input
+                  type="datetime-local"
+                  value={endLocal}
+                  onChange={(e) => handleEndChange(e.target.value)}
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] px-2.5 py-1.5 text-[var(--text-main)]"
+                />
+              </label>
+            </div>
           </div>
 
           <label className="block space-y-1">
