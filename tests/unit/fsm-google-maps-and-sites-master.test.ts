@@ -49,7 +49,33 @@ describe('FSM Google Maps Site Tagging & Entities / Sites Master', () => {
       expect(custHeaderSrc).toContain('href="/customer-mgmt/sites"');
 
       const fsmHeaderSrc = read('src/app/(app)/service-tickets/page.tsx');
-      expect(fsmHeaderSrc).toContain('href="/service-tickets/sites"');
+      expect(fsmHeaderSrc).toContain("'/service-tickets/sites'");
+      expect(fsmHeaderSrc).toContain('FSM Modules');
+    });
+
+    it('uses Google Maps on Dispatch Live Field Map, offers duration chips in Schedule Visit, and themes FSM pages for Light/Dark mode', () => {
+      const liveMapSrc = read('src/app/(app)/service-tickets/components/fsm-live-field-map.tsx');
+      expect(liveMapSrc).toContain("from '@/lib/google-maps-loader'");
+      expect(liveMapSrc).toContain('loadGoogleMaps');
+      expect(liveMapSrc).not.toContain('mapboxgl');
+      expect(liveMapSrc).not.toContain('NEXT_PUBLIC_MAPBOX_TOKEN');
+
+      const dispatchSrc = read('src/app/(app)/service-tickets/dispatch/page.tsx');
+      expect(dispatchSrc).toContain('VISIT_DURATION_PRESETS');
+      expect(dispatchSrc).toContain('30m');
+      expect(dispatchSrc).toContain('1h');
+      expect(dispatchSrc).toContain('2h');
+      expect(dispatchSrc).toContain('4h');
+
+      for (const rel of [
+        'src/app/(app)/service-tickets/page.tsx',
+        'src/app/(app)/service-tickets/catalog/page.tsx',
+        'src/app/(app)/service-tickets/components/forward-ticket-modal.tsx',
+      ]) {
+        const src = read(rel);
+        expect(src, `${rel} should not hardcode dark bg-slate-900`).not.toContain('bg-slate-900');
+        expect(src, `${rel} should not hardcode dark bg-slate-800`).not.toContain('bg-slate-800');
+      }
     });
   });
 

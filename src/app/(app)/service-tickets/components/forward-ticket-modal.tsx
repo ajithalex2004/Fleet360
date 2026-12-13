@@ -46,34 +46,34 @@ const DEPT_BADGES: Record<
   { bg: string; text: string; border: string }
 > = {
   OPERATIONS_TRIAGE: {
-    bg: 'bg-slate-500/20',
-    text: 'text-slate-300',
-    border: 'border-slate-500/40',
+    bg: 'bg-slate-500/15',
+    text: 'text-slate-700 dark:text-slate-300',
+    border: 'border-slate-500/30',
   },
   WORKSHOP_MAINTENANCE: {
-    bg: 'bg-amber-500/20',
-    text: 'text-amber-300',
-    border: 'border-amber-500/40',
+    bg: 'bg-amber-500/15',
+    text: 'text-amber-800 dark:text-amber-300',
+    border: 'border-amber-500/30',
   },
   RECOVERY_DISPATCH: {
-    bg: 'bg-rose-500/20',
-    text: 'text-rose-300',
-    border: 'border-rose-500/40',
+    bg: 'bg-rose-500/15',
+    text: 'text-rose-700 dark:text-rose-300',
+    border: 'border-rose-500/30',
   },
   SAFETY_COMPLIANCE: {
-    bg: 'bg-violet-500/20',
-    text: 'text-violet-300',
-    border: 'border-violet-500/40',
+    bg: 'bg-violet-500/15',
+    text: 'text-violet-700 dark:text-violet-300',
+    border: 'border-violet-500/30',
   },
   CUSTOMER_SERVICE: {
-    bg: 'bg-blue-500/20',
-    text: 'text-blue-300',
-    border: 'border-blue-500/40',
+    bg: 'bg-blue-500/15',
+    text: 'text-blue-700 dark:text-blue-300',
+    border: 'border-blue-500/30',
   },
   FACILITIES_CLEANING: {
-    bg: 'bg-emerald-500/20',
-    text: 'text-emerald-300',
-    border: 'border-emerald-500/40',
+    bg: 'bg-emerald-500/15',
+    text: 'text-emerald-700 dark:text-emerald-300',
+    border: 'border-emerald-500/30',
   },
 };
 
@@ -82,8 +82,8 @@ const TONE_BADGES: Record<string, { bg: string; text: string; border: string }> 
   slate: DEPT_BADGES.OPERATIONS_TRIAGE, amber: DEPT_BADGES.WORKSHOP_MAINTENANCE,
   rose: DEPT_BADGES.RECOVERY_DISPATCH, violet: DEPT_BADGES.SAFETY_COMPLIANCE,
   blue: DEPT_BADGES.CUSTOMER_SERVICE, emerald: DEPT_BADGES.FACILITIES_CLEANING,
-  cyan: { bg: 'bg-cyan-500/20', text: 'text-cyan-300', border: 'border-cyan-500/40' },
-  gold: { bg: 'bg-yellow-500/20', text: 'text-yellow-300', border: 'border-yellow-500/40' },
+  cyan: { bg: 'bg-cyan-500/15', text: 'text-cyan-800 dark:text-cyan-300', border: 'border-cyan-500/30' },
+  gold: { bg: 'bg-yellow-500/15', text: 'text-yellow-800 dark:text-yellow-300', border: 'border-yellow-500/30' },
 };
 
 /** Sensible default target: first configured tenant department. */
@@ -147,50 +147,50 @@ export function ForwardTicketModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-200">
-      <div className="bg-slate-900 border border-white/10 rounded-2xl max-w-xl w-full max-h-[90vh] overflow-y-auto shadow-2xl flex flex-col">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm animate-in fade-in duration-200">
+      <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl max-w-xl w-full max-h-[90vh] overflow-y-auto shadow-2xl flex flex-col">
         {/* Header */}
-        <div className="flex items-center justify-between p-5 border-b border-white/10">
+        <div className="flex items-center justify-between p-5 border-b border-[var(--border-subtle)]">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-violet-600/20 border border-violet-500/30 flex items-center justify-center text-violet-400">
+            <div className="w-10 h-10 rounded-xl bg-violet-500/15 border border-violet-500/30 flex items-center justify-center text-violet-600 dark:text-violet-400">
               <Building2 className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-base font-bold text-white flex items-center gap-2">
+              <h3 className="text-base font-bold text-[var(--text-main)] flex items-center gap-2">
                 Forward Request to Department
               </h3>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-[var(--text-muted)]">
                 Operations Triage · Re-route request to the concerned operating unit
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-white/5 transition-colors"
+            className="text-[var(--text-muted)] hover:text-[var(--text-main)] p-1 rounded-lg hover:bg-[var(--bg-surface-hover)] transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Ticket Context Summary */}
-        <div className="px-5 py-3 bg-slate-950/60 border-b border-white/5 flex items-center justify-between gap-4">
+        <div className="px-5 py-3 bg-[var(--bg-main)] border-b border-[var(--border-subtle)] flex items-center justify-between gap-4">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="text-[11px] font-mono font-semibold text-slate-300 bg-slate-800 px-2 py-0.5 rounded">
+              <span className="text-[11px] font-mono font-semibold text-[var(--text-main)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] px-2 py-0.5 rounded">
                 {ticket.readableId || ticket.id.slice(0, 8)}
               </span>
-              <span className="text-xs font-semibold text-white truncate max-w-[260px]">
+              <span className="text-xs font-semibold text-[var(--text-main)] truncate max-w-[260px]">
                 {ticket.title}
               </span>
             </div>
             {ticket.vehicleId && (
-              <span className="text-[11px] text-slate-400 mt-0.5 block">
-                Vehicle: <span className="font-mono text-slate-300"><VehicleRef id={ticket.vehicleId} /></span>
+              <span className="text-[11px] text-[var(--text-muted)] mt-0.5 block">
+                Vehicle: <span className="font-mono text-[var(--text-main)]"><VehicleRef id={ticket.vehicleId} /></span>
               </span>
             )}
           </div>
           <div className="text-right shrink-0">
-            <span className="text-[10px] text-slate-400 block mb-0.5">Current Dept:</span>
+            <span className="text-[10px] text-[var(--text-muted)] block mb-0.5">Current Dept:</span>
             <span
               className={`text-[10px] px-2 py-0.5 rounded-full border font-semibold ${
                 badgeFor(currentDept).bg
@@ -207,7 +207,7 @@ export function ForwardTicketModal({
         {/* Form */}
         <form onSubmit={handleSubmit} className="p-5 space-y-4 flex-1">
           {error && (
-            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
+            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{error}</span>
             </div>
@@ -216,24 +216,24 @@ export function ForwardTicketModal({
           {/* Department Selection */}
           <div>
             <div className="flex items-center justify-between mb-2">
-              <label className="block text-xs font-semibold text-slate-300">
-                Target Department <span className="text-rose-400">*</span>
+              <label className="block text-xs font-semibold text-[var(--text-main)]">
+                Target Department <span className="text-rose-500">*</span>
               </label>
               <Link
                 href="/admin/departments"
-                className="text-[11px] font-medium text-violet-400 hover:underline"
+                className="text-[11px] font-medium text-violet-600 dark:text-violet-400 hover:underline"
               >
                 Manage departments
               </Link>
             </div>
             {departments.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-white/15 bg-slate-800/40 p-4 text-xs text-slate-300">
+              <div className="rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-main)] p-4 text-xs text-[var(--text-muted)]">
                 No departments configured for this tenant yet. Add your company departments under{' '}
-                <Link href="/admin/departments" className="text-violet-400 underline font-semibold">
+                <Link href="/admin/departments" className="text-violet-600 dark:text-violet-400 underline font-semibold">
                   Admin › Departments
                 </Link>{' '}
                 or{' '}
-                <Link href="/admin/hierarchy" className="text-violet-400 underline font-semibold">
+                <Link href="/admin/hierarchy" className="text-violet-600 dark:text-violet-400 underline font-semibold">
                   Admin › Region, Department &amp; Section
                 </Link>
                 .
@@ -253,8 +253,8 @@ export function ForwardTicketModal({
                     onClick={() => setSelectedDept(dept.key)}
                     className={`text-left p-3 rounded-xl border transition-all flex flex-col justify-between ${
                       isSelected
-                        ? 'bg-violet-600/15 border-violet-500/60 ring-1 ring-violet-500/40'
-                        : 'bg-slate-800/40 border-white/5 hover:border-white/15 hover:bg-slate-800/80'
+                        ? 'bg-violet-500/10 border-violet-500/60 ring-1 ring-violet-500/40'
+                        : 'bg-[var(--bg-main)] border-[var(--border-subtle)] hover:border-violet-400/50 hover:bg-[var(--bg-surface-hover)]'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2 mb-1.5">
@@ -264,21 +264,21 @@ export function ForwardTicketModal({
                         >
                           <Icon className="w-3.5 h-3.5" />
                         </div>
-                        <span className="text-xs font-bold text-white leading-tight">
+                        <span className="text-xs font-bold text-[var(--text-main)] leading-tight">
                           {dept.label}
                         </span>
                       </div>
                       {isCurrent && (
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-slate-700 text-slate-400">
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-muted)]">
                           Current
                         </span>
                       )}
                     </div>
-                    <p className="text-[10px] text-slate-400 line-clamp-2 leading-relaxed">
+                    <p className="text-[10px] text-[var(--text-muted)] line-clamp-2 leading-relaxed">
                       {dept.description}
                     </p>
                     {dept.key === 'WORKSHOP_MAINTENANCE' && (
-                      <span className="mt-2 text-[9px] font-medium text-amber-400 flex items-center gap-1">
+                      <span className="mt-2 text-[9px] font-medium text-amber-700 dark:text-amber-400 flex items-center gap-1">
                         <CheckCircle2 className="w-2.5 h-2.5" /> Auto-creates Work Order
                       </span>
                     )}
@@ -292,13 +292,13 @@ export function ForwardTicketModal({
           {/* Priority & Assignee Grid */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+              <label className="block text-xs font-semibold text-[var(--text-main)] mb-1.5">
                 Priority
               </label>
               <select
                 value={priority}
                 onChange={(e) => setPriority(e.target.value as TicketPriority)}
-                className="w-full bg-slate-800/60 border border-white/10 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-violet-500"
+                className="w-full bg-[var(--bg-main)] border border-[var(--border-subtle)] rounded-xl px-3 py-2 text-xs text-[var(--text-main)] focus:outline-none focus:border-violet-500"
               >
                 <option value="Low">Low</option>
                 <option value="Medium">Medium</option>
@@ -308,7 +308,7 @@ export function ForwardTicketModal({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+              <label className="block text-xs font-semibold text-[var(--text-main)] mb-1.5">
                 Assignee Email / Officer (Optional)
               </label>
               <input
@@ -316,14 +316,14 @@ export function ForwardTicketModal({
                 placeholder="e.g. workshop.supervisor@fleet360.io"
                 value={assignee}
                 onChange={(e) => setAssignee(e.target.value)}
-                className="w-full bg-slate-800/60 border border-white/10 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-violet-500"
+                className="w-full bg-[var(--bg-main)] border border-[var(--border-subtle)] rounded-xl px-3 py-2 text-xs text-[var(--text-main)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-violet-500"
               />
             </div>
           </div>
 
           {/* Forward Notes */}
           <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+            <label className="block text-xs font-semibold text-[var(--text-main)] mb-1.5">
               Forwarding Notes & Handover Instructions
             </label>
             <textarea
@@ -331,17 +331,17 @@ export function ForwardTicketModal({
               placeholder="Add operational notes, urgency rationale, or specific instructions for the target department..."
               value={forwardNotes}
               onChange={(e) => setForwardNotes(e.target.value)}
-              className="w-full bg-slate-800/60 border border-white/10 rounded-xl p-3 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-violet-500"
+              className="w-full bg-[var(--bg-main)] border border-[var(--border-subtle)] rounded-xl p-3 text-xs text-[var(--text-main)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-violet-500"
             />
           </div>
 
           {/* Actions */}
-          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-white/10">
+          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[var(--border-subtle)]">
             <button
               type="button"
               onClick={onClose}
               disabled={loading}
-              className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-300 hover:text-white hover:bg-white/5 transition-colors disabled:opacity-50"
+              className="px-4 py-2 rounded-xl text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-surface-hover)] transition-colors disabled:opacity-50"
             >
               Cancel
             </button>
