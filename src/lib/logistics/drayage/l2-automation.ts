@@ -925,6 +925,41 @@ export async function updateDrayageReturnTerminal(
 const MAX_ETC_AHEAD_MS = 48 * 3_600_000;
 const RAMP_REASSIGN_STATUSES = new Set(['MT_REASSIGN TO YARD', 'FCL_REASSIGN TO YARD', 'MT_REASSIGN_TO_YARD', 'FCL_REASSIGN_TO_YARD']);
 
+/** The truck the ETC worker took off a ramp job when it moved it to Reassign to Yard. */
+export type FreedEtcTruck = {
+  vehicleId: string;
+  vehiclePlate: string | null;
+  driverId: string | null;
+  driverName: string | null;
+};
+
+const FREED_TRUCK_TAG = /\[freed-truck:([^|\]]*)\|([^|\]]*)\|([^|\]]*)\|([^\]]*)\]/;
+
+/** Note text recording the freed truck, so an ETC extension can put it back. */
+export function formatFreedEtcTruckNote(truck: {
+  vehicleId?: unknown;
+  vehiclePlate?: unknown;
+  driverId?: unknown;
+  driverName?: unknown;
+}): string {
+  const clean = (v: unknown) => String(v ?? '').replace(/[|\]]/g, ' ').trim();
+  const vehicleId = clean(truck.vehicleId);
+  if (!vehicleId) return '';
+  const label = [clean(truck.vehiclePlate) || vehicleId, clean(truck.driverName)].filter(Boolean).join(' / ');
+  return `Truck freed: ${label} [freed-truck:${vehicleId}|${clean(truck.vehiclePlate)}|${clean(truck.driverId)}|${clean(truck.driverName)}]`;
+}
+
+export function parseFreedEtcTruck(notes?: string | null): FreedEtcTruck | null {
+  const m = FREED_TRUCK_TAG.exec(String(notes || ''));
+  if (!m || !m[1].trim()) return null;
+  return {
+    vehicleId: m[1].trim(),
+    vehiclePlate: m[2].trim() || null,
+    driverId: m[3].trim() || null,
+    driverName: m[4].trim() || null,
+  };
+}
+
 /** Can dispatch see / change the offloading ETC of this job? (L1 still at the customer, not completed.) */
 export function canEditDrayageEtc(job: {
   jobPhase?: string | null;
@@ -941,8 +976,9 @@ export function canEditDrayageEtc(job: {
 /**
  * Extend (or set) the offloading ETC. With minutesToAdd the time is added to the current ETC, or to now when
  * the ETC has already passed. With newEtcTime the ETC is set to that exact time (must be in the future).
- * If the ETC had already moved a detached ramp job to MT/FCL Reassign to Yard and no truck has been assigned
- * yet, the job goes back to its detached-at-ramp status so the new ETC counts again.
+ * If the ETC had already moved a ramp job to MT/FCL Reassign to Yard and no truck has been assigned to the shunt
+ * yet, the job goes back to where it was at the ramp (detached, or Placed @ Ramp) so the new ETC counts again.
+ * A coupled job also gets back the truck the ETC worker freed, when the worker recorded it and the truck is free.
  */
 export async function extendDrayageJobEtcTime(
   db: DrayageDbClient,
@@ -999,21 +1035,56 @@ export async function extendDrayageJobEtcTime(
   if (newEtcMs - nowMs > MAX_ETC_AHEAD_MS) throw new Error('The new ETC can be at most 48 hours from now.');
   const newEtc = new Date(newEtcMs).toISOString();
 
-  // Undo the automatic Reassign to Yard when the truck already left (detached) and nobody was assigned yet
+  // Undo the automatic Reassign to Yard when nobody was assigned to the shunt yet: extending the ETC means
+  // the container is still being offloaded, so it goes back to where it was placed and the new ETC counts again.
   let revertedTo: string | null = null;
-  if (RAMP_REASSIGN_STATUSES.has(statusUpper) && Boolean(job.trailer_detached) && !job.assigned_vehicle_id) {
-    const lastDetach = await db
-      .$queryRawUnsafe<Array<{ status: string }>>(
-        `SELECT status FROM logistics_drayage_status_logs
-          WHERE job_id = $1 AND tenant_id = $2
-            AND status IN ('TRAILER_DETACHED', 'REASSIGN_TRAILER_DETACHED', 'CONTAINER_DETACHED')
-          ORDER BY created_at DESC
-          LIMIT 1`,
-        args.jobId,
-        args.tenantId,
-      )
-      .catch(() => []);
-    revertedTo = String(lastDetach[0]?.status || 'TRAILER_DETACHED').toUpperCase();
+  let restoredTruck: FreedEtcTruck | null = null;
+  if (RAMP_REASSIGN_STATUSES.has(statusUpper) && !job.assigned_vehicle_id) {
+    if (Boolean(job.trailer_detached)) {
+      const lastDetach = await db
+        .$queryRawUnsafe<Array<{ status: string }>>(
+          `SELECT status FROM logistics_drayage_status_logs
+            WHERE job_id = $1 AND tenant_id = $2
+              AND status IN ('TRAILER_DETACHED', 'REASSIGN_TRAILER_DETACHED', 'CONTAINER_DETACHED')
+            ORDER BY created_at DESC
+            LIMIT 1`,
+          args.jobId,
+          args.tenantId,
+        )
+        .catch(() => []);
+      revertedTo = String(lastDetach[0]?.status || 'TRAILER_DETACHED').toUpperCase();
+    } else {
+      // Still coupled at the ramp: back to the last ramp placement, with the truck the ETC worker freed
+      const lastLogs = await db
+        .$queryRawUnsafe<Array<{ status: string; notes: string | null }>>(
+          `SELECT status, notes FROM logistics_drayage_status_logs
+            WHERE job_id = $1 AND tenant_id = $2
+              AND (UPPER(status) IN ('PLACED_AT_RAMP', 'REASSIGN_PLACED_AT_RAMP') OR UPPER(status) LIKE '%REASSIGN%TO%YARD')
+            ORDER BY created_at DESC
+            LIMIT 10`,
+          args.jobId,
+          args.tenantId,
+        )
+        .catch(() => []);
+      const placement = lastLogs.find((l) => ['PLACED_AT_RAMP', 'REASSIGN_PLACED_AT_RAMP'].includes(String(l.status).toUpperCase()));
+      revertedTo = String(placement?.status || 'PLACED_AT_RAMP').toUpperCase();
+      const reassignLog = lastLogs.find((l) => RAMP_REASSIGN_STATUSES.has(String(l.status).toUpperCase()));
+      const freed = parseFreedEtcTruck(reassignLog?.notes);
+      if (freed) {
+        const busy = await db
+          .$queryRawUnsafe<Array<{ job_code: string }>>(
+            `SELECT job_code FROM logistics_drayage_jobs
+              WHERE tenant_id = $1 AND id <> $2 AND assigned_vehicle_id = $3
+                AND UPPER(status) NOT IN ('COMPLETED', 'CANCELLED', 'REJECTED', 'STREET_TURNED')
+              LIMIT 1`,
+            args.tenantId,
+            args.jobId,
+            freed.vehicleId,
+          )
+          .catch(() => [{ job_code: 'unknown' }]);
+        if (busy.length === 0) restoredTruck = freed;
+      }
+    }
   }
 
   await db.$executeRawUnsafe(
@@ -1022,12 +1093,20 @@ export async function extendDrayageJobEtcTime(
             etc_alert_status = 'NEW',
             status = COALESCE($4, status),
             placement_location = CASE WHEN $4::text IS NOT NULL THEN 'RAMP' ELSE placement_location END,
+            assigned_vehicle_id = COALESCE($5, assigned_vehicle_id),
+            assigned_vehicle_plate = COALESCE($6, assigned_vehicle_plate),
+            assigned_driver_id = COALESCE($7, assigned_driver_id),
+            assigned_driver_name = COALESCE($8, assigned_driver_name),
             updated_at = NOW()
       WHERE id = $1 AND tenant_id = $2`,
     args.jobId,
     args.tenantId,
     newEtc,
     revertedTo,
+    restoredTruck?.vehicleId ?? null,
+    restoredTruck?.vehiclePlate ?? null,
+    restoredTruck?.driverId ?? null,
+    restoredTruck?.driverName ?? null,
   );
 
   const fmt = (iso: string) =>
@@ -1045,6 +1124,7 @@ export async function extendDrayageJobEtcTime(
   const notes = [
     `Offloading ETC ${change}: ${oldEtcIso ? fmt(oldEtcIso) : 'none'} → ${fmt(newEtc)} (Dubai)`,
     revertedTo ? `${status} undone; back to ${revertedTo.replace(/_/g, ' ')} at the ramp` : '',
+    restoredTruck ? `Truck ${restoredTruck.vehiclePlate || restoredTruck.vehicleId}${restoredTruck.driverName ? ` / ${restoredTruck.driverName}` : ''} put back on the job` : '',
     args.reason?.trim() ? `Reason: ${args.reason.trim()}` : '',
   ]
     .filter(Boolean)
@@ -1060,7 +1140,7 @@ export async function extendDrayageJobEtcTime(
     args.actor || 'Dispatch Console',
   );
 
-  return { ok: true, etcTime: newEtc, previousEtcTime: oldEtcIso, status: revertedTo ?? status, revertedTo };
+  return { ok: true, etcTime: newEtc, previousEtcTime: oldEtcIso, status: revertedTo ?? status, revertedTo, restoredTruck };
 }
 
 export async function checkAndAutoActivateExpiredEtcJobs(
@@ -1112,6 +1192,10 @@ export async function checkAndAutoActivateExpiredEtcJobs(
       trailer_detached: boolean;
       etc_time: Date | null;
       remain_coupled?: boolean | null;
+      assigned_vehicle_id?: string | null;
+      assigned_vehicle_plate?: string | null;
+      assigned_driver_id?: string | null;
+      assigned_driver_name?: string | null;
     }>
   >(
     // SELECT * so remain_coupled is read when the column exists (and simply absent before the migration)
@@ -1199,7 +1283,17 @@ export async function checkAndAutoActivateExpiredEtcJobs(
             String(job.id),
             String(job.job_code),
             nextStatus,
-            `Auto-Trigger: First ETC Alert (${nextAlertStatus}) - Transitioned to ${nextStatus}`,
+            [
+              `Auto-Trigger: First ETC Alert (${nextAlertStatus}) - Transitioned to ${nextStatus}`,
+              formatFreedEtcTruckNote({
+                vehicleId: job.assigned_vehicle_id,
+                vehiclePlate: job.assigned_vehicle_plate,
+                driverId: job.assigned_driver_id,
+                driverName: job.assigned_driver_name,
+              }),
+            ]
+              .filter(Boolean)
+              .join(' · '),
           ).catch(() => {});
           reassigned.push({
             jobId: String(job.id),
