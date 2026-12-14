@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback, useEffect, useRef } from 'react';
+import { useState, useCallback, useEffect, useRef, type CSSProperties } from 'react';
 import PasswordInput from '@/components/ui/PasswordInput';
 import { Sparkles, Upload, FileText, Loader2, CheckCircle2, AlertTriangle, CreditCard } from 'lucide-react';
 import EditionSelectionStep from '@/components/onboarding/EditionSelectionStep';
@@ -10,6 +10,9 @@ import StripeBillingStep, { type StripeAvailability } from '@/components/onboard
 import {
   ONBOARDING_EDITION_BY_ID,
   defaultCurrencyForCountry,
+  isFreeEmailDomain,
+  isValidCompanyDomain,
+  normalizeCompanyDomain,
   type BillingCurrency,
   type OnboardingCustomerInviteRow,
   type OnboardingDepartmentRow,
@@ -18,6 +21,17 @@ import {
   type OnboardingSiteRow,
   type OnboardingStaffInviteRow,
 } from '@/lib/onboarding/templates';
+
+// Scope dark input tokens to the dark-themed /onboarding shell so globals.css
+// light-mode --input-bg/#ffffff overrides don't wash out inputs inside the wizard.
+const ONBOARDING_DARK_TOKENS = {
+  '--input-bg': '#1e293b',
+  '--input-text': '#f8fafc',
+  '--input-border': 'rgba(255, 255, 255, 0.14)',
+  '--bg-surface': '#0f172a',
+  '--text-main': '#f8fafc',
+  '--text-faint': '#64748b',
+} as CSSProperties;
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -316,14 +330,22 @@ export default function OnboardingPage() {
 
   // Combined: init domain verification then immediately send OTP
   const sendOtpWithDomainInit = async () => {
-    const domain = domainInput.trim().toLowerCase().replace(/^www\./, '');
+    const domain = normalizeCompanyDomain(domainInput);
     if (!domain) { setDomainInitError('Please enter your company domain'); return; }
-    const domainPattern = /^[a-zA-Z0-9][a-zA-Z0-9-]{0,61}[a-zA-Z0-9]?\.[a-zA-Z]{2,}$/;
-    if (!domainPattern.test(domain)) {
+    if (!isValidCompanyDomain(domain)) {
       setDomainInitError('Please enter a valid domain (e.g. acmetransport.com)');
       return;
     }
+    if (isFreeEmailDomain(domain)) {
+      setDomainInitError('Please use your company domain rather than a personal or free email provider (e.g. gmail.com, yahoo.com).');
+      return;
+    }
     if (!otpEmail.trim()) { setOtpError('Please enter your work email'); return; }
+    const emailDomain = normalizeCompanyDomain(otpEmail.split('@')[1] ?? '');
+    if (isFreeEmailDomain(emailDomain)) {
+      setOtpError('Please use a work email at your company domain rather than a personal or free email provider.');
+      return;
+    }
 
     setDomainInitializing(true);
     setOtpSending(true);
@@ -760,9 +782,12 @@ export default function OnboardingPage() {
   ];
 
   return (
-    <div className="min-h-screen bg-[#0c1a3e] text-white flex flex-col">
+    <div
+      style={ONBOARDING_DARK_TOKENS}
+      className="min-h-screen bg-[#0c1a3e] text-white flex flex-col"
+    >
       {/* Header */}
-      <div className="border-b border-white/10 px-6 py-4 flex items-center justify-between">
+      <div className="border-b border-white/10 px-4 sm:px-6 py-4 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <div className="w-8 h-8 bg-blue-600 rounded-lg flex items-center justify-center text-sm font-bold">F3</div>
           <span className="font-semibold text-white">Fleet360</span>
@@ -770,16 +795,55 @@ export default function OnboardingPage() {
             15-Min Self-Service Setup
           </span>
         </div>
-        <span className="text-slate-400 text-sm">Create your organisation</span>
+        <span className="text-slate-400 text-xs sm:text-sm">Create your organisation</span>
       </div>
 
-      <div className="flex-1 flex flex-col items-center justify-center p-6">
+      <div className="flex-1 flex flex-col items-center justify-center p-4 sm:p-6">
         <div className="w-full max-w-4xl">
 
-          {/* Progress indicator */}
-          <div className="flex items-center justify-center gap-1.5 sm:gap-2 mb-5 overflow-x-auto pb-1">
+          {/* Mobile compact stepper (<640px) — prevents edge clipping */}
+          <div className="sm:hidden mb-5 space-y-2.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-white">
+                Step {step + 1} of {STEP_LABELS.length}:{' '}
+                <span className="text-blue-300">{STEP_LABELS[step]}</span>
+              </span>
+              <span className="text-slate-400 font-mono">
+                {Math.round(((step + 1) / STEP_LABELS.length) * 100)}%
+              </span>
+            </div>
+            <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-blue-500 rounded-full transition-all duration-300"
+                style={{ width: `${((step + 1) / STEP_LABELS.length) * 100}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-1 pt-0.5">
+              {[0, 1, 2, 3, 4, 5, 6].map(s => (
+                <button
+                  key={s}
+                  type="button"
+                  disabled={s > step}
+                  onClick={() => s < step && setStep(s)}
+                  aria-label={STEP_LABELS[s]}
+                  className={`h-7 flex-1 rounded-md text-[11px] font-semibold transition-all ${
+                    s === step
+                      ? 'bg-blue-600 text-white ring-1 ring-blue-400/50'
+                      : s < step
+                      ? 'bg-emerald-600/80 text-white hover:bg-emerald-500 cursor-pointer'
+                      : 'bg-slate-800/90 text-slate-500 cursor-default'
+                  }`}
+                >
+                  {s < step ? '✓' : s + 1}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Desktop 7-step progress indicator (>=640px) */}
+          <div className="hidden sm:flex items-center justify-center gap-2 mb-5">
             {[0, 1, 2, 3, 4, 5, 6].map(s => (
-              <div key={s} className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <div key={s} className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   disabled={s > step}
@@ -795,14 +859,14 @@ export default function OnboardingPage() {
                   {s < step ? '✓' : s === 0 ? '🔒' : s}
                 </button>
                 {s < 6 && (
-                  <div className={`w-6 sm:w-10 h-px transition-colors ${s < step ? 'bg-green-600' : 'bg-slate-700'}`} />
+                  <div className={`w-10 h-px transition-colors ${s < step ? 'bg-green-600' : 'bg-slate-700'}`} />
                 )}
               </div>
             ))}
           </div>
 
-          {/* Step labels */}
-          <div className="grid grid-cols-7 text-center text-[11px] text-slate-500 mb-7 gap-1">
+          {/* Desktop step labels (>=640px) */}
+          <div className="hidden sm:grid grid-cols-7 text-center text-[11px] text-slate-500 mb-7 gap-1">
             {STEP_LABELS.map((label, i) => (
               <span key={i} className={i === step ? 'text-white font-semibold' : i < step ? 'text-emerald-400' : ''}>
                 {label}
@@ -811,7 +875,7 @@ export default function OnboardingPage() {
           </div>
 
           {/* Card */}
-          <div className="bg-slate-900 border border-white/10 rounded-2xl p-8">
+          <div className="bg-slate-900 border border-white/10 rounded-2xl p-5 sm:p-8">
             {error && (
               <div className="mb-6 p-4 bg-red-950 border border-red-500/30 rounded-xl text-red-300 text-sm">
                 {error}

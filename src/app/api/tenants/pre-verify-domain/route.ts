@@ -34,6 +34,11 @@ import { prisma } from '@/lib/prisma';
 import crypto from 'crypto';
 import { NO_TENANT, sendTemplatedEmail } from '@/lib/email-templates';
 import { autofillCompanyDocument } from '@/lib/tenant-attachments-autofill';
+import {
+  isFreeEmailDomain,
+  isValidCompanyDomain,
+  normalizeCompanyDomain,
+} from '@/lib/onboarding/templates';
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -114,9 +119,15 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'Verification session expired. Please start again.' }, { status: 410 });
       }
 
-      // Email domain must match the registered domain
-      const emailDomain = email.split('@')[1]?.toLowerCase() ?? '';
-      const domainClean = rec.domain.replace(/^www\./, '').toLowerCase();
+      // Email domain must match the registered domain and cannot be a free consumer provider
+      const emailDomain = normalizeCompanyDomain(email.split('@')[1] ?? '');
+      const domainClean = normalizeCompanyDomain(rec.domain);
+      if (isFreeEmailDomain(domainClean) || isFreeEmailDomain(emailDomain)) {
+        return NextResponse.json(
+          { error: 'Please use your company domain rather than a personal or free email provider (e.g. gmail.com, yahoo.com).' },
+          { status: 400 },
+        );
+      }
       if (emailDomain !== domainClean) {
         return NextResponse.json(
           { error: `Email must be at your company domain (@${domainClean})` },
@@ -212,10 +223,15 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'domain is required' }, { status: 400 });
     }
 
-    const domainClean  = domain.replace(/^www\./, '').toLowerCase().trim();
-    const domainPattern = /^[a-zA-Z0-9][a-zA-Z0-9-]{0,61}[a-zA-Z0-9]?\.[a-zA-Z]{2,}$/;
-    if (!domainPattern.test(domainClean)) {
+    const domainClean = normalizeCompanyDomain(domain);
+    if (!isValidCompanyDomain(domainClean)) {
       return NextResponse.json({ error: 'Invalid domain format (e.g. acmetransport.com)' }, { status: 400 });
+    }
+    if (isFreeEmailDomain(domainClean)) {
+      return NextResponse.json(
+        { error: 'Please use your company domain rather than a personal or free email provider (e.g. gmail.com, yahoo.com).' },
+        { status: 400 },
+      );
     }
 
     // Clean up expired records for this domain

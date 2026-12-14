@@ -5,6 +5,9 @@ import {
   ONBOARDING_EDITION_TEMPLATES,
   defaultCurrencyForCountry,
   formatPlanPrice,
+  isFreeEmailDomain,
+  isValidCompanyDomain,
+  normalizeCompanyDomain,
   parseCsvRows,
   parseDepartmentsCsv,
   parseSitesCsv,
@@ -41,6 +44,7 @@ vi.mock('@/lib/onboarding/bootstrap-workspace', () => ({
 }));
 
 import { POST as setupPost } from '@/app/api/onboarding/setup/route';
+import { POST as preVerifyDomainPost } from '@/app/api/tenants/pre-verify-domain/route';
 
 describe('Self-Service Onboarding — Edition Templates & Dual-Currency Pricing', () => {
   it('defines all 4 edition templates with valid live modules and normalizable module lists', () => {
@@ -213,5 +217,35 @@ describe('POST /api/onboarding/setup — Auth, RBAC & Tenant Isolation', () => {
         actorEmail: 'admin@acme.ae',
       }),
     );
+  });
+});
+
+describe('Self-Service Onboarding — Company Domain & Free Email Provider Guard', () => {
+  it('validates corporate domains including multi-part ccTLDs and rejects free providers', () => {
+    expect(normalizeCompanyDomain('https://www.EXLSolutions.co.ae/login')).toBe('exlsolutions.co.ae');
+    expect(isValidCompanyDomain('exlsolutions.ae')).toBe(true);
+    expect(isValidCompanyDomain('logistics.co.ae')).toBe(true);
+    expect(isValidCompanyDomain('not-a-domain')).toBe(false);
+
+    expect(isFreeEmailDomain('gmail.com')).toBe(true);
+    expect(isFreeEmailDomain('yahoo.ae')).toBe(true);
+    expect(isFreeEmailDomain('mail.outlook.com')).toBe(true);
+    expect(isFreeEmailDomain('icloud.com')).toBe(true);
+    expect(isFreeEmailDomain('exlsolutions.ae')).toBe(false);
+    expect(isFreeEmailDomain('mygmailcompany.com')).toBe(false);
+  });
+
+  it('POST /api/tenants/pre-verify-domain rejects free consumer domains with HTTP 400', async () => {
+    for (const domain of ['gmail.com', 'yahoo.ae', 'outlook.com']) {
+      const req = new NextRequest('https://fleet360.test/api/tenants/pre-verify-domain', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ domain }),
+      });
+      const res = await preVerifyDomainPost(req);
+      const json = await res.json();
+      expect(res.status, `${domain} should be rejected`).toBe(400);
+      expect(String(json.error).toLowerCase()).toContain('company domain');
+    }
   });
 });
