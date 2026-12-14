@@ -610,3 +610,59 @@ export function sampleSitesCsvForEdition(editionId: OnboardingEditionId): string
   }
   return lines.join('\n');
 }
+
+// ── Company Domain & Free Email Provider Validation ──────────────────────────
+
+export const FREE_EMAIL_DOMAINS: ReadonlySet<string> = new Set([
+  'gmail.com',
+  'googlemail.com',
+  'yahoo.com',
+  'yahoo.co.uk',
+  'yahoo.ae',
+  'yahoo.in',
+  'ymail.com',
+  'rocketmail.com',
+  'hotmail.com',
+  'hotmail.co.uk',
+  'outlook.com',
+  'live.com',
+  'msn.com',
+  'icloud.com',
+  'me.com',
+  'mac.com',
+  'aol.com',
+  'proton.me',
+  'protonmail.com',
+  'pm.me',
+  'zoho.com',
+  'gmx.com',
+  'gmx.net',
+  'mail.com',
+  'yandex.com',
+  'yandex.ru',
+  'tutanota.com',
+  'tuta.io',
+  'fastmail.com',
+  'hey.com',
+]);
+
+const COMPANY_DOMAIN_RE = /^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/;
+
+export function normalizeCompanyDomain(raw: string): string {
+  return raw.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0];
+}
+
+export function isValidCompanyDomain(raw: string): boolean {
+  const domain = normalizeCompanyDomain(raw);
+  return domain.length > 0 && domain.length <= 253 && COMPANY_DOMAIN_RE.test(domain);
+}
+
+export function isFreeEmailDomain(raw: string): boolean {
+  const domain = normalizeCompanyDomain(raw);
+  if (!domain) return false;
+  if (FREE_EMAIL_DOMAINS.has(domain)) return true;
+  for (const free of FREE_EMAIL_DOMAINS) {
+    if (domain.endsWith(`.${free}`)) return true;
+  }
+  return false;
+}
