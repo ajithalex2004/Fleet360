@@ -14,7 +14,6 @@ export const dynamic = 'force-dynamic';
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { withTenantRls } from '@/lib/rls';
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 import { getStripe, getOrCreateCustomer, getPriceId, isStripeConfigured } from '@/lib/billing';
 import { getPublicOrigin } from '@/lib/public-origin';
@@ -39,11 +38,23 @@ async function handlePOST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: 'Only tenant admins can manage billing.' }, { status: 403 });
   }
 
-  let body: { plan?: string; currency?: string };
-  try { body = await req.json(); } catch { return NextResponse.json({ ok: false, error: 'Invalid JSON' }, { status: 400 }); }
+  let body: {
+    plan?: string;
+    currency?: string;
+    editionId?: string;
+    successPath?: string;
+    cancelPath?: string;
+  };
+  try {
+    const raw = await req.json();
+    body = (raw && typeof raw === 'object' ? stripTenantOwnershipFields(raw as Record<string, unknown>) : {}) as typeof body;
+  } catch {
+    return NextResponse.json({ ok: false, error: 'Invalid JSON' }, { status: 400 });
+  }
 
   const plan     = String(body.plan ?? '').toUpperCase();
   const currency = (String(body.currency ?? 'usd').toLowerCase() === 'aed' ? 'aed' : 'usd') as 'usd' | 'aed';
+  const editionId = typeof body.editionId === 'string' ? body.editionId.trim().slice(0, 64) : '';
   if (plan !== 'STANDARD' && plan !== 'PROFESSIONAL' && plan !== 'ENTERPRISE') {
     return NextResponse.json({ ok: false, error: 'Invalid plan.' }, { status: 400 });
   }
@@ -56,25 +67,52 @@ async function handlePOST(req: NextRequest) {
     }, { status: 503 });
   }
 
+  // Only allow safe relative redirect paths starting with a single '/'
+  const safeRelative = (raw: unknown, fallback: string): string => {
+    if (typeof raw !== 'string') return fallback;
+    const trimmed = raw.trim();
+    if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) return fallback;
+    return trimmed;
+  };
+
   try {
     const customerId = await getOrCreateCustomer(tenantId);
     const stripe = getStripe();
 
     const baseUrl = getPublicOrigin(req);
+    const successPath = safeRelative(
+      body.successPath,
+      '/admin/subscription?upgrade=success&session_id={CHECKOUT_SESSION_ID}',
+    );
+    const cancelPath = safeRelative(
+      body.cancelPath,
+      '/admin/subscription/upgrade?canceled=1',
+    );
     const session = await stripe.checkout.sessions.create({
       mode: 'subscription',
       customer: customerId,
       line_items: [{ price: priceId, quantity: 1 }],
-      success_url: `${baseUrl}/admin/subscription?upgrade=success&session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url:  `${baseUrl}/admin/subscription/upgrade?canceled=1`,
+      success_url: `${baseUrl}${successPath}`,
+      cancel_url:  `${baseUrl}${cancelPath}`,
       automatic_tax: { enabled: true },
       tax_id_collection: { enabled: true },
       customer_update: { name: 'auto', address: 'auto' },
       allow_promotion_codes: true,
       subscription_data: {
-        metadata: { tenant_id: tenantId, plan },
+        metadata: {
+          tenant_id: tenantId,
+          plan,
+          currency,
+          ...(editionId ? { edition_id: editionId } : {}),
+        },
       },
-      metadata: { tenant_id: tenantId, plan, requested_by: userId },
+      metadata: {
+        tenant_id: tenantId,
+        plan,
+        currency,
+        requested_by: userId ?? '',
+        ...(editionId ? { edition_id: editionId } : {}),
+      },
     });
 
     void logAudit({

@@ -1,10 +1,23 @@
 'use client';
 
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { useRouter } from 'next/navigation';
 import PasswordInput from '@/components/ui/PasswordInput';
-import { MODULE_BY_KEY, type ModuleKey } from '@/lib/modules';
-import { Sparkles, Upload, FileText, Loader2, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { Sparkles, Upload, FileText, Loader2, CheckCircle2, AlertTriangle, CreditCard } from 'lucide-react';
+import EditionSelectionStep from '@/components/onboarding/EditionSelectionStep';
+import DepartmentsSitesCsvStep from '@/components/onboarding/DepartmentsSitesCsvStep';
+import InviteTeamCustomersStep from '@/components/onboarding/InviteTeamCustomersStep';
+import StripeBillingStep, { type StripeAvailability } from '@/components/onboarding/StripeBillingStep';
+import {
+  ONBOARDING_EDITION_BY_ID,
+  defaultCurrencyForCountry,
+  type BillingCurrency,
+  type OnboardingCustomerInviteRow,
+  type OnboardingDepartmentRow,
+  type OnboardingEditionId,
+  type OnboardingPlanCode,
+  type OnboardingSiteRow,
+  type OnboardingStaffInviteRow,
+} from '@/lib/onboarding/templates';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -15,6 +28,17 @@ interface OnboardingAttachmentPayload {
   base64: string;
   documentNumber?: string | null;
   expiryDate?: string | null;
+}
+
+interface SetupSummaryResponse {
+  departmentsCreated: number;
+  customersCreated: number;
+  sitesCreated: number;
+  staffInvited: number;
+  staffInviteLinks: Array<{ email: string; acceptUrl: string }>;
+  customersInvited: number;
+  customerInviteLinks: Array<{ email: string; customerName: string; acceptUrl: string }>;
+  warnings: string[];
 }
 
 interface FormData {
@@ -34,53 +58,21 @@ interface FormData {
   address: string;
   contactPhone: string;
   trn: string;
-  plan: 'TRIAL' | 'STANDARD' | 'PROFESSIONAL' | 'ENTERPRISE';
+  plan: OnboardingPlanCode;
   // Step 2 — Admin account
   adminFirstName: string;
   adminLastName: string;
   contactEmail: string;
   adminPassword: string;
   confirmPassword: string;
-  // Step 3 — Modules
+  // Step 3 — Edition & Modules
+  editionId: OnboardingEditionId;
   selectedModules: string[];
+  // Step 6 — Stripe Billing Currency
+  billingCurrency: BillingCurrency;
 }
 
-// ── Module definitions ────────────────────────────────────────────────────────
-
-const ONBOARDING_MODULE_KEYS = [
-  'fleet', 'rental', 'logistics', 'bus-ops', 'school-bus', 'incidents', 'finance', 'dispatch',
-] as const satisfies readonly ModuleKey[];
-
-const ONBOARDING_ICONS: Readonly<Record<(typeof ONBOARDING_MODULE_KEYS)[number], string>> = {
-  'fleet':       '🚗',
-  'rental':      '🔑',
-  'logistics':   '📦',
-  'bus-ops':     '👥',
-  'school-bus':  '🚌',
-  'incidents':   '🚑',
-  'finance':     '💰',
-  'dispatch':    '📍',
-};
-
-const ALL_MODULES = ONBOARDING_MODULE_KEYS.map(key => {
-  const m = MODULE_BY_KEY[key];
-  return {
-    id:          m.key,
-    icon:        ONBOARDING_ICONS[key],
-    name:        m.name,
-    description: m.description,
-  };
-});
-
-// ── Plan cards ────────────────────────────────────────────────────────────────
-interface UiPlan { id: string; label: string; price: string; desc: string; highlight: boolean }
-
-const FALLBACK_PLANS: readonly UiPlan[] = [
-  { id: 'TRIAL',        label: 'Trial',        price: 'Free',          desc: '60 req/min · 1 tenant',           highlight: false },
-  { id: 'STANDARD',     label: 'Standard',     price: 'AED 299/mo',   desc: '200 req/min · Up to 5 branches',  highlight: false },
-  { id: 'PROFESSIONAL', label: 'Professional', price: 'AED 799/mo',   desc: '500 req/min · Unlimited branches', highlight: true  },
-  { id: 'ENTERPRISE',   label: 'Enterprise',   price: 'AED 1,999/mo', desc: '1000 req/min · SLA + support',    highlight: false },
-] as const;
+const DEFAULT_EDITION_ID: OnboardingEditionId = 'edition-c-mobility';
 
 // ── Password strength ─────────────────────────────────────────────────────────
 
@@ -101,11 +93,10 @@ function getPasswordStrength(pw: string): { score: number; label: string; color:
 // ── Main component ────────────────────────────────────────────────────────────
 
 export default function OnboardingPage() {
-  const router = useRouter();
-
-  // step 0 = domain verification, steps 1-3 = company / admin / modules
+  // 0: Verify Domain · 1: Company + TRN · 2: Admin · 3: Edition (A/B/C) · 4: Depts & Sites CSV · 5: Invite Team/Customers · 6: Stripe AED/USD
   const [step, setStep] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [checkoutRedirecting, setCheckoutRedirecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
   const [provisionData, setProvisionData] = useState<{
@@ -113,6 +104,8 @@ export default function OnboardingPage() {
     verificationToken?: string;
     emailSent?: boolean;
     domainVerified?: boolean;
+    setupSummary?: SetupSummaryResponse | null;
+    checkoutFallbackNote?: string | null;
   } | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [verified, setVerified] = useState(false);
@@ -156,8 +149,19 @@ export default function OnboardingPage() {
     contactEmail:          '',
     adminPassword:         '',
     confirmPassword:       '',
-    selectedModules:       ALL_MODULES.map(m => m.id),
+    editionId:             DEFAULT_EDITION_ID,
+    selectedModules:       [...ONBOARDING_EDITION_BY_ID[DEFAULT_EDITION_ID].defaultModules],
+    billingCurrency:       'aed',
   });
+
+  // ── Steps 4 & 5 — Departments/Sites CSV & Staff/Customer Invites ─────────
+  const [departments, setDepartments] = useState<OnboardingDepartmentRow[]>([
+    ...ONBOARDING_EDITION_BY_ID[DEFAULT_EDITION_ID].starterDepartments,
+  ]);
+  const [departmentsCustomized, setDepartmentsCustomized] = useState(false);
+  const [sites, setSites] = useState<OnboardingSiteRow[]>([]);
+  const [staffInvites, setStaffInvites] = useState<OnboardingStaffInviteRow[]>([]);
+  const [customerInvites, setCustomerInvites] = useState<OnboardingCustomerInviteRow[]>([]);
 
   // ── Step 1 — Trade License & VAT Certificate AI Autofill State ───────────
   const tradeLicenseInputRef = useRef<HTMLInputElement | null>(null);
@@ -172,32 +176,41 @@ export default function OnboardingPage() {
 
   const [emailError, setEmailError] = useState<string | null>(null);
 
-  // ── Plan catalog (fetched from /api/platform/plans) ──────────────────────
-  const [plans, setPlans] = useState<UiPlan[]>([...FALLBACK_PLANS]);
+  // ── Stripe availability (fetched from /api/platform/plans) ───────────────
+  const [stripeAvailability, setStripeAvailability] = useState<StripeAvailability | null>(null);
   useEffect(() => {
     let cancelled = false;
     fetch('/api/platform/plans')
       .then(r => r.ok ? r.json() : null)
       .then(data => {
-        if (cancelled || !data?.plans) return;
-        const apiPlans: UiPlan[] = (data.plans as Array<{
-          code: string; name: string; priceLabel: string; description: string; highlight: boolean;
-        }>).map(p => ({
-          id:        p.code,
-          label:     p.name,
-          price:     p.priceLabel,
-          desc:      p.description,
-          highlight: p.highlight,
-        }));
-        if (apiPlans.length > 0) setPlans(apiPlans);
+        if (cancelled || !data) return;
+        if (data.stripe) setStripeAvailability(data.stripe as StripeAvailability);
       })
-      .catch(() => { /* keep fallback */ });
+      .catch(() => { /* keep defaults */ });
     return () => { cancelled = true; };
   }, []);
 
   const update = useCallback((field: keyof FormData, value: string | string[]) => {
-    setForm(prev => ({ ...prev, [field]: value }));
+    setForm(prev => {
+      const next = { ...prev, [field]: value } as FormData;
+      if (field === 'country' && typeof value === 'string') {
+        next.billingCurrency = defaultCurrencyForCountry(value);
+      }
+      return next;
+    });
   }, []);
+
+  const handleSelectEdition = useCallback((editionId: OnboardingEditionId) => {
+    const tpl = ONBOARDING_EDITION_BY_ID[editionId];
+    setForm(prev => ({
+      ...prev,
+      editionId,
+      selectedModules: [...tpl.defaultModules],
+    }));
+    if (!departmentsCustomized) {
+      setDepartments([...tpl.starterDepartments]);
+    }
+  }, [departmentsCustomized]);
 
   // ── Step 1 AI Document Upload & Autofill (Trade License & VAT Certificate) ──
 
@@ -301,42 +314,6 @@ export default function OnboardingPage() {
     }
   };
 
-  // ── Step 0: Initiate — register domain and show OTP email entry ──────────
-
-  const initDomainVerification = async () => {
-    const domain = domainInput.trim().toLowerCase().replace(/^www\./, '');
-    if (!domain) { setDomainInitError('Please enter your company domain'); return; }
-    const domainPattern = /^[a-zA-Z0-9][a-zA-Z0-9-]{0,61}[a-zA-Z0-9]?\.[a-zA-Z]{2,}$/;
-    if (!domainPattern.test(domain)) {
-      setDomainInitError('Please enter a valid domain (e.g. acmetransport.com)');
-      return;
-    }
-
-    setDomainInitializing(true);
-    setDomainInitError(null);
-    try {
-      const res = await fetch('/api/tenants/pre-verify-domain', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ domain }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setDomainInitError(data.error ?? 'Failed to start verification');
-        return;
-      }
-      setPreVerifyId(data.id);
-      if (data.verified) {
-        setPreVerified(true);
-        update('domain', domain);
-      }
-    } catch {
-      setDomainInitError('Network error. Please try again.');
-    } finally {
-      setDomainInitializing(false);
-    }
-  };
-
   // Combined: init domain verification then immediately send OTP
   const sendOtpWithDomainInit = async () => {
     const domain = domainInput.trim().toLowerCase().replace(/^www\./, '');
@@ -394,26 +371,6 @@ export default function OnboardingPage() {
     }
   };
 
-  const sendOtp = async () => {
-    if (!preVerifyId || !otpEmail) return;
-    setOtpSending(true);
-    setOtpError(null);
-    try {
-      const res = await fetch('/api/tenants/pre-verify-domain?action=send-otp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: preVerifyId, email: otpEmail }),
-      });
-      const data = await res.json();
-      if (!res.ok) { setOtpError(data.error ?? 'Failed to send OTP'); return; }
-      setOtpSent(true);
-    } catch {
-      setOtpError('Network error sending OTP');
-    } finally {
-      setOtpSending(false);
-    }
-  };
-
   const verifyOtp = async () => {
     if (!preVerifyId || !otpCode) return;
     setOtpVerifying(true);
@@ -466,6 +423,8 @@ export default function OnboardingPage() {
 
   // ── Navigation ────────────────────────────────────────────────────────────
 
+  const TOTAL_STEPS = 7; // 0..6
+
   const goNext = () => {
     setError(null);
     if (step === 1) {
@@ -476,32 +435,12 @@ export default function OnboardingPage() {
       const err = validateStep2();
       if (err) { setError(err); return; }
     }
-    setStep(s => s + 1);
+    setStep(s => Math.min(TOTAL_STEPS - 1, s + 1));
   };
 
   const goBack = () => {
     setError(null);
-    setStep(s => s - 1);
-  };
-
-  // ── Module toggle ─────────────────────────────────────────────────────────
-
-  const toggleModule = (id: string) => {
-    setForm(prev => ({
-      ...prev,
-      selectedModules: prev.selectedModules.includes(id)
-        ? prev.selectedModules.filter(m => m !== id)
-        : [...prev.selectedModules, id],
-    }));
-  };
-
-  const toggleAll = () => {
-    setForm(prev => ({
-      ...prev,
-      selectedModules: prev.selectedModules.length === ALL_MODULES.length
-        ? []
-        : ALL_MODULES.map(m => m.id),
-    }));
+    setStep(s => Math.max(0, s - 1));
   };
 
   // ── Email blur validation ─────────────────────────────────────────────────
@@ -517,12 +456,14 @@ export default function OnboardingPage() {
     }
   };
 
-  // ── Submit ────────────────────────────────────────────────────────────────
+  // ── Submit (Provision + Optional Stripe AED/USD Checkout) ─────────────────
 
   const handleSubmit = async () => {
     setError(null);
-    const err = validateStep2();
-    if (err) { setError(err); return; }
+    const err1 = validateStep1();
+    if (err1) { setError(err1); setStep(1); return; }
+    const err2 = validateStep2();
+    if (err2) { setError(err2); setStep(2); return; }
 
     setLoading(true);
     try {
@@ -551,7 +492,13 @@ export default function OnboardingPage() {
           postalZone:            form.postalZone || undefined,
           address:               form.address || undefined,
           plan:                  form.plan,
+          editionId:             form.editionId,
+          billingCurrency:       form.billingCurrency,
           selectedModules:       form.selectedModules,
+          departments:           departments.length > 0 ? departments : undefined,
+          sites:                 sites.length > 0 ? sites : undefined,
+          staffInvites:          staffInvites.length > 0 ? staffInvites : undefined,
+          customerInvites:       customerInvites.length > 0 ? customerInvites : undefined,
           adminFirstName:        form.adminFirstName,
           adminLastName:         form.adminLastName,
           adminPassword:         form.adminPassword,
@@ -569,15 +516,56 @@ export default function OnboardingPage() {
         return;
       }
 
+      // If user chose a paid plan and Stripe is configured for this currency, launch Stripe Checkout right away!
+      let checkoutFallbackNote: string | null = null;
+      if (form.plan !== 'TRIAL') {
+        if (data.billing?.checkoutAvailable) {
+          setCheckoutRedirecting(true);
+          try {
+            const checkoutRes = await fetch('/api/admin/billing/checkout', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                plan: form.plan,
+                currency: form.billingCurrency,
+                editionId: form.editionId,
+                successPath: '/platform?onboarding=complete&upgrade=success',
+                cancelPath: '/admin/subscription/upgrade?canceled=1',
+              }),
+            });
+            const checkoutData = await checkoutRes.json();
+            if (checkoutRes.ok && checkoutData?.url) {
+              window.location.href = checkoutData.url;
+              return;
+            }
+            checkoutFallbackNote = checkoutData?.error || 'Stripe checkout unavailable right now — started on a 14-day free trial instead.';
+          } catch {
+            checkoutFallbackNote = 'Could not reach Stripe Checkout — your workspace is active on a 14-day free trial.';
+          } finally {
+            setCheckoutRedirecting(false);
+          }
+        } else {
+          checkoutFallbackNote = `Stripe price for ${form.plan} (${form.billingCurrency.toUpperCase()}) is not active on this environment yet — your workspace is ready on a 14-day free trial.`;
+        }
+      }
+
       setProvisionData({
-        tenantId:          data.tenantId,
-        verificationToken: data.verificationToken,
-        emailSent:         !data.verificationToken,
-        domainVerified:    data.domainVerified ?? false,
+        tenantId:             data.tenantId,
+        verificationToken:    data.verificationToken,
+        emailSent:            !data.verificationToken,
+        domainVerified:       data.domainVerified ?? false,
+        setupSummary:         data.setupSummary ?? null,
+        checkoutFallbackNote,
       });
 
-      if (data.domainVerified) {
-        window.location.href = '/platform';
+      const hasInviteLinks = Boolean(
+        data.setupSummary?.staffInviteLinks?.length ||
+        data.setupSummary?.customerInviteLinks?.length ||
+        checkoutFallbackNote,
+      );
+
+      if (data.domainVerified && !hasInviteLinks) {
+        window.location.href = '/platform?onboarding=complete';
         return;
       }
 
@@ -617,22 +605,74 @@ export default function OnboardingPage() {
   if (success) {
     const domainAlreadyVerified = provisionData?.domainVerified || preVerified;
     const token = provisionData?.verificationToken;
+    const summary = provisionData?.setupSummary;
 
     return (
       <div className="min-h-screen bg-[#0c1a3e] flex items-center justify-center p-4">
-        <div className="w-full max-w-lg space-y-5">
+        <div className="w-full max-w-xl space-y-5">
           <div className="text-center space-y-2">
             <div className="text-5xl">{domainAlreadyVerified || verified ? '✅' : '🎉'}</div>
             <h1 className="text-3xl font-bold text-white">
-              {domainAlreadyVerified || verified ? 'All Done!' : 'Organisation Created!'}
+              {domainAlreadyVerified || verified ? 'Workspace Ready!' : 'Organisation Created!'}
             </h1>
             <p className="text-slate-400 text-sm">
               {domainAlreadyVerified || verified
-                ? 'Your domain is verified and your organisation is active.'
+                ? 'Your Fleet360 organisation, edition modules, and workspace setup are live.'
                 : <>Account registered for <span className="text-white font-medium">{form.contactEmail}</span></>
               }
             </p>
           </div>
+
+          {provisionData?.checkoutFallbackNote && (
+            <div className="bg-amber-950/40 border border-amber-500/30 rounded-xl p-4 text-xs text-amber-200 flex items-start gap-2.5">
+              <CreditCard className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <span>{provisionData.checkoutFallbackNote}</span>
+            </div>
+          )}
+
+          {summary && (
+            <div className="bg-slate-900 border border-white/10 rounded-xl p-4 space-y-3 text-xs">
+              <div className="font-semibold text-white uppercase tracking-wider text-[11px]">
+                Workspace Bootstrap Summary
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+                <div className="p-2.5 rounded-lg bg-slate-800/80 border border-white/5">
+                  <div className="text-lg font-bold text-blue-300">{summary.departmentsCreated}</div>
+                  <div className="text-[10px] text-slate-400">Departments</div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-slate-800/80 border border-white/5">
+                  <div className="text-lg font-bold text-emerald-300">{summary.sitesCreated}</div>
+                  <div className="text-[10px] text-slate-400">Customer Sites</div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-slate-800/80 border border-white/5">
+                  <div className="text-lg font-bold text-violet-300">{summary.staffInvited}</div>
+                  <div className="text-[10px] text-slate-400">Staff Invited</div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-slate-800/80 border border-white/5">
+                  <div className="text-lg font-bold text-amber-300">{summary.customersInvited}</div>
+                  <div className="text-[10px] text-slate-400">Portal Invites</div>
+                </div>
+              </div>
+
+              {(summary.staffInviteLinks.length > 0 || summary.customerInviteLinks.length > 0) && (
+                <div className="space-y-1.5 pt-2 border-t border-white/10">
+                  <div className="text-[11px] font-semibold text-slate-300">Direct Invite Links (copy &amp; share):</div>
+                  {[...summary.staffInviteLinks, ...summary.customerInviteLinks].map((link) => (
+                    <div key={link.email} className="flex items-center justify-between gap-2 bg-slate-950 rounded-lg px-2.5 py-1.5">
+                      <span className="text-slate-300 truncate">{link.email}</span>
+                      <button
+                        type="button"
+                        onClick={() => navigator.clipboard.writeText(link.acceptUrl)}
+                        className="text-[11px] text-blue-400 hover:text-blue-300 font-semibold shrink-0"
+                      >
+                        Copy Link
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {domainAlreadyVerified && (
             <div className="bg-emerald-950/40 border border-emerald-500/30 rounded-xl p-4 flex items-center gap-3">
@@ -682,12 +722,20 @@ export default function OnboardingPage() {
             </>
           )}
 
-          <button
-            onClick={() => { window.location.href = '/platform'; }}
-            className="w-full py-3 px-6 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-xl transition-colors"
-          >
-            Go to Platform →
-          </button>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <button
+              onClick={() => { window.location.href = '/platform'; }}
+              className="w-full py-3 px-6 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-xl transition-colors"
+            >
+              Go to Platform →
+            </button>
+            <button
+              onClick={() => { window.location.href = '/admin/subscription/upgrade'; }}
+              className="w-full py-3 px-6 bg-slate-800 hover:bg-slate-700 border border-white/10 text-emerald-300 font-semibold rounded-xl transition-colors"
+            >
+              Manage Billing (AED/USD)
+            </button>
+          </div>
           {!domainAlreadyVerified && !verified && (
             <p className="text-center text-xs text-slate-500">
               You can also verify your domain later from Admin → Tenant Settings.
@@ -701,46 +749,64 @@ export default function OnboardingPage() {
   // ── Render: wizard ────────────────────────────────────────────────────────
 
   const pwStrength = getPasswordStrength(form.adminPassword);
-  const STEP_LABELS = ['Verify Domain', 'Company Details', 'Admin Account', 'Select Modules'];
+  const STEP_LABELS = [
+    'Verify Domain',
+    'Company & TRN',
+    'Admin Account',
+    'Edition (A/B/C)',
+    'Depts & Sites',
+    'Invite Team',
+    'Stripe Billing',
+  ];
 
   return (
     <div className="min-h-screen bg-[#0c1a3e] text-white flex flex-col">
       {/* Header */}
       <div className="border-b border-white/10 px-6 py-4 flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <div className="w-8 h-8 bg-blue-600 rounded-lg flex items-center justify-center text-sm font-bold">XL</div>
+          <div className="w-8 h-8 bg-blue-600 rounded-lg flex items-center justify-center text-sm font-bold">F3</div>
           <span className="font-semibold text-white">Fleet360</span>
+          <span className="hidden sm:inline-block px-2 py-0.5 text-[11px] font-semibold rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+            15-Min Self-Service Setup
+          </span>
         </div>
         <span className="text-slate-400 text-sm">Create your organisation</span>
       </div>
 
       <div className="flex-1 flex flex-col items-center justify-center p-6">
-        <div className="w-full max-w-3xl">
+        <div className="w-full max-w-4xl">
 
           {/* Progress indicator */}
-          <div className="flex items-center justify-center gap-2 mb-6">
-            {[0, 1, 2, 3].map(s => (
-              <div key={s} className="flex items-center gap-2">
-                <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold transition-all ${
-                  s === step
-                    ? 'bg-blue-600 text-white ring-2 ring-blue-400/40'
-                    : s < step
-                    ? 'bg-green-600 text-white'
-                    : 'bg-slate-800 text-slate-500'
-                }`}>
+          <div className="flex items-center justify-center gap-1.5 sm:gap-2 mb-5 overflow-x-auto pb-1">
+            {[0, 1, 2, 3, 4, 5, 6].map(s => (
+              <div key={s} className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={s > step}
+                  onClick={() => s < step && setStep(s)}
+                  className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-semibold transition-all ${
+                    s === step
+                      ? 'bg-blue-600 text-white ring-2 ring-blue-400/40'
+                      : s < step
+                      ? 'bg-green-600 text-white hover:bg-green-500 cursor-pointer'
+                      : 'bg-slate-800 text-slate-500 cursor-default'
+                  }`}
+                >
                   {s < step ? '✓' : s === 0 ? '🔒' : s}
-                </div>
-                {s < 3 && (
-                  <div className={`w-12 h-px transition-colors ${s < step ? 'bg-green-600' : 'bg-slate-700'}`} />
+                </button>
+                {s < 6 && (
+                  <div className={`w-6 sm:w-10 h-px transition-colors ${s < step ? 'bg-green-600' : 'bg-slate-700'}`} />
                 )}
               </div>
             ))}
           </div>
 
           {/* Step labels */}
-          <div className="grid grid-cols-4 text-center text-xs text-slate-500 mb-8 gap-1">
+          <div className="grid grid-cols-7 text-center text-[11px] text-slate-500 mb-7 gap-1">
             {STEP_LABELS.map((label, i) => (
-              <span key={i} className={i === step ? 'text-white font-medium' : ''}>{label}</span>
+              <span key={i} className={i === step ? 'text-white font-semibold' : i < step ? 'text-emerald-400' : ''}>
+                {label}
+              </span>
             ))}
           </div>
 
@@ -1247,34 +1313,6 @@ export default function OnboardingPage() {
                     />
                   </div>
                 </div>
-
-                {/* Plan selection */}
-                <div>
-                  <label className="block text-sm font-medium text-slate-300 mb-3">Select Plan</label>
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                    {plans.map(plan => (
-                      <button
-                        key={plan.id}
-                        type="button"
-                        onClick={() => update('plan', plan.id)}
-                        className={`relative p-4 rounded-xl border text-left transition-all ${
-                          form.plan === plan.id
-                            ? 'border-blue-500 bg-blue-500/10'
-                            : 'border-white/10 bg-slate-800 hover:border-white/20'
-                        }`}
-                      >
-                        {plan.highlight && (
-                          <span className="absolute -top-2 left-1/2 -translate-x-1/2 text-xs bg-blue-600 px-2 py-0.5 rounded-full text-white">
-                            Popular
-                          </span>
-                        )}
-                        <div className="font-semibold text-white text-sm">{plan.label}</div>
-                        <div className="text-blue-400 text-sm font-medium mt-0.5">{plan.price}</div>
-                        <div className="text-slate-500 text-xs mt-1 leading-snug">{plan.desc}</div>
-                      </button>
-                    ))}
-                  </div>
-                </div>
               </div>
             )}
 
@@ -1378,63 +1416,64 @@ export default function OnboardingPage() {
               </div>
             )}
 
-            {/* ── Step 3: Select Modules ───────────────────────────────────── */}
+            {/* ── Step 3: Edition Selection (A / B / C / All-in-One) ──────── */}
             {step === 3 && (
-              <div className="space-y-6">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h2 className="text-2xl font-bold text-white">Select Modules</h2>
-                    <p className="text-slate-400 mt-1 text-sm">Choose which modules to enable. You can change this later.</p>
-                  </div>
-                  <button type="button" onClick={toggleAll} className="text-sm text-blue-400 hover:text-blue-300 transition-colors">
-                    {form.selectedModules.length === ALL_MODULES.length ? 'Deselect All' : 'Select All'}
-                  </button>
-                </div>
+              <EditionSelectionStep
+                editionId={form.editionId}
+                selectedModules={form.selectedModules}
+                onSelectEdition={handleSelectEdition}
+                onChangeModules={(mods) => update('selectedModules', mods)}
+              />
+            )}
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {ALL_MODULES.map(mod => {
-                    const selected = form.selectedModules.includes(mod.id);
-                    return (
-                      <button
-                        key={mod.id}
-                        type="button"
-                        onClick={() => toggleModule(mod.id)}
-                        className={`flex items-start gap-4 p-4 rounded-xl border text-left transition-all ${
-                          selected ? 'border-blue-500 bg-blue-500/10' : 'border-white/10 bg-slate-800 hover:border-white/20'
-                        }`}
-                      >
-                        <span className="text-2xl flex-shrink-0">{mod.icon}</span>
-                        <div className="min-w-0">
-                          <div className="font-medium text-white text-sm">{mod.name}</div>
-                          <div className="text-slate-400 text-xs mt-0.5">{mod.description}</div>
-                        </div>
-                        <div className={`ml-auto flex-shrink-0 w-5 h-5 rounded-full border-2 flex items-center justify-center transition-colors ${
-                          selected ? 'bg-blue-600 border-blue-600' : 'border-slate-600'
-                        }`}>
-                          {selected && (
-                            <svg className="w-3 h-3 text-white" viewBox="0 0 12 12" fill="none">
-                              <path d="M2 6l3 3 5-5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-                            </svg>
-                          )}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
+            {/* ── Step 4: Departments & Sites CSV Import ──────────────────── */}
+            {step === 4 && (
+              <DepartmentsSitesCsvStep
+                editionId={form.editionId}
+                departments={departments}
+                sites={sites}
+                onChangeDepartments={(rows) => {
+                  setDepartmentsCustomized(true);
+                  setDepartments(rows);
+                }}
+                onChangeSites={setSites}
+              />
+            )}
 
-                {/* Domain status on review */}
-                {preVerified ? (
-                  <div className="p-4 bg-emerald-950/30 border border-emerald-500/20 rounded-xl flex items-center gap-3 text-sm">
-                    <span className="text-emerald-400">✅</span>
-                    <span className="text-emerald-300">Domain <strong>{form.domain}</strong> is pre-verified — your organisation will be fully active immediately.</span>
-                  </div>
-                ) : (
-                  <div className="p-4 bg-slate-800 border border-white/10 rounded-xl text-sm text-slate-400">
-                    <p className="font-medium text-white mb-1">Domain Verification Pending</p>
-                    <p>We&apos;ll send a verification link to <span className="text-white">{form.contactEmail || 'your email'}</span> after registration.</p>
-                  </div>
-                )}
-              </div>
+            {/* ── Step 5: Invite Staff & Customers ────────────────────────── */}
+            {step === 5 && (
+              <InviteTeamCustomersStep
+                editionId={form.editionId}
+                companyDomain={form.domain}
+                departments={departments}
+                sites={sites}
+                staffInvites={staffInvites}
+                customerInvites={customerInvites}
+                onChangeStaffInvites={setStaffInvites}
+                onChangeCustomerInvites={setCustomerInvites}
+              />
+            )}
+
+            {/* ── Step 6: Stripe AED / USD Subscription Checkout ──────────── */}
+            {step === 6 && (
+              <StripeBillingStep
+                companyName={form.companyName}
+                domain={form.domain}
+                trn={form.trn}
+                editionId={form.editionId}
+                selectedModulesCount={form.selectedModules.length}
+                departmentsCount={departments.length}
+                sitesCount={sites.length}
+                staffInvitesCount={staffInvites.length}
+                customerInvitesCount={customerInvites.length}
+                preVerified={preVerified}
+                contactEmail={form.contactEmail}
+                plan={form.plan}
+                currency={form.billingCurrency}
+                stripeAvailability={stripeAvailability}
+                onChangePlan={(plan) => update('plan', plan)}
+                onChangeCurrency={(cur) => update('billingCurrency', cur)}
+              />
             )}
 
             {/* Navigation buttons */}
@@ -1449,31 +1488,37 @@ export default function OnboardingPage() {
                 </button>
 
                 <div className="flex items-center gap-2">
-                  {step < 3 ? (
+                  {step < 6 ? (
                     <button
                       type="button"
                       onClick={goNext}
                       className="px-8 py-2.5 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-xl transition-colors"
                     >
-                      Next
+                      {step === 4 || step === 5 ? 'Continue →' : 'Next'}
                     </button>
                   ) : (
                     <button
                       type="button"
                       onClick={handleSubmit}
-                      disabled={loading}
-                      className="px-8 py-2.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold rounded-xl transition-colors flex items-center gap-2"
+                      disabled={loading || checkoutRedirecting}
+                      className="px-8 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold rounded-xl transition-colors flex items-center gap-2"
                     >
-                      {loading ? (
+                      {loading || checkoutRedirecting ? (
                         <>
-                          <svg className="animate-spin w-4 h-4" viewBox="0 0 24 24" fill="none">
-                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/>
-                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
-                          </svg>
-                          Creating Organisation...
+                          <Loader2 className="animate-spin w-4 h-4" />
+                          {checkoutRedirecting
+                            ? `Redirecting to Stripe (${form.billingCurrency.toUpperCase()})…`
+                            : 'Provisioning Workspace…'}
+                        </>
+                      ) : form.plan !== 'TRIAL' &&
+                        stripeAvailability?.configured &&
+                        stripeAvailability.prices?.[form.plan]?.[form.billingCurrency] ? (
+                        <>
+                          <CreditCard className="w-4 h-4" />
+                          Launch &amp; Pay with Stripe ({form.billingCurrency.toUpperCase()})
                         </>
                       ) : (
-                        'Create Organisation'
+                        'Launch 14-Day Free Trial →'
                       )}
                     </button>
                   )}

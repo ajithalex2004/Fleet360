@@ -33,7 +33,7 @@
  */
 import type { ModuleKey } from '@/lib/modules';
 
-export const POLICY_VERSION = '2026-12-14.2';
+export const POLICY_VERSION = '2026-12-14.3';
 
 export type Rule =
   | { kind: 'module'; module: ModuleKey; action?: 'view' | 'create' | 'edit' | 'delete' | 'approve' | 'export' }
@@ -57,6 +57,7 @@ export const AREAS: Readonly<Record<string, AreaRule>> = {
   admin: { kind: 'admin-level' },
   debug: { kind: 'platform' },
   billing: TENANT_ADMIN,
+  onboarding: TENANT_ADMIN,
   'tenant-subscriptions': TENANT_ADMIN,
   'tenant-branches': { read: SELF, write: TENANT_ADMIN },
   tenant: { read: SELF, write: TENANT_ADMIN },

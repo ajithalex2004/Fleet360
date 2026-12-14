@@ -1,5 +1,5 @@
 {
- "policyVersion": "2026-12-14.2",
+ "policyVersion": "2026-12-14.3",
  "catalogueVersion": "6da8dd3a",
  "catalogue": [
   "leasing:view:*",
@@ -999,6 +999,15 @@
    },
    "write": {
     "kind": "self"
+   }
+  },
+  {
+   "prefix": "onboarding",
+   "read": {
+    "kind": "tenant-admin"
+   },
+   "write": {
+    "kind": "tenant-admin"
    }
   },
   {
