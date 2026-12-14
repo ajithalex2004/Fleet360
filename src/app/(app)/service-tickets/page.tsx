@@ -21,7 +21,8 @@ import { Headphones, Plus, AlertCircle, Clock, ChevronDown, Star, Inbox, Externa
 import { PageHeader } from '@/components/ui/page-theme';
 import SmartDataGrid, { type SmartDataGridColumn, type KpiTile, type BulkAction } from '@/components/ui/SmartDataGrid';
 import { TICKET_PRIORITIES } from '@/types/service-tickets';
-import type { TicketType, ServiceTicket, TenantTicketTypeAccess, FormFieldDef, TicketDepartmentDef, TicketPriority } from '@/types/service-tickets';
+import type { TicketType, ServiceTicket, FormFieldDef, TicketDepartmentDef, TicketPriority } from '@/types/service-tickets';
+import { usePermissions } from '@/contexts/PermissionContext';
 import type { ServiceTone } from '@/types/service-config';
 import { getServiceIcon } from '@/lib/service-tickets/icons';
 import { createMaintenanceRequest } from '@/services/maintenance-api';
@@ -138,17 +139,18 @@ function withHistory(t: ServiceTicket, status: string, actor: string, note?: str
 
 // ── Page ─────────────────────────────────────────────────────────────────────
 export default function ServiceTicketsHome() {
-  const [, setTenantId]               = useState<string | null>(null);
-  const [userId, setUserId]           = useState<string | null>(null);
-  const [accessMap, setAccessMap]     = useState<Map<TicketType, TenantTicketTypeAccess>>(new Map());
+  const { user } = usePermissions();
+  const userId = user?.id ?? null;
   const [formFieldsByType, setFormFieldsByType] = useState<FormFieldsByType>({});
   const [typeConfigByType, setTypeConfigByType] = useState<TypeConfigByType>({});
   /** Names of deleted types, so older tickets keep a readable label. */
   const [archivedTypeNames, setArchivedTypeNames] = useState<Record<string, string>>({});
   const [departments, setDepartments] = useState<TicketDepartmentDef[]>([]);
   const [vehicles, setVehicles]       = useState<VehiclePickerOption[]>([]);
+  const vehiclesLoadedRef             = useRef(false);
   const [tickets, setTickets]         = useState<ServiceTicket[]>([]);
   const [loading, setLoading]         = useState(true);
+  const [typesLoading, setTypesLoading] = useState(true);
   const [error, setError]             = useState<string | null>(null);
 
   const [activeType, setActiveType]             = useState<TicketType | 'ALL'>('ALL');
@@ -181,40 +183,42 @@ export default function ServiceTicketsHome() {
     tickets: ServiceTicket[];
   } | null>(null);
 
-  /** Enabled types as a sorted list of (type, config) pairs. Sourced from
-   *  typeConfigByType (Service Configuration Engine), filtered through
-   *  accessMap. Sort order also lives on the type record. */
+  /** Enabled types as a sorted list of (type, config) pairs. Sourced directly
+   *  from /api/service-tickets/form-fields (which already filters disabled types). */
   const enabledTypes = useMemo(() => {
-    const types = (Object.keys(typeConfigByType) as TicketType[])
-      .filter(t => accessMap.get(t)?.enabled !== false);
-    return types
+    return (Object.keys(typeConfigByType) as TicketType[])
       .map(t => ({ type: t, cfg: typeConfigByType[t]! }))
       .sort((a, b) => a.cfg.sortOrder - b.cfg.sortOrder);
-  }, [accessMap, typeConfigByType]);
+  }, [typeConfigByType]);
 
   // ── Initial load ──────────────────────────────────────────────────────
+  // Fire requests + form-fields immediately in parallel (no /api/auth/me waterfall,
+  // no redundant admin ticket-types fetch, and /api/vehicles is lazy-loaded only
+  // when opening the New Request form). The table renders as soon as /api/service-tickets lands.
   const load = useCallback(async () => {
-    setLoading(true); setError(null);
-    try {
-      const meRes = await fetch('/api/auth/me');
-      if (!meRes.ok) throw new Error('Not authenticated');
-      const me = await meRes.json();
-      setTenantId(me.tenantId);
-      setUserId(me.userId);
+    setLoading(true);
+    setTypesLoading(true);
+    setError(null);
 
-      // Each response renders as soon as it lands — a slow vehicle list must
-      // not hold back the ticket types (and with them the New Request button).
-      const loadMatrix = fetch(`/api/admin/tenants/${me.tenantId}/ticket-types`).then(async (res) => {
-        if (!res.ok) return;
-        const data = await res.json();
-        setAccessMap(new Map<TicketType, TenantTicketTypeAccess>(
-          (data.matrix as TenantTicketTypeAccess[]).map(r => [r.ticketType, r])
-        ));
-      });
-      const loadFields = fetch(`/api/service-tickets/form-fields`).then(async (res) => {
+    const loadTickets = fetch(`/api/service-tickets`)
+      .then(async (res) => {
         if (!res.ok) {
-          // Without the type catalogue the create form has nothing to offer —
-          // say so instead of leaving "New ticket" silently disabled.
+          const body = await res.json().catch(() => ({}));
+          throw new Error(body?.error ?? 'Failed to load requests');
+        }
+        const data = await res.json();
+        setTickets(data.tickets ?? []);
+      })
+      .catch((e) => {
+        setError(e instanceof Error ? e.message : 'Failed to load requests');
+      })
+      .finally(() => {
+        setLoading(false);
+      });
+
+    const loadFields = fetch(`/api/service-tickets/form-fields`)
+      .then(async (res) => {
+        if (!res.ok) {
           setError('Service types could not be loaded, so new requests cannot be raised right now. Try Refresh.');
           return;
         }
@@ -223,8 +227,25 @@ export default function ServiceTicketsHome() {
         setTypeConfigByType(data.typeConfig ?? {});
         setArchivedTypeNames(data.archivedTypeNames ?? {});
         if (Array.isArray(data.departments)) setDepartments(data.departments);
+      })
+      .catch(() => {
+        setError('Service types could not be loaded, so new requests cannot be raised right now. Try Refresh.');
+      })
+      .finally(() => {
+        setTypesLoading(false);
       });
-      const loadVehicles = fetch(`/api/vehicles`).then(async (res) => {
+
+    await Promise.all([loadTickets, loadFields]);
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
+  // Lazy-load the fleet vehicle list only when the New Request form is opened.
+  useEffect(() => {
+    if (!showForm || vehiclesLoadedRef.current) return;
+    vehiclesLoadedRef.current = true;
+    fetch(`/api/vehicles`)
+      .then(async (res) => {
         if (!res.ok) return;
         const data: Array<VehiclePickerOption & { status?: string | null }> = await res.json();
         const list = Array.isArray(data) ? data : [];
@@ -237,25 +258,11 @@ export default function ServiceTicketsHome() {
               make: v.make, model: v.model,
             }))
         );
-      }).catch(() => { /* vehicle picker stays empty */ });
-      const loadTickets = fetch(`/api/service-tickets`).then(async (res) => {
-        if (!res.ok) {
-          const body = await res.json().catch(() => ({}));
-          throw new Error(body?.error ?? 'Failed to load requests');
-        }
-        const data = await res.json();
-        setTickets(data.tickets ?? []);
+      })
+      .catch(() => {
+        vehiclesLoadedRef.current = false;
       });
-
-      await Promise.all([loadMatrix, loadFields, loadVehicles, loadTickets]);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { void load(); }, [load]);
+  }, [showForm]);
 
   // ── Filter ────────────────────────────────────────────────────────────
   const filtered = useMemo(() => {
@@ -657,10 +664,10 @@ export default function ServiceTicketsHome() {
             <button
               onClick={() => setShowForm((s) => !s)}
               disabled={enabledTypes.length === 0}
-              title={enabledTypes.length === 0 ? (loading ? 'Loading service types…' : 'No service types are enabled for this tenant') : undefined}
+              title={enabledTypes.length === 0 ? (typesLoading ? 'Loading service types…' : 'No service types are enabled for this tenant') : undefined}
               className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-purple-600 px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50 transition-all shadow-md shadow-violet-500/25"
             >
-              <Plus className="w-4 h-4" /> {showForm ? 'Hide form' : loading && enabledTypes.length === 0 ? 'Loading…' : 'New Request'}
+              <Plus className="w-4 h-4" /> {showForm ? 'Hide form' : typesLoading && enabledTypes.length === 0 ? 'Loading…' : 'New Request'}
             </button>
           </div>
         }

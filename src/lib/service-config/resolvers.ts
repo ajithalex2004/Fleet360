@@ -9,7 +9,7 @@
  * legacy file.
  */
 
-import { loadServiceConfig } from './load';
+import { loadServiceConfig, loadServiceConfigsBatch } from './load';
 import type { TicketType, TicketPriority, FormFieldDef } from '@/types/service-tickets';
 
 /**
@@ -86,16 +86,18 @@ export async function resolveTicketSlaMatrixBatch(
 ): Promise<Map<TicketType, SlaMatrix>> {
   const out = new Map<TicketType, SlaMatrix>();
   const distinct = Array.from(new Set(ticketTypes));
+  if (distinct.length === 0) return out;
 
-  await Promise.all(distinct.map(async (type) => {
-    const cfg = await loadServiceConfig(tenantId, type);
+  const configs = await loadServiceConfigsBatch(tenantId, distinct);
+  for (const type of distinct) {
+    const cfg = configs.get(type);
     if (cfg) {
       const m = cfg.rules.ticketing.priorityMatrix;
       out.set(type, { Low: m.Low, Medium: m.Medium, High: m.High, ...(m.Critical ? { Critical: m.Critical } : {}) });
     } else {
       out.set(type, { Low: 72, Medium: 24, High: 4 });
     }
-  }));
+  }
 
   return out;
 }
@@ -156,10 +158,14 @@ export async function resolveTicketFormFieldsBatch(
   ticketTypes: TicketType[],
 ): Promise<Map<TicketType, FormFieldDef[]>> {
   const out = new Map<TicketType, FormFieldDef[]>();
-  await Promise.all(Array.from(new Set(ticketTypes)).map(async (t) => {
-    const { fields } = await resolveTicketFormFields(tenantId, t);
-    out.set(t, fields);
-  }));
+  const distinct = Array.from(new Set(ticketTypes));
+  if (distinct.length === 0) return out;
+
+  const configs = await loadServiceConfigsBatch(tenantId, distinct);
+  for (const t of distinct) {
+    const cfg = configs.get(t);
+    out.set(t, cfg?.rules.formFields.fields ?? []);
+  }
   return out;
 }
 
