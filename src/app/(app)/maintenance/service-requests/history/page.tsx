@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import { getServiceRequests, getMaintenanceRequests, getVehicles, getDrivers } from '@/services/api';
+import { getServiceRequests, getMaintenanceRequests, getVehicles, getDrivers } from '@/services/maintenance-api';
 import { ServiceRequest, MaintenanceStatus, MaintenanceRequest, Vehicle, Driver } from '@/types/maintenance';
 import FilterBar from '@/components/Maintenance/FilterBar';
 import TimelineModal from '@/components/Maintenance/TimelineModal';

@@ -9,13 +9,8 @@
  *   - Ad-Hoc & Overtime On-Demand Transport Booking
  *   - PWA install banner + Push notification reminders
  */
-import React, { useEffect, useMemo, useState, useCallback } from 'react';
-import {
-  Bus, Bell, MapPin, CheckCircle2, AlertTriangle, Clock,
-  User, ListChecks, Wifi, WifiOff, X, RefreshCw, ChevronRight,
-  Play, SkipForward, Hourglass, Navigation, Zap, QrCode, Send, Ticket, Car,
-  Crosshair, LocateFixed, CheckSquare, Square,
-} from 'lucide-react';
+import React, { useEffect, useState, useCallback } from 'react';
+import { Bus, Bell, MapPin, CheckCircle2, AlertTriangle, Clock, User, ListChecks, Wifi, WifiOff, X, RefreshCw, Play, SkipForward, Hourglass, Navigation, Zap, QrCode, Send, LocateFixed, CheckSquare, Square } from 'lucide-react';
 import { usePassengerToday } from '@/hooks/use-passenger-today';
 import { PassengerJourneyPanel } from '@/components/bus-ops/passenger-journey-panel';
 
@@ -39,6 +34,21 @@ interface Today {
   rfidTag: { tagUid: string } | null;
 }
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+interface AdhocRequest {
+  id: string;
+  requestNo: string;
+  status: string;
+  pickupLocation: string;
+  dropLocation: string;
+  tripDate: string;
+  notes?: string | null;
+}
+
 function timeOf(iso: string | null | undefined): string {
   if (!iso) return '—';
   return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -56,7 +66,7 @@ function relativeOf(iso: string): string {
 export default function MobilePassengerApp() {
   const [tab, setTab] = useState<Tab>('today');
   const [online, setOnline] = useState(true);
-  const [installPrompt, setInstallPrompt] = useState<any>(null);
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [notificationPermission, setNotificationPermission] = useState<NotificationPermission>('default');
   const [actionInFlight, setActionInFlight] = useState<string | null>(null);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
@@ -90,7 +100,7 @@ export default function MobilePassengerApp() {
     }
     const onPrompt = (e: Event) => {
       e.preventDefault();
-      setInstallPrompt(e);
+      setInstallPrompt(e as BeforeInstallPromptEvent);
     };
     window.addEventListener('beforeinstallprompt', onPrompt);
     return () => window.removeEventListener('beforeinstallprompt', onPrompt);
@@ -117,8 +127,8 @@ export default function MobilePassengerApp() {
             tag: t.passengerId,
           });
         }, delay) };
-      }).filter(Boolean);
-    return () => { reminders.forEach((r: any) => clearTimeout(r.timeout)); };
+      }).filter((r): r is { id: string; timeout: ReturnType<typeof setTimeout> } => r !== null);
+    return () => { reminders.forEach((r) => clearTimeout(r.timeout)); };
   }, [today, notificationPermission]);
 
   const askNotificationPermission = async () => {
@@ -157,7 +167,7 @@ export default function MobilePassengerApp() {
       } else {
         setActionFeedback(`✗ Could not ${action} — try again.`);
       }
-    } catch (e) {
+    } catch {
       setActionFeedback(`✗ ${online ? 'Server error' : 'You\'re offline'}`);
     } finally {
       setActionInFlight(null);
@@ -314,7 +324,7 @@ function TodayTab({
   onOpenAdhoc: () => void;
   onOpenStopChange: (tripPassengerId?: string) => void;
 }) {
-  const [adhocRequests, setAdhocRequests] = useState<any[]>([]);
+  const [adhocRequests, setAdhocRequests] = useState<AdhocRequest[]>([]);
 
   const loadAdhoc = useCallback(() => {
     if (!today?.staff?.id) return;

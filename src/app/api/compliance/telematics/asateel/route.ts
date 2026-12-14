@@ -63,8 +63,9 @@ export async function POST(req: NextRequest) {
     }
 
     return NextResponse.json({ error: `Unknown action: '${action}'. Expected 'format_ping' or 'evaluate_gating'.` }, { status: 400 });
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error('Error in Asateel Telematics API:', err);
-    return NextResponse.json({ error: 'Failed to process Asateel telematics request', details: err.message }, { status: 500 });
+    const message = err instanceof Error ? err.message : String(err);
+    return NextResponse.json({ error: 'Failed to process Asateel telematics request', details: message }, { status: 500 });
   }
 }

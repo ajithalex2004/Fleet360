@@ -43,7 +43,7 @@ export default function StaffPage() {
 
   useEffect(() => { loadData(); }, [loadData]);
 
-  const openNew = () => { setEditMember(null); setFormData(emptyForm as any); setShowModal(true); };
+  const openNew = () => { setEditMember(null); setFormData(emptyForm); setShowModal(true); };
   const openEdit = (m: StaffMember) => {
     setEditMember(m);
     setFormData({ employeeId:m.employeeId??'', name:m.name, department:m.department??'', designation:m.designation??'', contactNumber:m.contactNumber??'', email:m.email??'', residenceArea:m.residenceArea??'', defaultRouteId:m.defaultRouteId??'', defaultStopName:m.defaultStopName??'', shiftType:m.shiftType??'MORNING', transportType:m.transportType??'BUS', isActive:m.isActive??true });
@@ -172,7 +172,7 @@ export default function StaffPage() {
             </div>
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
-                {[
+                {([
                   {label:'Full Name *',key:'name',type:'text',ph:'Ahmed Al-Mansouri',required:true},
                   {label:'Employee ID',key:'employeeId',type:'text',ph:'EMP-001'},
                   {label:'Department',key:'department',type:'text',ph:'Operations'},
@@ -181,7 +181,7 @@ export default function StaffPage() {
                   {label:'Email',key:'email',type:'email',ph:'emp@company.com'},
                   {label:'Residence Area',key:'residenceArea',type:'text',ph:'Dubai Marina'},
                   {label:'Default Stop',key:'defaultStopName',type:'text',ph:'Marina Walk Bus Stop'},
-                ].map(({label,key,type,ph,required})=>(
+                ] as const).map(({label,key,type,ph, ...rest})=>(
                   <div key={key}>
                     <label className="block text-sm font-medium text-[var(--text-muted)] mb-2">{label}</label>
                     {key === 'contactNumber' ? (
@@ -191,7 +191,7 @@ export default function StaffPage() {
                         placeholder="50 123 4567"
                       />
                     ) : (
-                      <input type={type} value={(formData as any)[key]} onChange={e=>setFormData(p=>({...p,[key]:e.target.value}))} placeholder={ph} required={required}
+                      <input type={type} value={formData[key]} onChange={e=>setFormData(p=>({...p,[key]:e.target.value}))} placeholder={ph} required={'required' in rest ? rest.required : undefined}
                         className="w-full px-4 py-2 rounded-lg bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-[var(--text-main)] placeholder-[var(--text-faint)] focus:border-violet-500 focus:outline-none" />
                     )}
                   </div>

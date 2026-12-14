@@ -3,8 +3,29 @@ export const dynamic = 'force-dynamic';
 import { prisma } from '@/lib/prisma';
 import { withTenantRls } from '@/lib/rls';
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 import { lockSerialSeries } from '@/lib/leasing/serial-lock';
+
+interface QuotationVehicleInput {
+  vehicleType?: string;
+  make?: string | null;
+  model?: string | null;
+  year?: number;
+  quantity?: number | string;
+  monthlyRate?: number | string;
+}
+
+interface QuotationLineItemInput {
+  itemType?: string;
+  description?: string;
+  vehicleType?: string;
+  quantity?: number | string;
+  unitRate?: number | string | null;
+  monthlyAmount?: number | string | null;
+  totalAmount?: number | string | null;
+  currency?: string;
+  notes?: string | null;
+}
 
 /**
  * Quotation list (GET) + create (POST).
@@ -34,7 +55,7 @@ export async function GET(req: NextRequest) {
           orderBy: { createdAt: 'desc' },
         });
 
-        const safe = (quotations as any[]).map(q => ({
+        const safe = quotations.map(q => ({
           ...q,
           vehicles:  Array.isArray(q.vehicles)  ? q.vehicles  : [],
           lineItems: Array.isArray(q.lineItems) ? q.lineItems : [],
@@ -60,9 +81,14 @@ export async function POST(request: NextRequest) {
 
     // Strip relational/extra fields that aren't on the LeaseQuotation model
     const {
-      vehicles, lineItems, items, deposit, totalAmount, mileageAllowance, excessMileageRate, lessee, inquiry,
-      approvalSteps, contracts, lesseeId, monthlyRate, termMonths, ...quotationData
+      vehicles, lineItems, items, deposit, totalAmount, mileageAllowance,
+      lesseeId, monthlyRate, termMonths, ...quotationData
     } = body;
+    delete quotationData.excessMileageRate;
+    delete quotationData.lessee;
+    delete quotationData.inquiry;
+    delete quotationData.approvalSteps;
+    delete quotationData.contracts;
 
     const baseMonthlyRate = quotationData.baseMonthlyRate ?? (monthlyRate != null ? Number(monthlyRate) : null);
     const totalMonthlyRate = quotationData.totalMonthlyRate ?? (monthlyRate != null ? Number(monthlyRate) : null);
@@ -107,7 +133,7 @@ export async function POST(request: NextRequest) {
           where: { id: lesseeId, tenantId },
         });
         if (!lesseeRecord) {
-          const err: any = new Error(`Customer '${lesseeId}' not found in current tenant`);
+          const err: Error & { statusCode?: number } = new Error(`Customer '${lesseeId}' not found in current tenant`);
           err.statusCode = 400;
           throw err;
         }
@@ -133,7 +159,7 @@ export async function POST(request: NextRequest) {
         ...(lesseeId ? { lessee: { connect: { id: lesseeId } } } : {}),
         ...(Array.isArray(vehicles) && vehicles.length > 0 ? {
           vehicles: {
-            create: vehicles.map((v: any) => ({
+            create: vehicles.map((v: QuotationVehicleInput) => ({
               vehicleType: v.vehicleType ?? 'SEDAN',
               make:        v.make        ?? null,
               model:       v.model       ?? null,
@@ -146,7 +172,7 @@ export async function POST(request: NextRequest) {
         } : {}),
         ...(Array.isArray(resolvedLineItems) && resolvedLineItems.length > 0 ? {
           lineItems: {
-            create: resolvedLineItems.map((li: any) => ({
+            create: resolvedLineItems.map((li: QuotationLineItemInput) => ({
               itemType:      li.itemType ?? 'OTHER',
               description:   li.description || li.vehicleType || li.itemType || 'Item',
               quantity:      Number(li.quantity) || 1,
@@ -188,11 +214,13 @@ export async function POST(request: NextRequest) {
       vehicles:  Array.isArray(quotation.vehicles)  ? quotation.vehicles  : [],
       lineItems: Array.isArray(quotation.lineItems) ? quotation.lineItems : [],
     }, { status: 201 });
-    } catch (e: any) {
-    console.error('POST /api/leasing/quotations error:', e?.message);
-    const status = e?.statusCode ?? (e?.message?.includes('not found in current tenant') ? 400 : 500);
+    } catch (e: unknown) {
+    const err = typeof e === 'object' && e !== null ? (e as { statusCode?: number; message?: string }) : undefined;
+    const message = e instanceof Error ? e.message : err?.message;
+    console.error('POST /api/leasing/quotations error:', message);
+    const status = err?.statusCode ?? (message?.includes('not found in current tenant') ? 400 : 500);
     return NextResponse.json(
-      { error: e?.message ?? 'Failed to create quotation' },
+      { error: message ?? 'Failed to create quotation' },
       { status }
     );
   }

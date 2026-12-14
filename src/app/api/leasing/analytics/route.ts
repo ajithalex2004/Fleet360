@@ -2,9 +2,9 @@ export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls, runSequential } from '@/lib/rls';
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 import { prisma } from '@/lib/prisma';
-import { cacheRead, privateCacheControl, revalidateCache } from '@/lib/server-cache';
+import { cacheRead, privateCacheControl } from '@/lib/server-cache';
 
 const CACHE_TAG = 'leasing:analytics';
 

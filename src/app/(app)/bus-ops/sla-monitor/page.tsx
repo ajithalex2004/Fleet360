@@ -1,23 +1,8 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import {
-  AlertTriangle,
-  CheckCircle2,
-  Clock,
-  Bus,
-  Users,
-  Radio,
-  RefreshCw,
-  Send,
-  ShieldAlert,
-  Search,
-  ArrowRight,
-  MapPin,
-  Flame,
-  Filter,
-} from 'lucide-react';
-import type { SlaMonitorSummary, TripSlaEvaluation, SlaStatus } from '@/lib/bus-ops/sla-monitor';
+import { AlertTriangle, CheckCircle2, Clock, Bus, Users, Radio, RefreshCw, Send, ShieldAlert, Search, ArrowRight, Flame } from 'lucide-react';
+import type { SlaMonitorSummary, TripSlaEvaluation } from '@/lib/bus-ops/sla-monitor';
 import { ACTIVE_TOGGLE } from '@/lib/ui/toggle';
 import { KpiCard, StatGrid } from '@/components/ui/page-theme';
 
@@ -35,7 +20,6 @@ export default function ShiftSlaMonitorPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [sweeping, setSweeping] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFilter, setSelectedFilter] = useState<'ALL' | 'SLA_BREACH' | 'AT_RISK' | 'ON_TIME'>('ALL');
   const [autoRefreshInterval, setAutoRefreshInterval] = useState<number>(30); // seconds
@@ -48,7 +32,6 @@ export default function ShiftSlaMonitorPage() {
 
   const fetchSlaData = useCallback(async (isSilent = false) => {
     if (!isSilent) setRefreshing(true);
-    setError(null);
     try {
       const res = await fetch('/api/bus-ops/sla-monitor');
       if (!res.ok) {
@@ -59,7 +42,6 @@ export default function ShiftSlaMonitorPage() {
       setData(json);
     } catch (err) {
       console.error('Failed to load Shift SLA Monitor data:', err);
-      setError(err instanceof Error ? err.message : 'Failed to load SLA Monitor data');
     } finally {
       setLoading(false);
       setRefreshing(false);

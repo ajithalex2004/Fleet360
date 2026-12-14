@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { getVehicles, api } from '@/services/mockData';
+import { getVehicles, api } from '@/services/maintenance-api';
 import { Vehicle } from '@/types/maintenance';
 import { displayCode } from '@/lib/ui/display-id';
 
@@ -102,14 +102,6 @@ export default function VehiclesPage() {
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
         try {
-            // Exclude ID and non-schema fields from payload
-            const { id, plateNumber, ...rest } = formData;
-
-            // Sanitize numeric fields
-            const year = isNaN(Number(formData.year)) ? new Date().getFullYear() : Number(formData.year);
-            const passengerCapacity = isNaN(Number(formData.passengerCapacity)) ? null : Number(formData.passengerCapacity);
-            const currentMileage = isNaN(Number(formData.currentMileage)) ? 0 : Number(formData.currentMileage);
-
             // Validate dates
             const regDate = new Date(formData.registrationExpiry);
             const insDate = new Date(formData.insuranceExpiry);

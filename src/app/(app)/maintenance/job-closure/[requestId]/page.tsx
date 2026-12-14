@@ -2,14 +2,8 @@
 
 import { useState, useEffect } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import {
-    EnhancedMaintenanceRequest,
-    EnhancedInvoice,
-    Vehicle,
-    Driver,
-    MaintenanceStatus
-} from '@/types/maintenance';
-import { getMaintenanceRequests, getVehicles, getDrivers } from '@/services/mockData';
+import { EnhancedMaintenanceRequest, Vehicle, Driver, MaintenanceStatus } from '@/types/maintenance';
+import { getMaintenanceRequests, getVehicles, getDrivers } from '@/services/maintenance-api';
 import { sendJobClosureEmailAction } from './actions';
 import { formatCurrency } from '@/utils/currency';
 
@@ -70,13 +64,6 @@ export default function JobClosurePage() {
             // Send closure notifications
             await sendJobClosureEmailAction(request);
 
-            // Update request status
-            const updatedRequest: EnhancedMaintenanceRequest = {
-                ...request,
-                status: MaintenanceStatus.CLOSED,
-                completionDate: new Date().toISOString()
-            };
-
             // Call backend API to close the maintenance request
             const res = await fetch(`/api/maintenance-requests/${request.id}`, {
                 method: 'PATCH',
@@ -95,7 +82,7 @@ export default function JobClosurePage() {
 
             alert('Job closed successfully! Closure notifications sent to all stakeholders.');
             router.push('/maintenance/requests');
-        } catch (error) {
+        } catch {
             alert('Failed to close job');
         } finally {
             setClosing(false);

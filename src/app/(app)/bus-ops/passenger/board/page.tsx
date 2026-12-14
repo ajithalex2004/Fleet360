@@ -33,10 +33,10 @@ async function tryBleProximity(beaconUuid: string, signal: AbortSignal): Promise
   try {
     const requestDevice = (navigator as unknown as { bluetooth: { requestDevice: (o: unknown) => Promise<unknown> } }).bluetooth.requestDevice;
     // Web Bluetooth: filter on the registered service UUID.
-    const device = await requestDevice({
+    await requestDevice({
       filters: [{ services: [beaconUuid] }],
       optionalServices: [beaconUuid],
-    }) as { name?: string; gatt?: { connect: () => Promise<unknown> } };
+    });
 
     if (signal.aborted) return { ok: false, reason: 'Cancelled' };
     // Reaching here means the OS confirmed a nearby device matching the

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useRouter, useParams } from 'next/navigation';
+import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import {
     MaintenanceRequest,
@@ -13,19 +13,11 @@ import {
     Attachment,
     AttachmentType,
     Quotation,
-    QuotationStatus
+    QuotationStatus,
+    PartItem,
+    LaborItem
 } from '@/types/maintenance';
-import {
-    getMaintenanceRequests,
-    getMaintenanceRequestById,
-    getVehicles,
-    getGarages,
-    updateMaintenanceRequest,
-    createQuotation,
-    updateQuotation,
-    createGarage,
-    uploadFile
-} from '@/services/mockData';
+import { getMaintenanceRequestById, getVehicles, getGarages, updateMaintenanceRequest, createQuotation, updateQuotation, uploadFile } from '@/services/maintenance-api';
 import { sendNotification } from '@/utils/notifications';
 import StatusBadge from '@/components/ui/StatusBadge';
 import { getNextStatuses } from '@/services/workflowStateMachine-client';
@@ -153,8 +145,21 @@ const MAINTENANCE_JOBS_DATABASE = {
     ]
 };
 
+interface GarageQuotationDraft {
+    amount: number;
+    partsCost?: number;
+    laborCost?: number;
+    totalCost?: number;
+    attachmentUrl?: string;
+    attachmentName?: string;
+    estimatedDate?: string;
+    parts?: PartItem[];
+    labor?: LaborItem[];
+    notes?: string;
+    validUntil?: string;
+}
+
 export default function RequestDetailsPage() {
-    const router = useRouter();
     const { addToast } = useToast();
     const params = useParams();
     const rawId = params?.id as string;
@@ -230,7 +235,7 @@ export default function RequestDetailsPage() {
 
                     // Initialize quotations if they exist
                     if (requestData.quotations) {
-                        const initialQuotations: { [garageId: string]: any } = {};
+                        const initialQuotations: Record<string, GarageQuotationDraft> = {};
                         requestData.quotations.forEach((q: Quotation) => {
                             initialQuotations[q.garageId] = {
                                 amount: q.totalCost,
@@ -323,15 +328,16 @@ export default function RequestDetailsPage() {
         setEditedFields({});
     };
 
-    const handleFieldChange = (field: keyof MaintenanceRequest, value: any) => {
+    const handleFieldChange = <K extends keyof MaintenanceRequest>(field: K, value: MaintenanceRequest[K]) => {
         setEditedFields(prev => {
-            const updated = { ...prev, [field]: value };
+            const updated: Partial<MaintenanceRequest> = { ...prev, [field]: value };
 
             // Auto-calculate total cost when parts, labor, or other costs change
             if (field === 'actualPartsCost' || field === 'actualLaborCost' || field === 'actualOtherCost') {
-                const partsCost = field === 'actualPartsCost' ? value : (updated.actualPartsCost || request?.actualPartsCost || 0);
-                const laborCost = field === 'actualLaborCost' ? value : (updated.actualLaborCost || request?.actualLaborCost || 0);
-                const otherCost = field === 'actualOtherCost' ? value : (updated.actualOtherCost || request?.actualOtherCost || 0);
+                const numericVal = Number(value) || 0;
+                const partsCost = field === 'actualPartsCost' ? numericVal : (updated.actualPartsCost || request?.actualPartsCost || 0);
+                const laborCost = field === 'actualLaborCost' ? numericVal : (updated.actualLaborCost || request?.actualLaborCost || 0);
+                const otherCost = field === 'actualOtherCost' ? numericVal : (updated.actualOtherCost || request?.actualOtherCost || 0);
                 updated.actualCost = partsCost + laborCost + otherCost;
             }
 
@@ -340,14 +346,15 @@ export default function RequestDetailsPage() {
 
         // Auto-populate jobs when maintenance type changes
         if (field === 'maintenanceType' && value) {
-            const jobs = MAINTENANCE_JOBS_DATABASE[value as MaintenanceType] || [];
+            const maintenanceType = value as unknown as MaintenanceType;
+            const jobs = MAINTENANCE_JOBS_DATABASE[maintenanceType] || [];
             setAvailableJobs(jobs);
             // Clear previously selected jobs when type changes
             setEditedFields(prev => ({ ...prev, maintenanceJobs: [] }));
 
             // Trigger auto-selection based on new type
             if (request) {
-                const tempRequest = { ...request, maintenanceType: value as MaintenanceType, maintenanceJobs: [] };
+                const tempRequest = { ...request, maintenanceType, maintenanceJobs: [] };
                 const matches = matchGarages(tempRequest, garages as EnhancedGarage[]);
                 const topMatches = matches.slice(0, 5).map(m => m.garageId);
                 setCandidateGarageIds(topMatches);
@@ -478,95 +485,23 @@ export default function RequestDetailsPage() {
     };
 
     // Quotation Management State
-    const [quotations, setQuotations] = useState<{
-        [garageId: string]: {
-            amount: number;
-            partsCost?: number;
-            laborCost?: number;
-            totalCost?: number;
-            attachmentUrl?: string;
-            attachmentName?: string;
-            estimatedDate?: string;
-            parts?: any[];
-            labor?: any[];
-            notes?: string;
-            validUntil?: string;
-        }
-    }>({});
+    const [quotations, setQuotations] = useState<Record<string, GarageQuotationDraft>>({});
 
-    const handleQuotationChange = (garageId: string, field: string, value: any) => {
-        setQuotations(prev => ({
-            ...prev,
-            [garageId]: {
-                ...prev[garageId],
-                [field]: value
-            }
-        }));
-    };
-
-    const handleRemoveQuotation = (garageId: string) => {
+    const handleQuotationChange = <K extends keyof GarageQuotationDraft>(
+        garageId: string,
+        field: K,
+        value: GarageQuotationDraft[K]
+    ) => {
         setQuotations(prev => {
-            const newQuotations = { ...prev };
-            delete newQuotations[garageId];
-            return newQuotations;
+            const existing: GarageQuotationDraft = prev[garageId] ?? { amount: 0 };
+            return {
+                ...prev,
+                [garageId]: {
+                    ...existing,
+                    [field]: value
+                }
+            };
         });
-    };
-
-    const handleSaveQuotation = async (garageId: string) => {
-        if (!request) return;
-        const quote = quotations[garageId];
-
-        const parts = quote?.partsCost || 0;
-        const labor = quote?.laborCost || 0;
-        const total = parts + labor;
-
-        if (!quote || total <= 0) {
-            addToast('Please enter an amount (Parts or Labor) before saving.', 'error');
-            return;
-        }
-
-        console.log(`Saving quotation for garage ${garageId}:`, quote);
-
-        const newQuotation: Quotation = {
-            id: `q-${Date.now()}`,
-            requestId: request.id,
-            garageId,
-            garageName: garages.find(g => g.id === garageId)?.name || 'Unknown Garage',
-            quotationDate: new Date().toISOString(),
-            validUntil: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-            laborCost: labor,
-            partsCost: parts,
-            totalCost: total,
-            consumablesCost: 0,
-            vatAmount: total * 0.05,
-            grandTotal: total * 1.05, // Assuming 5% VAT
-            estimatedDuration: 24, // Default fallback
-            estimatedCompletionDate: quote.estimatedDate ? new Date(quote.estimatedDate).toISOString() : undefined,
-            status: QuotationStatus.PENDING,
-            submittedBy: 'Fleet Manager (Manual)',
-            parts: [], // Manual entry doesn't have detailed parts list yet
-            labor: [],
-            attachments: quote.attachmentUrl ? [{
-                id: `att-${Date.now()}`,
-                type: AttachmentType.QUOTATION,
-                fileName: quote.attachmentName || 'quotation.pdf',
-                url: quote.attachmentUrl,
-                uploadedAt: new Date().toISOString()
-            }] : []
-        };
-
-        // Create quotation
-        try {
-            const { garageName, ...payload } = newQuotation;
-            await createQuotation(payload);
-
-            const updatedQuotations = [...(request.quotations || []), newQuotation];
-            setRequest({ ...request, quotations: updatedQuotations });
-            addToast('Quotation saved successfully!', 'success');
-        } catch (error) {
-            console.error('Failed to save quotation:', error);
-            addToast('Failed to save quotation.', 'error');
-        }
     };
 
     const generateComparisonEmail = () => {
@@ -681,7 +616,8 @@ export default function RequestDetailsPage() {
 
             // Create quotations individually
             for (const quote of finalQuotations) {
-                const { garageName, ...payload } = quote;
+                const payload: Partial<Quotation> = { ...quote };
+                delete payload.garageName;
                 await createQuotation(payload);
             }
 
@@ -731,7 +667,7 @@ export default function RequestDetailsPage() {
                         id: `att${Date.now()}`,
                         type: selectedAttachmentType,
                         fileName: file.name,
-                        url: uploadRes.url,
+                        url: typeof uploadRes.url === 'string' ? uploadRes.url : String(uploadRes.url ?? ''),
                         uploadedAt: new Date().toISOString(),
                     };
                     const updatedAttachments = [...(request.attachments || []), newAttachment];
@@ -756,8 +692,7 @@ export default function RequestDetailsPage() {
     };
 
     // Approval Workflow State
-    const [selectedGarageForApproval, setSelectedGarageForApproval] = useState<string | null>(null);
-    const [rejectionReason, setRejectionReason] = useState('');
+    const [selectedGarageForApproval] = useState<string | null>(null);
     // const [showRejectModal, setShowRejectModal] = useState(false); // Unused
     const [showReviewModal, setShowReviewModal] = useState(false);
 
@@ -937,7 +872,6 @@ export default function RequestDetailsPage() {
                 history: updatedHistory
             });
             setRequest({ ...request, status: MaintenanceStatus.UNDER_ESTIMATION, history: updatedHistory });
-            setRejectionReason('');
             addToast('Estimate rejected. Request returned to Under Estimation.', 'success');
         } catch (error) {
             console.error('Failed to reject estimate:', error);
@@ -1072,7 +1006,7 @@ export default function RequestDetailsPage() {
                                     {isEditMode ? (
                                         <select
                                             value={editedFields.priority}
-                                            onChange={(e) => handleFieldChange('priority', e.target.value)}
+                                            onChange={(e) => handleFieldChange('priority', e.target.value as MaintenancePriority)}
                                             className="mt-1 block w-full rounded-md border border-[var(--border-subtle)] px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500 bg-[var(--bg-surface)] text-[var(--text-main)]"
                                         >
                                             {Object.values(MaintenancePriority).map(p => (
@@ -1088,7 +1022,7 @@ export default function RequestDetailsPage() {
                                     {isEditMode ? (
                                         <select
                                             value={editedFields.maintenanceType}
-                                            onChange={(e) => handleFieldChange('maintenanceType', e.target.value)}
+                                            onChange={(e) => handleFieldChange('maintenanceType', (e.target.value || undefined) as MaintenanceType | undefined)}
                                             className="mt-1 block w-full rounded-md border border-[var(--border-subtle)] px-3 py-2 text-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500 bg-[var(--bg-surface)] text-[var(--text-main)]"
                                         >
                                             <option value="">Select Type</option>
@@ -1358,7 +1292,7 @@ export default function RequestDetailsPage() {
 
                                                     // Determine which quote to show (Prioritize backend data, then local Manual entry)
                                                     const backendQuote = request.quotations?.find(q => q.garageId === garageId);
-                                                    let displayQuote: any = backendQuote ? {
+                                                    let displayQuote: GarageQuotationDraft = backendQuote ? {
                                                         partsCost: backendQuote.partsCost,
                                                         laborCost: backendQuote.laborCost,
                                                         amount: backendQuote.totalCost,

@@ -2,28 +2,45 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
-import {
-  Wrench,
-  Activity,
-  Plus,
-  Calendar,
-  Clock,
-  Sparkles,
-  CheckCircle2,
-  AlertTriangle,
-  ArrowRight,
-  RefreshCw,
-  Zap,
-  Check,
-  Building,
-  Gauge,
-  Info,
-} from 'lucide-react';
+import { Wrench, Activity, Plus, Calendar, Clock, Sparkles, CheckCircle2, RefreshCw, Zap, Check, Gauge, Info } from 'lucide-react';
 import { KpiCard, PageHeader, Panel, StatGrid } from '@/components/ui/page-theme';
 
+interface RecommendedSlot {
+  slotDate?: string;
+  startTime?: string;
+  endTime?: string;
+  slotType?: string;
+  reasoning?: string;
+  disruptedTripsCount?: number;
+}
+
+interface PMForecast {
+  id: string;
+  vehicleId: string;
+  vehicleCode: string;
+  make: string;
+  model: string;
+  licensePlate: string;
+  urgencyLevel: string;
+  status: string;
+  forecastNarrative: string;
+  currentOdometerKm: number | string;
+  dailyAvgKm: number;
+  targetServiceThreshold: string;
+  estimatedDaysToDue: number;
+  recommendedSlot?: RecommendedSlot;
+}
+
+interface PMForecastSummary {
+  totalForecasts: number;
+  overdueCount: number;
+  dueSoonCount: number;
+  upcomingCount: number;
+}
+
 export default function MaintenanceDashboard() {
-  const [forecasts, setForecasts] = useState<any[]>([]);
-  const [summary, setSummary] = useState<any>({
+  const [forecasts, setForecasts] = useState<PMForecast[]>([]);
+  const [summary, setSummary] = useState<PMForecastSummary>({
     totalForecasts: 0,
     overdueCount: 0,
     dueSoonCount: 0,
@@ -73,7 +90,7 @@ export default function MaintenanceDashboard() {
     }
   };
 
-  const handleBookSlot = async (forecast: any) => {
+  const handleBookSlot = async (forecast: PMForecast) => {
     setBookingId(forecast.id);
     setActionSuccessMsg(null);
     try {

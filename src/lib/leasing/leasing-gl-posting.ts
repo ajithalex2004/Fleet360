@@ -9,7 +9,12 @@
  * - Accounts Receivable: Debited to 1132 (Accounts Receivable — Corporate Leasing)
  */
 
+import type { Prisma } from '@prisma/client';
 import { postOperationalJournalEntry, type JournalTx } from '@/lib/finance/journal-service';
+
+export type LeaseGlTx = JournalTx & {
+  leaseInvoice: Pick<Prisma.TransactionClient['leaseInvoice'], 'findFirst'>;
+};
 
 export interface LeaseGlPostingParams {
   invoiceId: string;
@@ -28,7 +33,7 @@ export interface LeasePaymentGlParams {
 }
 
 export async function postLeaseInvoiceToGl(
-  tx: JournalTx & { leaseInvoice: any },
+  tx: LeaseGlTx,
   params: LeaseGlPostingParams,
 ): Promise<{ id: string; number: string; created: boolean } | null> {
   const invoice = await tx.leaseInvoice.findFirst({
@@ -48,7 +53,7 @@ export async function postLeaseInvoiceToGl(
     const lineAmt = Number(Number(line.totalAmount ?? (Number(line.quantity ?? 1) * Number(line.unitAmount ?? 0))).toFixed(2));
     const upperType = String(line.lineType || '').trim().toUpperCase();
     const upperDesc = String(line.description || '').toLowerCase();
-    const taxCat = String(line.taxCategory || '').toUpperCase();
+    const taxCat = String('taxCategory' in line ? line.taxCategory ?? '' : '').toUpperCase();
 
     if (upperType === 'STATUTORY_FINE' || taxCat === 'O' || upperDesc.includes('statutory fine')) {
       statutoryFineSum += lineAmt;
@@ -144,7 +149,7 @@ export async function postLeaseInvoiceToGl(
 }
 
 export async function postLeaseInvoiceReversalToGl(
-  tx: JournalTx & { leaseInvoice: any },
+  tx: LeaseGlTx,
   params: LeaseGlPostingParams,
 ): Promise<{ id: string; number: string; created: boolean } | null> {
   const invoice = await tx.leaseInvoice.findFirst({
@@ -164,7 +169,7 @@ export async function postLeaseInvoiceReversalToGl(
     const lineAmt = Number(Number(line.totalAmount ?? (Number(line.quantity ?? 1) * Number(line.unitAmount ?? 0))).toFixed(2));
     const upperType = String(line.lineType || '').trim().toUpperCase();
     const upperDesc = String(line.description || '').toLowerCase();
-    const taxCat = String(line.taxCategory || '').toUpperCase();
+    const taxCat = String('taxCategory' in line ? line.taxCategory ?? '' : '').toUpperCase();
 
     if (upperType === 'STATUTORY_FINE' || taxCat === 'O' || upperDesc.includes('statutory fine')) {
       statutoryFineSum += lineAmt;
@@ -257,7 +262,7 @@ export async function postLeaseInvoiceReversalToGl(
 }
 
 export async function postLeasePaymentToGl(
-  tx: JournalTx & { leaseInvoice: any },
+  tx: LeaseGlTx,
   params: LeasePaymentGlParams,
 ): Promise<{ id: string; number: string; created: boolean } | null> {
   const amount = Number(Number(params.amount).toFixed(2));

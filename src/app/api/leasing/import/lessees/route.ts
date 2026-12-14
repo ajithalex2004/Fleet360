@@ -9,8 +9,9 @@ export const dynamic = 'force-dynamic';
  * rows require emiratesId + nationality.
  */
 
+import type { Prisma } from '@prisma/client';
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 import { prisma } from '@/lib/prisma';
 import { withTenantRls } from '@/lib/rls';
 import {
@@ -67,23 +68,24 @@ export async function POST(req: NextRequest) {
     }
 
     const result: ImportResult = await commitCsvRows(csvText, config, async (row) => {
-      const data: any = {
+      const data: Prisma.LesseeUncheckedCreateInput = {
+        tenantId,
         name: row.name,
         type: row.type,
         email: row.email ?? null,
         phone: row.phone ?? null,
         address: row.address ?? null,
         contactPerson: row.contactPerson ?? null,
+        ...(row.type === 'corporate'
+          ? { tradeLicense: row.tradeLicense }
+          : {
+              emiratesId: row.emiratesId,
+              nationality: row.nationality,
+              ...(row.licenseNo ? { licenseNo: row.licenseNo } : {}),
+            }),
       };
-      if (row.type === 'corporate') {
-        data.tradeLicense = row.tradeLicense;
-      } else {
-        data.emiratesId = row.emiratesId;
-        data.nationality = row.nationality;
-        if (row.licenseNo) data.licenseNo = row.licenseNo;
-      }
       await withTenantRls(prisma, tenantId, async (tx) =>
-        tx.lessee.create({ data: { ...data, tenantId } }),
+        tx.lessee.create({ data }),
       );
     });
 

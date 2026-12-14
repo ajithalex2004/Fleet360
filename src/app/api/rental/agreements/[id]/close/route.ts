@@ -44,6 +44,32 @@ import {
 } from '@/lib/rental/uae-regulatory-reporting';
 import type { TxClient } from '@/lib/rls';
 
+interface ClosingAgreementRow {
+  status?: string | null;
+  pickup_odometer?: unknown;
+  mileage_out?: unknown;
+  start_date?: string | Date | null;
+  end_date?: string | Date | null;
+  vehicle_category?: string | null;
+  pickup_location_code?: string | null;
+  dropoff_location_code?: string | null;
+  customer_type?: string | null;
+  corporate_account_id?: string | null;
+  channel?: string | null;
+  promo_code?: string | null;
+  insurance_plan_code?: string | null;
+  currency?: string | null;
+  pickup_fuel_level?: unknown;
+  fuel_out?: unknown;
+  booking_id?: string | null;
+  vehicle_id?: string | null;
+  additional_charges?: string | null;
+  customer_id?: string | null;
+  agreement_no?: string | null;
+  registration_no?: string | null;
+  [key: string]: unknown;
+}
+
 function round2(n: number): number {
   return Math.round((Number(n) || 0) * 100) / 100;
 }
@@ -215,7 +241,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     const response = await withTenantRls(prisma, tenantId, async (tx) => {
       // ── 1. Load agreement strictly scoped to tenant_id ──
       // Invariant: preserve exact substring 'FROM rental_agreements ra'
-      const agreements = await tx.$queryRawUnsafe<any[]>(
+      const agreements = await tx.$queryRawUnsafe<ClosingAgreementRow[]>(
         'SELECT ra.*, v.category AS vehicle_category, v.registration_no ' +
           'FROM rental_agreements ra ' +
           'LEFT JOIN vehicles v ON v.id = ra.vehicle_id AND v.tenant_id::text = ra.tenant_id::text ' +
@@ -505,7 +531,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
       });
 
       // ── 8. Generate closing invoice if requested ──────────────────────────
-      let invoice = null;
+      let invoice: Record<string, unknown> | null = null;
       if (generateInvoice) {
         const TAX_RATE = 5;
         const lineItems: Array<{
@@ -1038,16 +1064,16 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
 
           createdInvoiceIdForMirror = invoiceId;
 
-          const invRows = await tx.$queryRawUnsafe<any[]>(
+          const invRows = await tx.$queryRawUnsafe<Record<string, unknown>[]>(
             'SELECT * FROM rental_invoices WHERE id = $1 AND tenant_id::text = $2',
             invoiceId,
             tenantId,
           );
-          invoice = invRows[0];
+          invoice = invRows[0] ?? null;
         }
       }
 
-      const updatedAgr = await tx.$queryRawUnsafe<any[]>(
+      const updatedAgr = await tx.$queryRawUnsafe<Record<string, unknown>[]>(
         'SELECT * FROM rental_agreements WHERE id = $1 AND tenant_id::text = $2',
         params.id,
         tenantId,

@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { getUsers, api } from '@/services/mockData';
+import { getUsers, api } from '@/services/maintenance-api';
 
 // Define User type locally for now as it's new
 type User = {

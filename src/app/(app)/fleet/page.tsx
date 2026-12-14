@@ -1,11 +1,11 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useEffect } from 'react';
 import Link from 'next/link';
 import { CarFront, Gauge, ArrowRight } from 'lucide-react';
 import { KpiCard, PageHeader, StatGrid } from '@/components/ui/page-theme';
 import { useLanguage } from '@/contexts/LanguageContext';
-import { useFetchedData, invalidate, invalidatePrefix } from '@/hooks/useFetchedData';
+import { useFetchedData } from '@/hooks/useFetchedData';
 import type { MaintenanceRiskScore } from '@/types/maintenance';
 
 interface FleetStats {

@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 // PUT /api/maintenance/work-orders/[id]/job-cards/[cardId]
 // Updates a job card (status, hours, technician, tasks).
 // Body: { title?, description?, technicianId?, technicianName?, status?, actualHours?,

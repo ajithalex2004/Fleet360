@@ -61,7 +61,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
       });
 
       // Post double-entry reversal to General Ledger
-      await postLeaseInvoiceReversalToGl(tx as any, {
+      await postLeaseInvoiceReversalToGl(tx, {
         invoiceId: invoice.id,
         tenantId,
         preparedBy: actor,

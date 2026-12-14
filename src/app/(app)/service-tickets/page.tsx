@@ -24,7 +24,7 @@ import { TICKET_PRIORITIES } from '@/types/service-tickets';
 import type { TicketType, ServiceTicket, TenantTicketTypeAccess, FormFieldDef, TicketDepartment, TicketDepartmentDef, TicketPriority } from '@/types/service-tickets';
 import type { ServiceTone } from '@/types/service-config';
 import { getServiceIcon } from '@/lib/service-tickets/icons';
-import { createMaintenanceRequest } from '@/services/mockData';
+import { createMaintenanceRequest } from '@/services/maintenance-api';
 import { ContextDrawer360 } from './components/context-drawer-360';
 import { ForwardTicketModal } from './components/forward-ticket-modal';
 import { AssignTechnicianModal, type AssignSelection } from './components/assign-technician-modal';

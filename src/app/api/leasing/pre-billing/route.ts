@@ -40,7 +40,7 @@ export async function GET(req: NextRequest) {
           orderBy: { createdAt: 'desc' },
         });
         return NextResponse.json(stmts);
-      } catch (e) {
+      } catch {
         return NextResponse.json({ error: 'Failed' }, { status: 500 });
       }
   });
@@ -83,7 +83,7 @@ export async function POST(req: NextRequest) {
       });
     });
     return NextResponse.json(stmt, { status: 201 });
-    } catch (e) {
+    } catch {
     return NextResponse.json({ error: 'Failed' }, { status: 500 });
   }
 }

@@ -50,7 +50,8 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
     }
     const bodyRaw = await req.json();
     const body = stripTenantOwnershipFields(bodyRaw);
-    const { claims, ...data } = body;
+    const data = { ...body };
+    delete data.claims;
     const p = await withTenantRls(prisma, tenantId, async (tx) =>
       tx.leaseInsurancePolicy.update({
       where: { id: params.id },
@@ -58,7 +59,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
     }),
     );
     return NextResponse.json(p);
-  } catch (e) {
+  } catch {
     return NextResponse.json({ error: 'Failed' }, { status: 500 });
   }
 }

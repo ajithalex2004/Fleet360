@@ -54,7 +54,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(incidents, {
       headers: { 'Cache-Control': privateCacheControl(30, 120) },
     });
-    } catch (e) {
+    } catch {
     return NextResponse.json({ error: 'Failed to fetch' }, { status: 500 });
   }
 }

@@ -1,10 +1,7 @@
 'use client';
 import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
-import {
-  LineChart, Line, BarChart, Bar, PieChart, Pie, Cell,
-  XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend,
-} from 'recharts';
+import { LineChart, Line, BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import { LineChart as LineChartIcon, RefreshCw, Leaf, Wrench, ShieldCheck, TrendingUp, X, Bus, CheckCircle2, Users, Gauge, Map as MapIcon } from 'lucide-react';
 import { PageHeader } from '@/components/bus-ops/theme';
 import { KpiCard, StatGrid } from '@/components/ui/page-theme';
@@ -101,7 +98,7 @@ export default function BusOpsAnalyticsPage() {
     fetch(`/api/bus-ops/analytics/cost-breakdown?groupBy=${costDrill}&days=30`, { cache: 'no-store' })
       .then(r => r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))
       .then((d: CostResponse) => setCostResp(d))
-      .catch(err => setCostResp({ groupBy: costDrill, windowDays: 30, currency: 'AED', unitCosts: { fuelPerL: 0, driverPerHr: 0, vehiclePerKm: 0 }, rows: [] }) )
+      .catch(() => setCostResp({ groupBy: costDrill, windowDays: 30, currency: 'AED', unitCosts: { fuelPerL: 0, driverPerHr: 0, vehiclePerKm: 0 }, rows: [] }))
       .finally(() => setCostLoading(false));
   }, [costDrill]);
 

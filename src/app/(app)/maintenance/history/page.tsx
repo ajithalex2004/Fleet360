@@ -2,8 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { getMaintenanceRequests, getServiceRequests, getVehicles, getDrivers } from '@/services/mockData';
-import { MaintenanceRequest, MaintenanceStatus, ServiceRequest } from '@/types/maintenance';
+import { Driver, MaintenanceRequest, MaintenanceStatus, ServiceRequest, Vehicle } from '@/types/maintenance';
 import FilterBar from '@/components/Maintenance/FilterBar';
 import TimelineModal, { TimelineItem } from '@/components/Maintenance/TimelineModal';
 import { backendFetch } from '@/lib/auth/backend-fetch';
@@ -20,16 +19,10 @@ export default function MaintenanceHistoryPage() {
     const router = useRouter();
     const [requests, setRequests] = useState<HistoryItem[]>([]);
     const [filteredRequests, setFilteredRequests] = useState<HistoryItem[]>([]);
-    const [vehicles, setVehicles] = useState<any[]>([]);
-    const [drivers, setDrivers] = useState<any[]>([]);
+    const [vehicles, setVehicles] = useState<Vehicle[]>([]);
+    const [drivers, setDrivers] = useState<Driver[]>([]);
 
     // Filter State
-    const today = new Date();
-    const yesterday = new Date(today);
-    yesterday.setDate(yesterday.getDate() - 1);
-    const todayStr = today.toISOString().split('T')[0];
-    const yesterdayStr = yesterday.toISOString().split('T')[0];
-
     const [searchTerm, setSearchTerm] = useState('');
     const [dateRange, setDateRange] = useState({ start: '', end: '' }); // Default empty to show all history
 
@@ -59,12 +52,12 @@ export default function MaintenanceHistoryPage() {
 
                 // Filter Closed/Rejected Service Requests
                 // Note: Ensure status strings match backend
-                const closedService = sReqs.filter((r: any) =>
+                const closedService = sReqs.filter((r: ServiceRequest) =>
                     ['Resolved', 'Completed', 'Rejected', 'Closed'].includes(r.status)
                 );
 
                 // Merge and sort by date (descending)
-                const allHistory = [...closedMaintenance, ...closedService].sort((a: any, b: any) => {
+                const allHistory = [...closedMaintenance, ...closedService].sort((a: HistoryItem, b: HistoryItem) => {
                     const dateA = isServiceRequest(a) ? a.date : a.requestDate;
                     const dateB = isServiceRequest(b) ? b.date : b.requestDate;
                     return new Date(dateB).getTime() - new Date(dateA).getTime();

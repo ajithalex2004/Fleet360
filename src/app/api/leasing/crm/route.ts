@@ -9,7 +9,7 @@ export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 import { prisma } from '@/lib/prisma';
 
 export async function GET(req: NextRequest) {
@@ -36,7 +36,7 @@ export async function GET(req: NextRequest) {
         };
         const conversionRate = inquiries.length > 0 ? (pipeline.CONVERTED / inquiries.length) * 100 : 0;
         return NextResponse.json({ inquiries, pipeline, conversionRate: Math.round(conversionRate) });
-        } catch (e) {
+        } catch {
         return NextResponse.json({ error: 'Failed' }, { status: 500 });
       }
   });

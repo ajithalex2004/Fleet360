@@ -41,7 +41,7 @@ export async function POST(req: NextRequest) {
 
         await assertPeriodOpen(tx, tenantId, new Date());
 
-        const glEntry = await postLeaseInvoiceReversalToGl(tx as any, {
+        const glEntry = await postLeaseInvoiceReversalToGl(tx, {
           invoiceId: invoice.id,
           tenantId,
           preparedBy: authz.userId ?? 'system',
@@ -185,7 +185,7 @@ export async function POST(req: NextRequest) {
             credit: totalAmount,
           });
 
-          glEntry = await postOperationalJournalEntry(tx as any, {
+          glEntry = await postOperationalJournalEntry(tx, {
             tenantId,
             entryDate: new Date().toISOString().slice(0, 10),
             narration: `Traffic Fine Recharge Reversal ${fine.fineRef ?? fine.id} — ${reason}`,
@@ -301,7 +301,7 @@ export async function POST(req: NextRequest) {
             credit: totalAmount,
           });
 
-          glEntry = await postOperationalJournalEntry(tx as any, {
+          glEntry = await postOperationalJournalEntry(tx, {
             tenantId,
             entryDate: new Date().toISOString().slice(0, 10),
             narration: `Lease Traffic Fine Reversal ${leaseFine.fineNo ?? leaseFine.id} — ${reason}`,

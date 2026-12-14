@@ -36,10 +36,12 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
     }
     const bodyRaw = await req.json();
     const body = stripTenantOwnershipFields(bodyRaw);
-    const { originalContract, ...data } = body;
+    const data = { ...body };
+    delete data.originalContract;
 
     if (data.status === 'ACCEPTED') {
-      const { status, ...extraFields } = data;
+      const extraFields = { ...data };
+      delete extraFields.status;
       const result = await acceptRenewal({ tenantId, renewalId: params.id, extraFields });
       if (!result) {
         return NextResponse.json({ error: 'Original contract not found' }, { status: 404 });

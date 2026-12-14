@@ -51,7 +51,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(requests, {
       headers: { 'Cache-Control': privateCacheControl(30, 120) },
     });
-    } catch (e) {
+    } catch {
     return NextResponse.json({ error: 'Failed to fetch' }, { status: 500 });
   }
 }
@@ -91,7 +91,7 @@ export async function POST(req: NextRequest) {
         });
         revalidateCache([CACHE_TAG]);
         return NextResponse.json(request, { status: 201 });
-        } catch (e) {
+        } catch {
         return NextResponse.json({ error: 'Failed to create' }, { status: 500 });
       }
   });

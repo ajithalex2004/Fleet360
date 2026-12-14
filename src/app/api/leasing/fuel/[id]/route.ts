@@ -29,12 +29,13 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
     }
     const bodyRaw = await req.json();
   const body = stripTenantOwnershipFields(bodyRaw);
-    const { contract, ...data } = body;
+    const data = { ...body };
+    delete data.contract;
     const log = await withTenantRls(prisma, tenantId, async (tx) =>
       tx.leaseFuelLog.update({ where: { id: params.id }, data }),
     );
     return NextResponse.json(log);
-  } catch (e) {
+  } catch {
     return NextResponse.json({ error: 'Failed' }, { status: 500 });
   }
 }

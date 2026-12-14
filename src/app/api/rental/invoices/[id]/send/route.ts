@@ -16,6 +16,22 @@ import {
   postRacInvoiceIssuedGl,
 } from '@/lib/finance/rac-gl-posting';
 
+interface RentalInvoiceSendRow {
+  status?: string | null;
+  internal_notes?: string | null;
+  invoice_type?: string | null;
+  parent_invoice_id?: string | null;
+  invoice_no?: string | null;
+  invoice_date?: string | Date | null;
+  currency?: string | null;
+  subtotal?: string | number | null;
+  discount_amount?: string | number | null;
+  tax_amount?: string | number | null;
+  total_amount?: string | number | null;
+  agreement_no?: string | null;
+  [key: string]: unknown;
+}
+
 const ALLOWED_CHANNELS = new Set(['EMAIL', 'WHATSAPP', 'SMS', 'PORTAL']);
 
 function sanitizeNoteToken(v: unknown): string {
@@ -51,7 +67,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
       | { ok: false; response: NextResponse };
 
     const outcome = await withTenantRls<SendOutcome>(prisma, tenantId, async (tx) => {
-      const rows = await tx.$queryRawUnsafe<any[]>(
+      const rows = await tx.$queryRawUnsafe<RentalInvoiceSendRow[]>(
         `SELECT ri.*, ra.agreement_no
            FROM rental_invoices ri
            LEFT JOIN rental_agreements ra
@@ -181,7 +197,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
         });
       }
 
-      const updated = await tx.$queryRawUnsafe<any[]>(
+      const updated = await tx.$queryRawUnsafe<Record<string, unknown>[]>(
         `SELECT *
            FROM rental_invoices
           WHERE id = $1

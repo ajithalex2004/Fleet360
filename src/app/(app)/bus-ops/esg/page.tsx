@@ -1,20 +1,7 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import {
-  Leaf,
-  Calendar,
-  Download,
-  RefreshCw,
-  TrendingDown,
-  Building2,
-  Users,
-  Compass,
-  Award,
-  Sparkles,
-  Car,
-  Bus,
-} from 'lucide-react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Calendar, Download, RefreshCw, TrendingDown, Building2, Compass, Award, Bus } from 'lucide-react';
 import type { DepartmentalCarbonSummary } from '@/lib/bus-ops/esg-carbon-engine';
 
 export default function EsgCarbonDashboard() {

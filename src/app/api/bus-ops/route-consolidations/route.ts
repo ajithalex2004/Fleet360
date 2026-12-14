@@ -23,7 +23,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 const ALLOWED_STATUS = new Set(['APPLIED', 'REVERTED']);
 
 export async function GET(req: NextRequest) {

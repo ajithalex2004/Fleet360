@@ -110,7 +110,7 @@ export const POST = withAudit(async (request: NextRequest) => {
         throw Object.assign(new Error('Lessee not found in tenant'), { status: 404 });
       }
 
-      let quotationRecord: any = null;
+      let quotationRecord: Awaited<ReturnType<typeof tx.leaseQuotation.findFirst>> = null;
       if (body.quotationId) {
         quotationRecord = await tx.leaseQuotation.findFirst({
           where: { id: String(body.quotationId), tenantId, deletedAt: null },

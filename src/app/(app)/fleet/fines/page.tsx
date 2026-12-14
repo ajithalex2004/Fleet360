@@ -54,8 +54,8 @@ interface AutoMatchSummary {
 export default function TrafficFinesPage() {
   const [fines, setFines] = useState<TrafficFineItem[]>([]);
   const [summary, setSummary] = useState<FineSummary | null>(null);
-  const [matchSummary, setMatchSummary] = useState<AutoMatchSummary | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [, setMatchSummary] = useState<AutoMatchSummary | null>(null);
+  const [, setLoading] = useState(true);
   const [matching, setMatching] = useState(false);
   const [error, setError] = useState('');
   const [matchMessage, setMatchMessage] = useState('');

@@ -131,9 +131,16 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
       }
 
       // Record payment intent atomically or confirm existing intent
-      let intent: any = null;
+      interface PaymentIntentRow {
+        id: string;
+        status: string;
+        amount: string;
+        currency: string | null;
+        reference_code: string | null;
+      }
+      let intent: PaymentIntentRow | undefined;
       if (body.intentId) {
-        const updatedIntents = await tx.$queryRawUnsafe<any[]>(
+        const updatedIntents = await tx.$queryRawUnsafe<PaymentIntentRow[]>(
           `UPDATE lease_payment_intents
               SET status = 'RECEIVED',
                   confirmed_at = NOW(),
@@ -154,7 +161,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
       }
 
       if (!intent) {
-        const intentRows = await tx.$queryRawUnsafe<any[]>(
+        const intentRows = await tx.$queryRawUnsafe<PaymentIntentRow[]>(
           `INSERT INTO lease_payment_intents
              (tenant_id, invoice_id, lessee_id, amount, currency, provider, provider_ref,
               method, status, initiated_by, initiated_by_user, reference_code, notes,
@@ -191,7 +198,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
       });
 
       // Post double-entry cash receipt to General Ledger
-      await postLeasePaymentToGl(tx as any, {
+      await postLeasePaymentToGl(tx, {
         invoiceId: invoice.id,
         tenantId,
         amount,
@@ -246,9 +253,10 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
           totalPaid: newTotalPaid,
         },
       }, { status: 200 });
-    } catch (e: any) {
+    } catch (e: unknown) {
       console.error('[leasing/invoices/record-payment]', e);
-      return NextResponse.json({ error: e?.message || 'Failed to record payment' }, { status: 500 });
+      const message = e instanceof Error ? e.message : undefined;
+      return NextResponse.json({ error: message || 'Failed to record payment' }, { status: 500 });
     }
   });
 }

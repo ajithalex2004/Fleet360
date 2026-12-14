@@ -31,7 +31,7 @@ import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 import type { RunStatus } from '@/lib/planning/fleet-routing/types';
 
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 export const runtime = 'nodejs';
 
 type IdCtx = { params: Promise<{ id: string }> };

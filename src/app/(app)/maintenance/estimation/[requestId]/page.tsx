@@ -9,14 +9,15 @@ import {
     EnhancedGarage,
     MaintenanceStatus,
     MaintenancePriority,
+    MaintenanceType,
     RFQDetails
 } from '@/types/maintenance';
-import { getMaintenanceRequests, getGarages, getVehicles } from '@/services/mockData';
-import { matchGarages, getMatchScoreColor, getMatchScoreBadge, getMatchQuality } from '@/services/garageMatching';
+import { getMaintenanceRequests, getGarages, getVehicles } from '@/services/maintenance-api';
+import { matchGarages, getMatchScoreBadge } from '@/services/garageMatching';
 import { sendRFQEmailAction } from './actions';
 import { formatCurrency } from '@/utils/currency';
 import { generateApprovalLink } from '@/services/approvalLinkService';
-import { UserRole, Permission, hasPermission, getCurrentUserRole } from '@/services/rbac';
+import { Permission, hasPermission, getCurrentUserRole } from '@/services/rbac';
 
 export default function EstimationPage() {
     const router = useRouter();
@@ -24,7 +25,6 @@ export default function EstimationPage() {
 
     const [request, setRequest] = useState<EnhancedMaintenanceRequest | null>(null);
     const [matchedGarages, setMatchedGarages] = useState<GarageMatch[]>([]);
-    const [allGarages, setAllGarages] = useState<EnhancedGarage[]>([]);
     const [quotations, setQuotations] = useState<VendorQuotation[]>([]);
     const [loading, setLoading] = useState(true);
     const [sendingRFQ, setSendingRFQ] = useState(false);
@@ -48,10 +48,9 @@ export default function EstimationPage() {
 
     useEffect(() => {
         const fetchData = async () => {
-            const [requests, garages, vehicles] = await Promise.all([
+            const [requests, garages] = await Promise.all([
                 getMaintenanceRequests(),
-                getGarages(),
-                getVehicles()
+                getGarages()
             ]);
 
             const foundRequest = requests.find(r => r.id === requestId) as EnhancedMaintenanceRequest;
@@ -65,15 +64,13 @@ export default function EstimationPage() {
             // Convert to EnhancedGarage
             const enhancedGarages: EnhancedGarage[] = garages.map(g => ({
                 ...g,
-                services: g.specialties.map(() => foundRequest.maintenanceType).filter(Boolean) as any[],
+                services: g.specialties.map(() => foundRequest.maintenanceType).filter((t): t is MaintenanceType => Boolean(t)),
                 isExternal: !g.isInternal,
                 rating: 4.5,
                 completedJobs: Math.floor(Math.random() * 50) + 10,
                 averageCompletionTime: Math.floor(Math.random() * 5) + 1,
                 averageCost: Math.floor(Math.random() * 1000) + 500
             }));
-
-            setAllGarages(enhancedGarages);
 
             // Auto-match garages if not already matched
             if (!foundRequest.matchedGarages || foundRequest.matchedGarages.length === 0) {
@@ -161,7 +158,7 @@ export default function EstimationPage() {
 
                 alert(`RFQ sent to ${selectedGarages.size} garage(s) successfully!`);
             }
-        } catch (error) {
+        } catch {
             alert('Failed to send RFQ emails');
         } finally {
             setSendingRFQ(false);

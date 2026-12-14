@@ -83,7 +83,7 @@ export async function POST(req: NextRequest) {
             ...routeData,
             tenantId,
             stops: stops?.length
-              ? { create: stops.map((s: any, i: number) => ({ ...s, sequence: s.sequence ?? i + 1 })) }
+              ? { create: stops.map((s: Record<string, unknown>, i: number) => ({ ...s, sequence: s.sequence ?? i + 1 })) }
               : undefined,
           } as Prisma.BusRouteUncheckedCreateInput,
           include: { stops: { orderBy: { sequence: 'asc' } } },

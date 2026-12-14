@@ -218,7 +218,6 @@ export async function POST(req: NextRequest) {
           parkingCard = false, serviceBook = false,
           accessories = [], checklistItems = [],
           damageNotes, notes, signedBy, witnessedBy, branchId,
-          noDamageConfirmed,
         } = body;
 
         if (!lesseeName?.trim()) {

@@ -58,7 +58,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
         if (data.status === 'BOARDED' && !data.boardedAt) data.boardedAt = new Date();
         const passenger = await tx.tripPassenger.update({ where: { id: params.id }, data });
         return NextResponse.json(passenger);
-      } catch (e) {
+      } catch {
         return NextResponse.json({ error: 'Failed to update' }, { status: 500 });
       }
   });
@@ -87,7 +87,7 @@ export async function DELETE(req: NextRequest, props: { params: Promise<{ id: st
         if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 });
         await tx.tripPassenger.delete({ where: { id: params.id } });
         return NextResponse.json({ success: true });
-        } catch (e) {
+        } catch {
         return NextResponse.json({ error: 'Failed to delete' }, { status: 500 });
       }
   });

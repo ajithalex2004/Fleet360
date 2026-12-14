@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { getDrivers, api } from '@/services/mockData';
+import { getDrivers, api } from '@/services/maintenance-api';
 import { Driver } from '@/types/maintenance';
 import { shortId } from '@/lib/ui/display-id';
 

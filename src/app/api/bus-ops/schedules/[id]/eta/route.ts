@@ -34,7 +34,7 @@ import { predictEta, type TrackingPoint } from '@/lib/logistics/eta-predictor';
 import { raiseAlert } from '@/lib/alerts/raise';
 import { queueStopEventOnce } from '@/lib/bus-ops/trip-notification-events';
 
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 export const runtime = 'nodejs';
 
 /**

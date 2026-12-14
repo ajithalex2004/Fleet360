@@ -15,10 +15,9 @@ export const dynamic = 'force-dynamic';
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { withTenantRls } from '@/lib/rls';
 import { generateScheduleTemplate } from '@/lib/bus-ops/generate-schedule-template';
 
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 interface GenBody { from?: string; to?: string }
 
 export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {

@@ -162,9 +162,11 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     return quotationApprovalStage(nextStatus)
       ? withApprovalStart(response, { headers: req.headers, tenantId, referenceType: 'LEASE_QUOTATION', referenceId: params.id })
       : response;
-  } catch (e: any) {
+  } catch (e: unknown) {
     console.error(e);
-    const status = e?.status || 500;
-    return NextResponse.json({ error: e?.message || 'Internal server error' }, { status });
+    const err = typeof e === 'object' && e !== null ? (e as { status?: number; message?: string }) : undefined;
+    const status = typeof err?.status === 'number' ? err.status : 500;
+    const message = e instanceof Error ? e.message : err?.message;
+    return NextResponse.json({ error: message || 'Internal server error' }, { status });
   }
 }

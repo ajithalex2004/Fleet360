@@ -16,7 +16,7 @@
  * for Mapbox/Leaflet with the same data layer shape.
  */
 import React, { useMemo, useState } from 'react';
-import { Map, Layers, Eye, EyeOff, X, MapPin, Clock, Building2 } from 'lucide-react';
+import { Map, Layers, Eye, EyeOff, X, MapPin, Building2 } from 'lucide-react';
 import { PageHeader } from '@/components/bus-ops/theme';
 import { KpiCard, StatGrid } from '@/components/ui/page-theme';
 import {
@@ -74,7 +74,7 @@ export default function GisPage() {
     new Set(GIS_LAYERS.filter((l) => l.defaultVisible).map((l) => l.id))
   );
   const [selectedRoute, setSelectedRoute] = useState<RouteFeature | null>(null);
-  const [legendOpen, setLegendOpen] = useState(true);
+  const [legendOpen] = useState(true);
 
   // Auto-fit viewport to the actual GIS data (audit risk #20). Collects every
   // coordinate across the visible layers, finds the bounding box, and pads it
@@ -213,7 +213,7 @@ export default function GisPage() {
               {/* Demographics heatmap */}
               {enabled.has('demographics') && (
                 <g>
-                  {(GIS_DATA.demographics as PointFeature[]).map((d, i) => {
+                  {(GIS_DATA.demographics as PointFeature[]).map((d) => {
                     const [x, y] = project(d.lat, d.lng, view);
                     return <circle key={d.id} cx={x} cy={y} r="3" fill="#ec4899" fillOpacity="0.4" />;
                   })}
@@ -325,15 +325,6 @@ export default function GisPage() {
           </StatGrid>
         </div>
       </div>
-    </div>
-  );
-}
-
-function Mini({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div className="rounded-lg bg-[var(--bg-surface)]/50 border border-[var(--border-subtle)] px-3 py-2">
-      <p className="text-[10px] text-[var(--text-muted)] uppercase tracking-wider">{label}</p>
-      <p className="text-lg font-bold text-[var(--text-main)] mt-0.5">{value}</p>
     </div>
   );
 }

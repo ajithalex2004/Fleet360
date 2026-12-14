@@ -10,7 +10,9 @@
 import { Prisma, PrismaClient } from '@prisma/client';
 import type { TxClient } from '@/lib/rls';
 import { withSavepoint } from '@/lib/rental/locks';
-import { postOperationalJournalEntry } from '@/lib/finance/journal-service';
+import { postOperationalJournalEntry, type JournalTx } from '@/lib/finance/journal-service';
+
+type MatcherTx = Prisma.TransactionClient | PrismaClient | TxClient;
 
 export type FineLiabilityCategory =
   | 'DRIVER'
@@ -526,13 +528,20 @@ async function findMatchingRentalAgreementInDb(
 
 // 1. Match Drayage / Logistics (logistics_shipment_orders)
 async function findMatchingLogisticsShipment(
-  tx: any,
+  tx: MatcherTx,
   tenantId: string,
   vehicleId: string,
   eventDate: Date,
 ): Promise<{ id: string; shipmentNo: string | null; driverId: string | null; customerId: string | null } | null> {
   try {
-    const rows = await tx.$queryRawUnsafe(
+    const rows = await tx.$queryRawUnsafe<
+      Array<{
+        id: string;
+        shipment_no: string | null;
+        assigned_driver_id: string | null;
+        cargo_owner_customer_id: string | null;
+      }>
+    >(
       `SELECT id::text, shipment_no, assigned_driver_id::text, cargo_owner_customer_id::text
        FROM logistics_shipment_orders
        WHERE tenant_id = $1
@@ -565,13 +574,15 @@ async function findMatchingLogisticsShipment(
 
 // 2. Match Bus-Ops trip_schedules
 async function findMatchingBusOpsTrip(
-  tx: any,
+  tx: MatcherTx,
   tenantId: string,
   vehicleId: string,
   eventDate: Date,
 ): Promise<{ id: string; scheduleNumber: string | null; driverId: string | null } | null> {
   try {
-    const rows = await tx.$queryRawUnsafe(
+    const rows = await tx.$queryRawUnsafe<
+      Array<{ id: string; schedule_number: string | null; driver_id: string | null }>
+    >(
       `SELECT id::text, schedule_number, driver_id::text
        FROM trip_schedules
        WHERE tenant_id = $1
@@ -603,13 +614,15 @@ async function findMatchingBusOpsTrip(
 
 // 3. Match School-Bus trips (school_bus_trips)
 async function findMatchingSchoolBusTrip(
-  tx: any,
+  tx: MatcherTx,
   tenantId: string,
   vehicleId: string,
   eventDate: Date,
 ): Promise<{ id: string; tripName: string | null; driverId: string | null; driverName: string | null } | null> {
   try {
-    const rows = await tx.$queryRawUnsafe(
+    const rows = await tx.$queryRawUnsafe<
+      Array<{ id: string; route_name: string | null; driver_id: string | null; driver_name: string | null }>
+    >(
       `SELECT id::text, route_name, driver_id::text, driver_name
        FROM school_bus_trips
        WHERE tenant_id = $1
@@ -641,13 +654,15 @@ async function findMatchingSchoolBusTrip(
 
 // 4. Match Dispatch jobs (dispatch_jobs)
 async function findMatchingDispatchJob(
-  tx: any,
+  tx: MatcherTx,
   tenantId: string,
   vehicleId: string,
   eventDate: Date,
 ): Promise<{ id: string; jobNumber: string | null; driverId: string | null; customerId: string | null } | null> {
   try {
-    const rows = await tx.$queryRawUnsafe(
+    const rows = await tx.$queryRawUnsafe<
+      Array<{ id: string; job_number: string | null; driver_id: string | null; customer_id: string | null }>
+    >(
       `SELECT id::text, job_number, driver_id::text, customer_id::text
        FROM dispatch_jobs
        WHERE tenant_id = $1
@@ -679,13 +694,15 @@ async function findMatchingDispatchJob(
 
 // 5. Match Corporate Leasing contract (lease_contracts_v2)
 async function findMatchingLeaseContract(
-  tx: any,
+  tx: MatcherTx,
   tenantId: string,
   vehicleId: string,
   eventDate: Date,
 ): Promise<{ id: string; contractNo: string | null; customerId: string | null } | null> {
   try {
-    const rows = await tx.$queryRawUnsafe(
+    const rows = await tx.$queryRawUnsafe<
+      Array<{ id: string; contract_number: string | null; customer_id: string | null }>
+    >(
       `SELECT c.id::text, c.contract_number, c.customer_id::text
        FROM lease_contracts_v2 c
        JOIN lease_vehicle_assignments a ON a.contract_id = c.id
@@ -707,7 +724,9 @@ async function findMatchingLeaseContract(
     }
   } catch {
     try {
-      const rows = await tx.$queryRawUnsafe(
+      const rows = await tx.$queryRawUnsafe<
+        Array<{ id: string; agreement_no: string | null; customer_id: string | null }>
+      >(
         `SELECT id::text, agreement_no, customer_id::text
          FROM lease_agreements
          WHERE tenant_id = $1
@@ -736,7 +755,7 @@ async function findMatchingLeaseContract(
  * Uses 2160 Fine Recharge Clearing, AR (1100), and AP (2000).
  */
 export async function postFineMatchedGlEntry(
-  tx: any,
+  tx: MatcherTx,
   tenantId: string,
   fine: { id: string; fineAmount: number; fineDate?: Date | string; offenceType?: string | null; authority?: string | null },
   match: FineMatchResult,
@@ -795,7 +814,7 @@ export async function postFineMatchedGlEntry(
         },
       ];
 
-  return await postOperationalJournalEntry(tx as any, {
+  return await postOperationalJournalEntry(tx as unknown as JournalTx, {
     tenantId,
     entryDate,
     narration: `Traffic Fine ${fine.id.slice(0, 8)}: ${fine.offenceType || 'Violation'} matched to ${match.assignedTo}`,
