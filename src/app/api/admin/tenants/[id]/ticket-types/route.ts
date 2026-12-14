@@ -14,7 +14,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
 import { runAsTenant } from '@/lib/rls-scope';
 import { getTenantAccessMatrix, replaceTenantAccessMatrix } from '@/lib/service-tickets/access';
-import { loadServiceConfig } from '@/lib/service-config/load';
+import { loadServiceConfigsBatch } from '@/lib/service-config/load';
 import { ensureSeededForTenant } from '@/lib/service-config/schema';
 import { TICKET_TYPES_ORDER } from '@/types/service-tickets';
 import type { TicketType, TenantTicketTypeAccess } from '@/types/service-tickets';
@@ -68,8 +68,11 @@ export async function GET(req: NextRequest, { params }: RouteParams) {
     // label, icon, tone, prefix and default SLA without depending on the
     // legacy TICKET_TYPE_CONFIG file. Read as the authorized tenant: the
     // service_* tables are under RLS and a SUPER_ADMIN's own tenant differs.
-    const enriched = await Promise.all(matrix.map(async (row) => {
-      const cfg = await runAsTenant(tenantId, () => loadServiceConfig(tenantId, row.ticketType));
+    const cfgMap = await runAsTenant(tenantId, () =>
+      loadServiceConfigsBatch(tenantId, matrix.map((r) => r.ticketType)),
+    );
+    const enriched = matrix.map((row) => {
+      const cfg = cfgMap.get(row.ticketType);
       const meta = cfg ? {
         label: cfg.type.name,
         description: cfg.type.description ?? '',
@@ -79,7 +82,7 @@ export async function GET(req: NextRequest, { params }: RouteParams) {
         defaultSlaHours: cfg.rules.ticketing.priorityMatrix.Medium,
       } : null;
       return { ...row, meta };
-    }));
+    });
 
     return NextResponse.json({ ok: true, matrix: enriched });
   } catch (err) {

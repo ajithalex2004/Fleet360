@@ -24,7 +24,6 @@
 
 import { prisma } from '@/lib/prisma';
 import { ensureSeededForTenant } from './schema';
-import { loadRulesForChain } from './rules-schema';
 import { ensureRootScope, loadScopeChain } from './scopes-schema';
 import {
   RULE_CATEGORIES, RULE_DEFAULTS,
@@ -78,10 +77,141 @@ interface TypeRow {
   default_priority: string; sort_order: number; is_system: boolean;
 }
 interface MappingRow {
+  service_type_id: string;
   linked_module: string; sub_module: string | null;
   workflow_engine_enabled: boolean; notification_engine_enabled: boolean;
   approval_engine_enabled: boolean; finance_engine_enabled: boolean;
   dispatch_engine_enabled: boolean;
+}
+interface RuleRow {
+  service_type_id: string;
+  category: string;
+  rules: unknown;
+  scope_id: string | null;
+}
+
+/**
+ * Batch-resolve service config snapshots for many `(tenantId, serviceTypeKey)`
+ * pairs in a fixed O(1) number of SQL queries (root scope + scope chain +
+ * 1 query for `service_types` + 2 parallel queries for `service_module_mapping`
+ * and `service_rules`), instead of O(N × rule_categories) queries.
+ */
+export async function loadServiceConfigsBatch(
+  tenantId: string,
+  serviceTypeKeys: string[],
+  scopeId?: string,
+): Promise<Map<string, ResolvedServiceConfig>> {
+  const out = new Map<string, ResolvedServiceConfig>();
+  const distinctKeys = Array.from(new Set(serviceTypeKeys.filter(Boolean)));
+  if (distinctKeys.length === 0) return out;
+
+  // Auto-seed the tenant on first call. ensureSeededForTenant also creates
+  // the root scope and backfills any pre-2E rules to it.
+  await ensureSeededForTenant(tenantId);
+
+  // Default to the tenant root when no scope given.
+  const leafScopeId = scopeId ?? await ensureRootScope(tenantId);
+  const chain = await loadScopeChain(tenantId, leafScopeId);
+  if (chain.length === 0) return out;
+  const chainIds = chain.map(s => s.id);
+  const scopeOrder = new Map(chainIds.map((id, i) => [id, i]));
+  const scopeChain = chain.map(s => ({ id: s.id, name: s.name, level: s.level, isRoot: s.isRoot }));
+
+  const typeRows = await prisma.$queryRawUnsafe<TypeRow[]>(
+    `SELECT id::text, tenant_id, category_id::text, key, name, description, icon, tone,
+            default_priority, sort_order, is_system
+     FROM service_types
+     WHERE tenant_id = $1 AND key = ANY($2::text[]) AND deleted_at IS NULL`,
+    tenantId, distinctKeys,
+  ).catch(() => []);
+  if (typeRows.length === 0) return out;
+
+  const typeIds = typeRows.map(t => t.id);
+
+  const [mappingRows, ruleRows] = await Promise.all([
+    prisma.$queryRawUnsafe<MappingRow[]>(
+      `SELECT service_type_id::text, linked_module, sub_module,
+              workflow_engine_enabled, notification_engine_enabled,
+              approval_engine_enabled, finance_engine_enabled, dispatch_engine_enabled
+       FROM service_module_mapping
+       WHERE service_type_id = ANY($1::uuid[])`,
+      typeIds,
+    ).catch(() => []),
+    prisma.$queryRawUnsafe<RuleRow[]>(
+      `SELECT service_type_id::text, category, rules, scope_id::text
+       FROM service_rules
+       WHERE service_type_id = ANY($1::uuid[])
+         AND effective_to IS NULL
+         AND scope_id = ANY($2::uuid[])`,
+      typeIds, chainIds,
+    ).catch(() => []),
+  ]);
+
+  const mappingByType = new Map<string, MappingRow>();
+  for (const m of mappingRows) {
+    if (!mappingByType.has(m.service_type_id)) mappingByType.set(m.service_type_id, m);
+  }
+
+  // Pick the closest scope (earliest in chainIds) per (service_type_id, category).
+  const bestRuleByKey = new Map<string, { rules: Record<string, unknown>; scopeId: string; rank: number }>();
+  const fallbackScopeId = chainIds[chainIds.length - 1];
+  for (const r of ruleRows) {
+    const rank = scopeOrder.get(r.scope_id ?? '') ?? Infinity;
+    const mapKey = `${r.service_type_id}:${r.category}`;
+    const prev = bestRuleByKey.get(mapKey);
+    if (!prev || rank < prev.rank) {
+      bestRuleByKey.set(mapKey, {
+        rules: (r.rules && typeof r.rules === 'object' ? r.rules : {}) as Record<string, unknown>,
+        scopeId: r.scope_id ?? fallbackScopeId,
+        rank,
+      });
+    }
+  }
+
+  for (const t of typeRows) {
+    const rules: Record<string, unknown> = {};
+    const configured = {} as { [K in RuleCategory]: boolean };
+    const configuredAtScope = {} as { [K in RuleCategory]: string | null };
+
+    for (const cat of RULE_CATEGORIES) {
+      const hit = bestRuleByKey.get(`${t.id}:${cat}`) ?? null;
+      configured[cat] = hit !== null;
+      configuredAtScope[cat] = hit?.scopeId ?? null;
+      rules[cat] = {
+        ...(RULE_DEFAULTS[cat] as object),
+        ...(hit?.rules ?? {}),
+      };
+    }
+
+    const m = mappingByType.get(t.id);
+    out.set(t.key, {
+      type: {
+        id: t.id, tenantId: t.tenant_id, categoryId: t.category_id,
+        key: t.key, name: t.name, description: t.description, icon: t.icon,
+        tone: t.tone as ServiceTone,
+        defaultPriority: t.default_priority as DefaultPriority,
+        sortOrder: t.sort_order ?? 0,
+        isSystem: t.is_system,
+      },
+      mapping: m
+        ? {
+            linkedModule: m.linked_module as LinkedModule,
+            subModule: m.sub_module,
+            workflowEngineEnabled: m.workflow_engine_enabled,
+            notificationEngineEnabled: m.notification_engine_enabled,
+            approvalEngineEnabled: m.approval_engine_enabled,
+            financeEngineEnabled: m.finance_engine_enabled,
+            dispatchEngineEnabled: m.dispatch_engine_enabled,
+          }
+        : null,
+      rules: rules as unknown as RuleShapes,
+      configured,
+      configuredAtScope,
+      scopeChain,
+    });
+  }
+
+  return out;
 }
 
 /**
@@ -96,75 +226,6 @@ export async function loadServiceConfig(
   serviceTypeKey: string,
   scopeId?: string,
 ): Promise<ResolvedServiceConfig | null> {
-  // Auto-seed the tenant on first call. ensureSeededForTenant also creates
-  // the root scope and backfills any pre-2E rules to it.
-  await ensureSeededForTenant(tenantId);
-
-  // Default to the tenant root when no scope given.
-  const leafScopeId = scopeId ?? await ensureRootScope(tenantId);
-  const chain = await loadScopeChain(tenantId, leafScopeId);
-  if (chain.length === 0) return null;
-  const chainIds = chain.map(s => s.id);
-
-  const typeRows = await prisma.$queryRawUnsafe<TypeRow[]>(
-    `SELECT id::text, tenant_id, category_id::text, key, name, description, icon, tone,
-            default_priority, sort_order, is_system
-     FROM service_types
-     WHERE tenant_id = $1 AND key = $2 AND deleted_at IS NULL
-     LIMIT 1`,
-    tenantId, serviceTypeKey,
-  ).catch(() => []);
-  const t = typeRows[0];
-  if (!t) return null;
-
-  const mappingRows = await prisma.$queryRawUnsafe<MappingRow[]>(
-    `SELECT linked_module, sub_module,
-            workflow_engine_enabled, notification_engine_enabled,
-            approval_engine_enabled, finance_engine_enabled, dispatch_engine_enabled
-     FROM service_module_mapping
-     WHERE service_type_id = $1::uuid`,
-    t.id,
-  ).catch(() => []);
-
-  // Resolve every category against the chain.
-  const rules: Record<string, unknown> = {};
-  const configured = {} as { [K in RuleCategory]: boolean };
-  const configuredAtScope = {} as { [K in RuleCategory]: string | null };
-
-  await Promise.all(RULE_CATEGORIES.map(async (cat) => {
-    const hit = await loadRulesForChain<Record<string, unknown>>(t.id, cat, chainIds);
-    configured[cat] = hit !== null;
-    configuredAtScope[cat] = hit?.scopeId ?? null;
-    rules[cat] = {
-      ...(RULE_DEFAULTS[cat] as object),
-      ...((hit?.rules ?? {}) as object),
-    };
-  }));
-
-  const m = mappingRows[0];
-  return {
-    type: {
-      id: t.id, tenantId: t.tenant_id, categoryId: t.category_id,
-      key: t.key, name: t.name, description: t.description, icon: t.icon,
-      tone: t.tone as ServiceTone,
-      defaultPriority: t.default_priority as DefaultPriority,
-      sortOrder: t.sort_order ?? 0,
-      isSystem: t.is_system,
-    },
-    mapping: m
-      ? {
-          linkedModule: m.linked_module as LinkedModule,
-          subModule: m.sub_module,
-          workflowEngineEnabled: m.workflow_engine_enabled,
-          notificationEngineEnabled: m.notification_engine_enabled,
-          approvalEngineEnabled: m.approval_engine_enabled,
-          financeEngineEnabled: m.finance_engine_enabled,
-          dispatchEngineEnabled: m.dispatch_engine_enabled,
-        }
-      : null,
-    rules: rules as unknown as RuleShapes,
-    configured,
-    configuredAtScope,
-    scopeChain: chain.map(s => ({ id: s.id, name: s.name, level: s.level, isRoot: s.isRoot })),
-  };
+  const batch = await loadServiceConfigsBatch(tenantId, [serviceTypeKey], scopeId);
+  return batch.get(serviceTypeKey) ?? null;
 }
