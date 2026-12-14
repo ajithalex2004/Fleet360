@@ -1,0 +1,42 @@
+{
+  "name": "Fleet360 — Customer Portal",
+  "short_name": "Customer Portal",
+  "description": "Raise and track Field Service & Transport requests, view live technician ETA, and download signed Field Service Reports.",
+  "start_url": "/customer-portal",
+  "scope": "/customer-portal",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0f172a",
+  "theme_color": "#2563eb",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "New Service Request",
+      "short_name": "New Request",
+      "description": "Raise a new Field Service request",
+      "url": "/customer-portal/new-request",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Active Requests",
+      "short_name": "Active",
+      "description": "Track open requests & technician ETA",
+      "url": "/customer-portal/requests",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
+    }
+  ],
+  "categories": ["business", "productivity", "utilities"]
+}
