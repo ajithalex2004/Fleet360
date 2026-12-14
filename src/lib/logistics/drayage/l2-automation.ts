@@ -732,8 +732,8 @@ export async function updateDrayageReturnTerminal(
   const jobStatus = String(job.status || 'PENDING').trim();
 
   // Enforce the exact status window:
-  // Unlocked starting from EN_ROUTE_WAREHOUSE on L1, through PLACED_AT_RAMP / PLACED_AT_YARD / MT_Reassign to Yard / READY_FOR_PICKUP, and L2 - PENDING.
-  // Locked before EN_ROUTE_WAREHOUSE on L1 and locked after L2 - PENDING.
+  // Unlocked from CONTAINER_PICKED on L1 (container picked at the port) through the customer steps and L2 - PENDING.
+  // Locked before the container is picked on L1 and locked after L2 - PENDING.
   const isAllowed = canChangeDrayageReturnTerminal({
     jobPhase,
     jobCode: String(job.job_code || ''),
@@ -746,7 +746,7 @@ export async function updateDrayageReturnTerminal(
   if (!isAllowed) {
     throw new Error(
       jobPhase === 'L1'
-        ? `Return Terminal can only be changed after the container exits the port on L1 (starting from EN_ROUTE_WAREHOUSE through PLACED_AT_RAMP / PLACED_AT_YARD / MT_Reassign to Yard / READY_FOR_PICKUP). Current status: ${jobStatus}.`
+        ? `Return Terminal can only be changed once the container has been picked up at the port on L1 (from CONTAINER_PICKED until the L2 is assigned). Current status: ${jobStatus}.`
         : `Return Terminal for L2 jobs can only be changed while in PENDING status (before L2 Vehicle Assignment). Current status: ${jobStatus}.`,
     );
   }

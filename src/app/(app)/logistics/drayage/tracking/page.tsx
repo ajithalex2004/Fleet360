@@ -1736,10 +1736,10 @@ export default function DrayageJobTrackingPage() {
                           onClick={() => handleOpenChangeReturnTerminal(activeJob)}
                           title={
                             canChangeRet
-                              ? 'Unlocked: Change L2 Empty Return Terminal (Post-Port Exit through L2 - PENDING)'
+                              ? 'Unlocked: Change L2 Empty Return Terminal (from Container Picked on L1 through L2 - PENDING)'
                               : activeJob.jobPhase === 'L2'
                               ? 'Locked: L2 Return Terminal is locked after L2 - PENDING (Vehicle Assigned)'
-                              : 'Locked: Change Return Terminal unlocks starting at EN_ROUTE_WAREHOUSE (after exiting the port)'
+                              : 'Locked: Change Return Terminal unlocks once the container is picked up at the port (Container Picked)'
                           }
                           className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors ${
                             canChangeRet
