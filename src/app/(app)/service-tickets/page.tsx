@@ -17,7 +17,7 @@
 
 import { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import Link from 'next/link';
-import { Headphones, Plus, AlertCircle, Clock, ChevronDown, Star, Send, Inbox, ExternalLink, ListTree, Users, Calendar, Smartphone, ShieldCheck, BarChart3, FileSpreadsheet, ClipboardCheck, MapPin, LayoutGrid } from 'lucide-react';
+import { Headphones, Plus, AlertCircle, Clock, ChevronDown, Star, Inbox, ExternalLink, ListTree, Users, Calendar, Smartphone, ShieldCheck, BarChart3, FileSpreadsheet, ClipboardCheck, MapPin, LayoutGrid } from 'lucide-react';
 import { PageHeader } from '@/components/ui/page-theme';
 import SmartDataGrid, { type SmartDataGridColumn, type KpiTile, type BulkAction } from '@/components/ui/SmartDataGrid';
 import { TICKET_PRIORITIES } from '@/types/service-tickets';
@@ -465,8 +465,8 @@ export default function ServiceTicketsHome() {
   // ── Smart data grid: columns, KPIs, bulk actions ─────────────────────
   // Row-action handlers change every render; the memoised columns call them
   // through a ref so the grid's column state isn't reset on each render.
-  const rowActions = useRef({ handleStatusChange, openForward: setForwardingTicket, open360: setDrawerTicketId });
-  rowActions.current = { handleStatusChange, openForward: setForwardingTicket, open360: setDrawerTicketId };
+  const rowActions = useRef({ handleStatusChange, open360: setDrawerTicketId });
+  rowActions.current = { handleStatusChange, open360: setDrawerTicketId };
 
   const columns = useMemo<SmartDataGridColumn<ServiceTicket>[]>(() => {
     return [
@@ -857,15 +857,13 @@ function RowActions({ ticket, actions }: {
   ticket: ServiceTicket;
   actions: {
     handleStatusChange: (t: ServiceTicket, s: StatusTarget) => void;
-    openForward: (t: ServiceTicket) => void;
     open360: (id: string) => void;
   };
 }) {
   const awaitingApproval = ticket.status === 'Awaiting Approval';
-  const isTerminal = ['Resolved', 'Completed', 'Closed', 'Rejected'].includes(ticket.status);
   const canAcknowledge = ticket.status === 'Pending';
-  const canAssign = ['Pending', 'Acknowledged', 'Escalated', 'Assigned'].includes(ticket.status);
-  const canEscalate = ['Pending', 'Acknowledged', 'Assigned', 'In Progress'].includes(ticket.status);
+  const canAssign = ['Acknowledged', 'Escalated', 'Assigned'].includes(ticket.status);
+  const canEscalate = ['Acknowledged', 'Assigned'].includes(ticket.status);
   const go = (s: StatusTarget) => (e: React.MouseEvent) => { e.stopPropagation(); actions.handleStatusChange(ticket, s); };
   const btn = 'text-[11px] px-2 py-1 rounded-md font-semibold whitespace-nowrap';
   return (
@@ -890,12 +888,6 @@ function RowActions({ ticket, actions }: {
       )}
       {canEscalate && (
         <button onClick={go('Escalated')} className={`${btn} bg-rose-600 hover:bg-rose-500 text-white`}>Escalate</button>
-      )}
-      {!isTerminal && !awaitingApproval && (
-        <button onClick={(e) => { e.stopPropagation(); actions.openForward(ticket); }} title="Optional: transfer to another department"
-          className={`${btn} bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-main)] border border-[var(--border-subtle)] inline-flex items-center gap-1`}>
-          <Send className="w-3 h-3" /> Forward
-        </button>
       )}
     </div>
   );
