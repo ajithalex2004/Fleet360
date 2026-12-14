@@ -3,7 +3,7 @@
 Generated from `src/lib/authz/policy-matrix.ts` and `SYSTEM_ROLES` by `tests/unit/authz-policy-matrix.test.ts`.
 Do not edit by hand: run `UPDATE_AUTHZ_MATRIX=1 npx vitest run tests/unit/authz-policy-matrix.test.ts`.
 
-- Policy version: `2026-12-14.3`
+- Policy version: `2026-12-14.4`
 - Permission catalogue version: `6da8dd3a` (324 permissions)
 
 ## API areas
@@ -55,7 +55,8 @@ Do not edit by hand: run `UPDATE_AUTHZ_MATRIX=1 npx vitest run tests/unit/authz-
 | `esign/verify` | 1 | external | external |
 | `exchange` | 20 | partner | partner |
 | `files` | 1 | self | self |
-| `finance` | 58 | module `finance` | module `finance` |
+| `finance` | 61 | module `finance` | module `finance` |
+| `finance/peppol/webhook` | 1 | external | external |
 | `fleet` | 36 | module `fleet` | module `fleet` |
 | `garages` | 2 | module `maintenance` | module `maintenance` |
 | `health` | 2 | external | external |

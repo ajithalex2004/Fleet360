@@ -10,6 +10,9 @@ interface CreditNote {
   issue_date: string; status: string; applied_amount: string;
   refunded_at: string | null; refund_method: string | null;
   issued_by: string | null; notes: string | null; created_at: string;
+  peppol_status?: string | null;
+  fta_status?: string | null;
+  fta_clearance_id?: string | null;
 }
 
 interface InvoiceOption {
@@ -286,6 +289,8 @@ export default function CreditNotesPage() {
   const [showCreate, setCreate]     = useState(false);
   const [applyingCn, setApplyingCn] = useState<CreditNote | null>(null);
   const [actioning, setAct]         = useState<string | null>(null);
+  const [transmittingCn, setTransmittingCn] = useState<string | null>(null);
+  const [peppolToast, setPeppolToast] = useState<{ ok: boolean; msg: string } | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -318,6 +323,29 @@ export default function CreditNotesPage() {
     setAct(null); load();
   };
 
+  const transmitCnToPeppol = async (cn: CreditNote) => {
+    setTransmittingCn(cn.id);
+    setPeppolToast(null);
+    try {
+      const res = await fetch(`/api/finance/invoices/${encodeURIComponent(cn.id)}/peppol-xml`, {
+        method: 'POST',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const detail = Array.isArray(data.details) ? ` — ${data.details.join('; ')}` : '';
+        setPeppolToast({ ok: false, msg: `${cn.cn_number}: ${data.error || 'PINT-AE validation failed'}${detail}` });
+      } else {
+        setPeppolToast({
+          ok: Boolean(data.ok),
+          msg: `${cn.cn_number} (UBL 381) → FTA ${data.ftaStatus}${data.ftaClearanceId ? ` · ${data.ftaClearanceId}` : ''}`,
+        });
+        await load();
+      }
+    } finally {
+      setTransmittingCn(null);
+    }
+  };
+
   const countOf = (s: string) => counts.find(c => c.status === s);
   const totalDraft = parseFloat(countOf('DRAFT')?.total ?? '0');
 
@@ -326,13 +354,34 @@ export default function CreditNotesPage() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold text-[var(--text-main)]">Credit Notes</h1>
-          <p className="text-[var(--text-muted)] text-xs mt-0.5">Issue, apply, and track credit adjustments</p>
+          <p className="text-[var(--text-muted)] text-xs mt-0.5">Issue, apply, and transmit UAE PINT-AE (381) credit adjustments</p>
         </div>
-        <button onClick={() => setCreate(true)}
-          className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-xl text-sm">
-          + New Credit Note
-        </button>
+        <div className="flex items-center gap-2">
+          <a
+            href="/finance/e-invoicing"
+            className="px-3.5 py-2 border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] text-[var(--text-main)] font-medium rounded-xl text-xs"
+          >
+            🇦🇪 FTA Status Tracker
+          </a>
+          <button onClick={() => setCreate(true)}
+            className="px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white font-semibold rounded-xl text-sm">
+            + New Credit Note
+          </button>
+        </div>
       </div>
+
+      {peppolToast && (
+        <div
+          className={`rounded-xl border px-4 py-3 text-xs flex items-center justify-between gap-3 ${
+            peppolToast.ok
+              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-500'
+              : 'bg-rose-500/10 border-rose-500/30 text-rose-500'
+          }`}
+        >
+          <span className="font-medium">{peppolToast.msg}</span>
+          <button type="button" onClick={() => setPeppolToast(null)} className="opacity-70 hover:opacity-100">×</button>
+        </div>
+      )}
 
       {/* KPI Cards */}
       <StatGrid cols={5}>
@@ -392,6 +441,7 @@ export default function CreditNotesPage() {
                 <th className="text-right px-5 py-3">Amount</th>
                 <th className="text-left px-5 py-3">Issue Date</th>
                 <th className="text-left px-5 py-3">Status</th>
+                <th className="text-left px-5 py-3">FTA PINT-AE</th>
                 <th className="text-right px-5 py-3">Actions</th>
               </tr>
             </thead>
@@ -412,14 +462,57 @@ export default function CreditNotesPage() {
                       {cn.status}
                     </span>
                   </td>
+                  <td className="px-5 py-3">
+                    {cn.fta_status ? (
+                      <div>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                          cn.fta_status === 'CLEARED'
+                            ? 'bg-emerald-500/15 text-emerald-500 border-emerald-500/30'
+                            : cn.fta_status === 'REJECTED' || cn.fta_status === 'ERROR'
+                              ? 'bg-rose-500/15 text-rose-500 border-rose-500/30'
+                              : 'bg-blue-500/15 text-blue-400 border-blue-500/30'
+                        }`}>
+                          {cn.fta_status}
+                        </span>
+                        {cn.fta_clearance_id && (
+                          <p className="font-mono text-[10px] text-[var(--text-faint)] mt-0.5 truncate max-w-[140px]">
+                            {cn.fta_clearance_id}
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      <span className="text-[11px] text-[var(--text-faint)]">—</span>
+                    )}
+                  </td>
                   <td className="px-5 py-3 text-right">
-                    <div className="flex justify-end gap-1">
+                    <div className="flex justify-end gap-1 flex-wrap">
                       {cn.status === 'DRAFT' && (
                         <button onClick={() => doAction(cn.id, 'issue', { issuedBy: 'Finance' })}
                           disabled={actioning === cn.id}
                           className="text-xs px-2 py-1 rounded-lg bg-blue-500/20 text-blue-400 hover:bg-blue-500/30 disabled:opacity-50">
                           {actioning === cn.id ? '…' : '📤 Issue'}
                         </button>
+                      )}
+                      {cn.status !== 'DRAFT' && cn.status !== 'VOIDED' && (
+                        <>
+                          <a
+                            href={`/api/finance/invoices/${encodeURIComponent(cn.id)}/peppol-xml?format=xml`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-xs px-2 py-1 rounded-lg border border-[var(--border-subtle)] text-[var(--text-main)] hover:bg-[var(--bg-surface-hover)]"
+                            title="Download UBL 2.1 PINT-AE Credit Note (381) XML"
+                          >
+                            XML
+                          </a>
+                          <button
+                            onClick={() => void transmitCnToPeppol(cn)}
+                            disabled={transmittingCn === cn.id}
+                            className="text-xs px-2 py-1 rounded-lg bg-emerald-500/15 text-emerald-500 hover:bg-emerald-500/25 disabled:opacity-50"
+                            title="Validate & transmit Credit Note (381) to UAE MoF ASP"
+                          >
+                            {transmittingCn === cn.id ? '…' : '🇦🇪 FTA'}
+                          </button>
+                        </>
                       )}
                       {cn.status === 'ISSUED' && (
                         <>

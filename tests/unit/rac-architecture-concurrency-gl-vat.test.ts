@@ -395,7 +395,8 @@ describe('Section 4.3 — UAE FTA TLV QR Code & PEPPOL PINT AE (380/381, S + O, 
       ],
     });
     expect(creditNoteXml.isValid).toBe(true);
-    expect(creditNoteXml.xml).toContain('<cbc:InvoiceTypeCode listID="UNCL1001">381</cbc:InvoiceTypeCode>');
+    expect(creditNoteXml.xml).toContain('<CreditNote xmlns="urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2"');
+    expect(creditNoteXml.xml).toContain('<cbc:CreditNoteTypeCode listID="UNCL1001">381</cbc:CreditNoteTypeCode>');
     expect(creditNoteXml.xml).toContain('<cac:BillingReference>');
     expect(creditNoteXml.xml).toContain('<cbc:ID>RINV-000105</cbc:ID>');
   });

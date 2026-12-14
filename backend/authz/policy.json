@@ -1,5 +1,5 @@
 {
- "policyVersion": "2026-12-14.3",
+ "policyVersion": "2026-12-14.4",
  "catalogueVersion": "6da8dd3a",
  "catalogue": [
   "leasing:view:*",
@@ -811,6 +811,15 @@
    "write": {
     "kind": "module",
     "module": "finance"
+   }
+  },
+  {
+   "prefix": "finance/peppol/webhook",
+   "read": {
+    "kind": "external"
+   },
+   "write": {
+    "kind": "external"
    }
   },
   {

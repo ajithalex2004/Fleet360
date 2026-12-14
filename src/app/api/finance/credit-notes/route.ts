@@ -12,6 +12,7 @@ import { prisma } from '@/lib/prisma';
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 import { nextDocumentNumber } from '@/lib/finance/document-number';
 import { postOperationalJournalEntry } from '@/lib/finance/journal-service';
+import { withSavepoint } from '@/lib/rental/locks';
 // Tables come from migrations (the last: 20261005090000_finance_tenant_tables).
 // A request runs no DDL: the runtime role may not create tables, and the
 // failed statement aborted the request's transaction, so every query after
@@ -47,13 +48,62 @@ export async function GET(req: NextRequest) {
         `SELECT * FROM finance_credit_notes ${where} ORDER BY created_at DESC LIMIT $${pi} OFFSET $${pi+1}`,
         ...params, limit, offset
       );
+
+      // Enrich credit notes with latest UAE Peppol PINT-AE / FTA TDDS clearance status
+      const cnIds = rows.map((r) => String(r.id)).filter(Boolean);
+      const txStatusMap = new Map<
+        string,
+        { peppol_status: string; fta_status: string; fta_clearance_id: string | null; submission_id: string }
+      >();
+      if (cnIds.length > 0) {
+        const peppolRows = await withSavepoint(
+          tx,
+          'cn_peppol_status_lookup',
+          () =>
+            tx.$queryRawUnsafe<
+              Array<{
+                source_id: string;
+                peppol_status: string;
+                fta_status: string;
+                fta_clearance_id: string | null;
+                submission_id: string;
+              }>
+            >(
+              `SELECT DISTINCT ON (source_id)
+                      source_id, peppol_status, fta_status, fta_clearance_id, submission_id
+                 FROM public.peppol_transmissions
+                WHERE tenant_id = $1
+                  AND document_type_code = '381'
+                  AND source_id = ANY($2::text[])
+                ORDER BY source_id, transmitted_at DESC`,
+              tenantId,
+              cnIds,
+            ),
+          [],
+        );
+        for (const pr of peppolRows) {
+          txStatusMap.set(pr.source_id, pr);
+        }
+      }
+
+      const enriched = rows.map((r) => {
+        const st = txStatusMap.get(String(r.id));
+        return {
+          ...r,
+          peppol_status: st?.peppol_status ?? null,
+          fta_status: st?.fta_status ?? null,
+          fta_clearance_id: st?.fta_clearance_id ?? null,
+          peppol_submission_id: st?.submission_id ?? null,
+        };
+      });
+
       const counts = await tx.$queryRawUnsafe<{ status: string; count: string; total: string }[]>(
         `SELECT status, COUNT(*)::text as count, COALESCE(SUM(total_amount),0)::text as total
            FROM finance_credit_notes WHERE tenant_id = $1 AND deleted_at IS NULL GROUP BY status`,
         tenantId,
       );
 
-      return NextResponse.json({ data: rows, counts, page, limit });
+      return NextResponse.json({ data: enriched, counts, page, limit });
     });
   } catch (err) {
     console.error('[finance/credit-notes GET]', err);
