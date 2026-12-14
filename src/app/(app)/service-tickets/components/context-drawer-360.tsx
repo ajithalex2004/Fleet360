@@ -662,9 +662,9 @@ export function ContextDrawer360({
 }
 
 /**
- * Footer actions. Operations can directly Acknowledge, Assign, Escalate, or
- * Resolve requests without forwarding first; Forward remains an optional
- * handoff action. Mirrors RowActions on the list page.
+ * Footer actions. Operations can directly Acknowledge, Assign, or Escalate
+ * requests without forwarding first (resolution comes from the technician);
+ * Forward remains an optional handoff action. Mirrors RowActions on the list page.
  */
 function DrawerFooter({ ticket, onStatusChange, onForward }: {
   ticket: ServiceTicket | null;
@@ -685,12 +685,15 @@ function DrawerFooter({ ticket, onStatusChange, onForward }: {
     if (status === 'Pending') {
       actions.push({ label: 'Acknowledge', onClick: () => onStatusChange?.('Acknowledged'), cls: 'bg-blue-600 hover:bg-blue-500 text-white' });
     }
-    if (status === 'Pending' || status === 'Acknowledged') {
-      actions.push({ label: 'Assign', onClick: () => onStatusChange?.('Assigned'), cls: 'bg-violet-600 hover:bg-violet-500 text-white' });
-      actions.push({ label: 'Escalate', onClick: () => onStatusChange?.('Escalated'), cls: 'bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30' });
+    if (['Pending', 'Acknowledged', 'Escalated', 'Assigned'].includes(status)) {
+      actions.push({
+        label: status === 'Assigned' && ticket.assignedTo ? 'Reassign' : 'Assign',
+        onClick: () => onStatusChange?.('Assigned'),
+        cls: 'bg-violet-600 hover:bg-violet-500 text-white',
+      });
     }
-    if (['Acknowledged', 'Assigned', 'Escalated', 'In Progress'].includes(status)) {
-      actions.push({ label: 'Resolve', onClick: () => onStatusChange?.('Resolved'), cls: 'bg-emerald-600 hover:bg-emerald-500 text-white' });
+    if (['Pending', 'Acknowledged', 'Assigned', 'In Progress'].includes(status)) {
+      actions.push({ label: 'Escalate', onClick: () => onStatusChange?.('Escalated'), cls: 'bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30' });
     }
     if (onForward && !isTerminal) {
       actions.push({ label: 'Forward', onClick: onForward, cls: 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700' });

@@ -17,7 +17,7 @@
 
 import { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import Link from 'next/link';
-import { Headphones, Plus, AlertCircle, Clock, ChevronRight, ChevronDown, Star, Send, Inbox, ExternalLink, ListTree, Users, Calendar, Smartphone, ShieldCheck, BarChart3, FileSpreadsheet, ClipboardCheck, MapPin, LayoutGrid } from 'lucide-react';
+import { Headphones, Plus, AlertCircle, Clock, ChevronDown, Star, Send, Inbox, ExternalLink, ListTree, Users, Calendar, Smartphone, ShieldCheck, BarChart3, FileSpreadsheet, ClipboardCheck, MapPin, LayoutGrid } from 'lucide-react';
 import { PageHeader } from '@/components/ui/page-theme';
 import SmartDataGrid, { type SmartDataGridColumn, type KpiTile, type BulkAction } from '@/components/ui/SmartDataGrid';
 import { TICKET_PRIORITIES } from '@/types/service-tickets';
@@ -365,7 +365,7 @@ export default function ServiceTicketsHome() {
 
   // ── Bulk ─────────────────────────────────────────────────────────────
   const handleBulk = async (
-    newStatus: 'Acknowledged' | 'Resolved' | 'Assigned' | 'Escalated',
+    newStatus: 'Acknowledged' | 'Assigned' | 'Escalated',
     selection: ServiceTicket[],
   ) => {
     const targets = selection.filter(t => t.status !== 'Awaiting Approval');
@@ -580,11 +580,11 @@ export default function ServiceTicketsHome() {
     ];
   }, [tickets, pendingAckCount]);
 
-  // Bulk actions apply directly to selected requests (no triage gate required).
+  // Bulk actions apply directly to selected requests (resolution comes from the technician).
   const bulkActions = useMemo<BulkAction<ServiceTicket>[]>(() => (
-    (['Acknowledged', 'Assigned', 'Escalated', 'Resolved'] as const).map((status) => ({
+    (['Acknowledged', 'Assigned', 'Escalated'] as const).map((status) => ({
       key: status,
-      label: { Acknowledged: 'Acknowledge', Assigned: 'Assign', Escalated: 'Escalate', Resolved: 'Resolve' }[status],
+      label: { Acknowledged: 'Acknowledge', Assigned: 'Assign', Escalated: 'Escalate' }[status],
       run: (rows: ServiceTicket[]) => handleBulkRef.current(status, rows),
     }))
   ), []);
@@ -863,6 +863,9 @@ function RowActions({ ticket, actions }: {
 }) {
   const awaitingApproval = ticket.status === 'Awaiting Approval';
   const isTerminal = ['Resolved', 'Completed', 'Closed', 'Rejected'].includes(ticket.status);
+  const canAcknowledge = ticket.status === 'Pending';
+  const canAssign = ['Pending', 'Acknowledged', 'Escalated', 'Assigned'].includes(ticket.status);
+  const canEscalate = ['Pending', 'Acknowledged', 'Assigned', 'In Progress'].includes(ticket.status);
   const go = (s: StatusTarget) => (e: React.MouseEvent) => { e.stopPropagation(); actions.handleStatusChange(ticket, s); };
   const btn = 'text-[11px] px-2 py-1 rounded-md font-semibold whitespace-nowrap';
   return (
@@ -877,19 +880,16 @@ function RowActions({ ticket, actions }: {
           <button onClick={go('Rejected')} className={`${btn} bg-rose-600 hover:bg-rose-500 text-white`}>Reject</button>
         </>
       )}
-      {ticket.status === 'Pending' && (
+      {canAcknowledge && (
         <button onClick={go('Acknowledged')} className={`${btn} bg-blue-600 hover:bg-blue-500 text-white`}>Acknowledge</button>
       )}
-      {(ticket.status === 'Pending' || ticket.status === 'Acknowledged') && (
-        <>
-          <button onClick={go('Assigned')} className={`${btn} bg-violet-600 hover:bg-violet-500 text-white`}>Assign</button>
-          <button onClick={go('Escalated')} className={`${btn} bg-rose-600 hover:bg-rose-500 text-white`}>Escalate</button>
-        </>
-      )}
-      {['Acknowledged', 'Assigned', 'Escalated', 'In Progress'].includes(ticket.status) && (
-        <button onClick={go('Resolved')} className={`${btn} bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-0.5`}>
-          Resolve <ChevronRight className="w-3 h-3" />
+      {canAssign && (
+        <button onClick={go('Assigned')} className={`${btn} bg-violet-600 hover:bg-violet-500 text-white`}>
+          {ticket.status === 'Assigned' && ticket.assignedTo ? 'Reassign' : 'Assign'}
         </button>
+      )}
+      {canEscalate && (
+        <button onClick={go('Escalated')} className={`${btn} bg-rose-600 hover:bg-rose-500 text-white`}>Escalate</button>
       )}
       {!isTerminal && !awaitingApproval && (
         <button onClick={(e) => { e.stopPropagation(); actions.openForward(ticket); }} title="Optional: transfer to another department"
