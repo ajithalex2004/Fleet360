@@ -56,10 +56,10 @@ export async function GET(req: NextRequest) {
 
   try {
     const data = await withTenantRls(prisma, tenantId, async (tx) => {
-      const [connector, sellerProfile] = await Promise.all([
-        loadActiveAspConnector(tx, tenantId),
-        loadTenantEinvoiceSeller(tx, tenantId),
-      ]);
+      // Run sequentially inside a single PostgreSQL transaction because both helpers
+      // use SAVEPOINTs (concurrent Promise.all SAVEPOINTs collide on LIFO release).
+      const connector = await loadActiveAspConnector(tx, tenantId);
+      const sellerProfile = await loadTenantEinvoiceSeller(tx, tenantId);
       return {
         connector: connector.summary,
         readiness: sellerProfile?.readiness ?? null,
