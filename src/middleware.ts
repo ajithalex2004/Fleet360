@@ -501,6 +501,6 @@ export const config = {
      *  - static brand icons & PWA files in public/ (avoiding unnecessary session/Redis hits)
      *  - /static/* (public static assets)
      */
-    '/((?!_next/static|_next/image|favicon\\.ico|favicon\\.png|icon-192\\.png|icon-512\\.png|logo-fleet360\\.png|manifest\\.json|manifest-technician\\.json|counter-sw\\.js|static/).*)',
+    '/((?!_next/static|_next/image|favicon\\.ico|favicon\\.png|icon-192\\.png|icon-512\\.png|logo-fleet360\\.png|manifest\\.json|manifest-technician\\.json|manifest-customer-portal\\.json|counter-sw\\.js|customer-portal-sw\\.js|push-sw\\.js|static/).*)',
   ],
 };
