@@ -21,7 +21,7 @@ import { requireDriverSessionForTenant } from '@/lib/driver-session';
 import { requireActiveDriver } from '@/lib/driver-app-actor';
 import { evaluateReportTransition } from '@/lib/driver-reports';
 
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 export async function POST(
   req: NextRequest,
   props: { params: Promise<{ id: string }> },
@@ -52,6 +52,7 @@ export async function POST(
         SELECT id, tenant_id, driver_id, status
         FROM driver_reports
         WHERE id = ${params.id}::uuid
+          AND tenant_id = ${ctx.tenantId}::uuid
         LIMIT 1
       `;
       if (rows.length === 0) {
@@ -96,6 +97,7 @@ export async function POST(
             cancelled_at = NOW(),
             updated_at = NOW()
         WHERE id = ${r.id}::uuid
+          AND tenant_id = ${ctx.tenantId}::uuid
       `;
 
       return NextResponse.json({

@@ -20,8 +20,6 @@ import { withAuditedAction } from '@/lib/audited-action';
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
-type Row = Record<string, unknown>;
-
 interface Subscription {
   id:                string;
   tenant_id:         string;
@@ -82,7 +80,7 @@ async function nextInvoiceNumber(tx: TxClient, tenantId: string): Promise<string
 // ---------------------------------------------------------------------------
 // Core billing logic for a single subscription (returns line items & totals)
 // ---------------------------------------------------------------------------
-async function computeBilling(tx: TxClient, sub: Subscription, _tenantName: string): Promise<{
+async function computeBilling(tx: TxClient, sub: Subscription): Promise<{
   lineItems: LineItem[];
   subtotal:  number;
   vatAmount: number;
@@ -177,6 +175,14 @@ export async function GET(_req: NextRequest) {
   }
 
   const { tenantId } = authz;
+  const isSuperAdmin =
+    authz.role === 'SUPER_ADMIN' || _req.headers.get('x-user-role') === 'SUPER_ADMIN';
+  if (!isSuperAdmin) {
+    return NextResponse.json(
+      { error: 'SUPER_ADMIN role required to view platform auto-invoicing runs' },
+      { status: 403 },
+    );
+  }
 
   try {
     return await withTenantRls(prisma, tenantId, async (tx) => {
@@ -208,11 +214,12 @@ export async function GET(_req: NextRequest) {
 
       const lastRun = serializedRuns[0] ?? null;
 
-      // Pending subscriptions count (due today or overdue, still active)
+      // Pending subscriptions count scoped to active tenant (or platform when super-admin queries)
       type PendingRow = { cnt: bigint };
       const [pendingRow] = await tx.$queryRawUnsafe<PendingRow[]>(
         `SELECT COUNT(*) AS cnt FROM tenant_module_subscriptions
-          WHERE status = 'ACTIVE' AND next_billing_date <= CURRENT_DATE`
+          WHERE tenant_id = $1 AND status = 'ACTIVE' AND next_billing_date <= CURRENT_DATE`,
+        tenantId,
       );
 
       return NextResponse.json({
@@ -242,7 +249,7 @@ async function handlePOST(req: NextRequest) {
     return NextResponse.json({ error: authz.error }, { status: authz.status });
   }
 
-  const isSuperAdmin = (authz as any).role === 'SUPER_ADMIN' || req.headers.get('x-user-role') === 'SUPER_ADMIN';
+  const isSuperAdmin = authz.role === 'SUPER_ADMIN' || req.headers.get('x-user-role') === 'SUPER_ADMIN';
   if (!isSuperAdmin) {
     return NextResponse.json({ error: 'SUPER_ADMIN role required for platform auto-invoicing' }, { status: 403 });
   }
@@ -307,7 +314,7 @@ async function handlePOST(req: NextRequest) {
           const tenantEmail = tenant?.contact_email ?? null;
 
           // 3b. Compute line items
-          const { lineItems, subtotal, vatAmount, total } = await computeBilling(tx, sub, tenantName);
+          const { lineItems, subtotal, vatAmount, total } = await computeBilling(tx, sub);
 
           // Next billing date calculation
           const currentNbd = (sub.next_billing_date instanceof Date)

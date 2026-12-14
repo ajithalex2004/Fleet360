@@ -12,11 +12,13 @@ import {
   PINNED_LAUNCHERS,
   PLATFORM_DIRECTORY,
   PLATFORM_FILTER_CHIPS,
+  applyLivePlatformMetrics,
   filterPlatformModules,
   resolvePinnedLaunchers,
   type DirectoryFilterKey,
   type PlatformIconKey,
   type PlatformModuleEntry,
+  type PlatformModuleMetric,
 } from './modules-directory';
 import {
   ArrowUpRight,
@@ -99,6 +101,9 @@ export default function PlatformPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string>(PLATFORM_DIRECTORY[0].id);
   const [pendingApprovals, setPendingApprovals] = useState<number | null>(null);
+  const [liveMetrics, setLiveMetrics] = useState<Record<string, PlatformModuleMetric[]> | null>(null);
+  const [livePinnedSummaries, setLivePinnedSummaries] = useState<Record<string, string> | null>(null);
+  const [metricsUpdatedAt, setMetricsUpdatedAt] = useState<string | null>(null);
   const inspectorRef = useRef<HTMLElement | null>(null);
 
   const canOpen = useCallback(
@@ -158,10 +163,13 @@ export default function PlatformPage() {
     }
   }, [isAuthenticated, tenant?.defaultLanguage, isLoading, setLanguage]);
 
-  // Fetch live pending approvals badge count for signed-in users.
+  // Fetch live pending approvals badge count + live tenant module KPIs for signed-in users.
   useEffect(() => {
     if (!isAuthenticated) {
       setPendingApprovals(null);
+      setLiveMetrics(null);
+      setLivePinnedSummaries(null);
+      setMetricsUpdatedAt(null);
       return;
     }
     let cancelled = false;
@@ -180,14 +188,41 @@ export default function PlatformPage() {
       .catch(() => {
         if (!cancelled) setPendingApprovals(null);
       });
+
+    fetch('/api/platform/metrics', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data?.ok) return;
+        if (data.metrics && typeof data.metrics === 'object') {
+          setLiveMetrics(data.metrics as Record<string, PlatformModuleMetric[]>);
+        }
+        if (data.pinnedSummaries && typeof data.pinnedSummaries === 'object') {
+          setLivePinnedSummaries(data.pinnedSummaries as Record<string, string>);
+        }
+        if (typeof data.generatedAt === 'string') {
+          setMetricsUpdatedAt(data.generatedAt);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setLiveMetrics(null);
+          setLivePinnedSummaries(null);
+          setMetricsUpdatedAt(null);
+        }
+      });
+
     return () => {
       cancelled = true;
     };
   }, [isAuthenticated, tenant?.id]);
 
   const accessibleModules = useMemo(
-    () => PLATFORM_DIRECTORY.filter((m) => canOpen(m.id)),
-    [canOpen],
+    () =>
+      applyLivePlatformMetrics(
+        PLATFORM_DIRECTORY.filter((m) => canOpen(m.id)),
+        liveMetrics,
+      ),
+    [canOpen, liveMetrics],
   );
 
   const filteredModules = useMemo(
@@ -196,8 +231,8 @@ export default function PlatformPage() {
   );
 
   const pinnedLaunchers = useMemo(
-    () => resolvePinnedLaunchers(accessibleModules),
-    [accessibleModules],
+    () => resolvePinnedLaunchers(accessibleModules, livePinnedSummaries),
+    [accessibleModules, livePinnedSummaries],
   );
 
   const chipCounts = useMemo(() => {
@@ -776,6 +811,14 @@ export default function PlatformPage() {
             </span>
           </div>
           <div className="flex items-center gap-3">
+            {metricsUpdatedAt && (
+              <>
+                <span className="pf-font-mono text-[11px]" style={{ color: 'var(--pf-primary)' }}>
+                  {tLabel('Live Tenant KPIs')}
+                </span>
+                <span>·</span>
+              </>
+            )}
             <span>{tLabel('Split Directory & Module Inspector')}</span>
             <span>·</span>
             <span>{PINNED_LAUNCHERS.length} {tLabel('Pinned')}</span>

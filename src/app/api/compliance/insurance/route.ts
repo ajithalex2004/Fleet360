@@ -41,7 +41,9 @@ export async function POST(req: NextRequest) {
     try {
         const bodyRaw = await req.json();
       const body = stripTenantOwnershipFields(bodyRaw);
-        const insurancePolicy = await tx.insurancePolicy.create({ data: body as Prisma.InsurancePolicyUncheckedCreateInput });
+        const insurancePolicy = await tx.insurancePolicy.create({
+          data: { ...body, tenantId } as Prisma.InsurancePolicyUncheckedCreateInput,
+        });
         return NextResponse.json(insurancePolicy, { status: 201 });
         } catch (e) {
         console.error('Error creating insurance policy:', e);

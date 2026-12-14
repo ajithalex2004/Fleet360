@@ -48,25 +48,37 @@ export async function PATCH(
 
   return withTenantRls(prisma, tenantId, async (tx) => {
     try {
-            const body = await request.json();
+            const bodyRaw = await request.json();
+            const body = stripTenantOwnershipFields(bodyRaw);
 
             const data: Record<string, unknown> = {};
             if (body.make !== undefined) data.make = body.make;
             if (body.model !== undefined) data.model = body.model;
             if (body.type !== undefined) data.type = body.type;
-            if (body.year !== undefined) data.year = body.year ? BigInt(body.year) : null;
+            if (body.year !== undefined) data.year = body.year ? BigInt(body.year as number | string) : null;
             if (body.licensePlate !== undefined) data.licensePlate = body.licensePlate;
             if (body.license_plate !== undefined) data.licensePlate = body.license_plate;
             if (body.vin !== undefined) data.vin = body.vin;
             if (body.status !== undefined) data.status = body.status;
-            if (body.currentOdometer !== undefined) data.currentMileage = body.currentOdometer ? BigInt(body.currentOdometer) : null;
-            if (body.currentMileage !== undefined) data.currentMileage = body.currentMileage ? BigInt(body.currentMileage) : null;
-            if (body.registrationExpiry !== undefined) data.registrationExpiry = body.registrationExpiry ? new Date(body.registrationExpiry) : null;
-            if (body.insuranceExpiry !== undefined) data.insuranceExpiry = body.insuranceExpiry ? new Date(body.insuranceExpiry) : null;
+            if (body.currentOdometer !== undefined) data.currentMileage = body.currentOdometer ? BigInt(body.currentOdometer as number | string) : null;
+            if (body.currentMileage !== undefined) data.currentMileage = body.currentMileage ? BigInt(body.currentMileage as number | string) : null;
+            if (body.registrationExpiry !== undefined) data.registrationExpiry = body.registrationExpiry ? new Date(body.registrationExpiry as string) : null;
+            if (body.insuranceExpiry !== undefined) data.insuranceExpiry = body.insuranceExpiry ? new Date(body.insuranceExpiry as string) : null;
 
-            const updated = await tx.vehicle.update({
-                where: { id: params.id },
+            const existing = await tx.vehicle.findFirst({
+                where: { id: params.id, tenantId, deletedAt: null },
+                select: { id: true },
+            });
+            if (!existing) {
+                return NextResponse.json({ error: 'Vehicle not found' }, { status: 404 });
+            }
+
+            await tx.vehicle.updateMany({
+                where: { id: params.id, tenantId },
                 data,
+            });
+            const updated = await tx.vehicle.findFirst({
+                where: { id: params.id, tenantId },
             });
 
             return NextResponse.json(JSON.parse(JSON.stringify(updated)));
@@ -92,10 +104,13 @@ export async function DELETE(
 
   return withTenantRls(prisma, tenantId, async (tx) => {
     try {
-            await tx.vehicle.update({
-                where: { id: params.id },
+            const res = await tx.vehicle.updateMany({
+                where: { id: params.id, tenantId },
                 data: { deletedAt: new Date() },
             });
+            if (res.count === 0) {
+                return NextResponse.json({ error: 'Vehicle not found' }, { status: 404 });
+            }
             return NextResponse.json({ success: true });
             } catch (e) {
             console.error('Failed to delete vehicle:', e);
