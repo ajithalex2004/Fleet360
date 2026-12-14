@@ -6,7 +6,7 @@ import {
   type DrayageDbClient,
 } from '@/lib/logistics/drayage-domain';
 
-const NOW = new Date('2026-12-10T08:00:00.000Z');
+const NOW = new Date();
 const hoursFromNow = (h: number) => new Date(NOW.getTime() + h * 3_600_000).toISOString();
 
 const l2Row = {
