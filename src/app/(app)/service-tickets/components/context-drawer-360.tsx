@@ -19,7 +19,6 @@ import {
   Truck,
   Zap,
   RotateCcw,
-  Send,
   Building2,
 } from 'lucide-react';
 import type { TicketContext360Data } from '@/lib/service-tickets/context-360-engine';
@@ -663,8 +662,9 @@ export function ContextDrawer360({
 }
 
 /**
- * Footer actions. Operations Triage may only route a ticket (Forward); the
- * owning department then progresses it. Mirrors RowActions on the page.
+ * Footer actions. Operations can directly Acknowledge, Assign, Escalate, or
+ * Resolve requests without forwarding first; Forward remains an optional
+ * handoff action. Mirrors RowActions on the list page.
  */
 function DrawerFooter({ ticket, onStatusChange, onForward }: {
   ticket: ServiceTicket | null;
@@ -674,44 +674,38 @@ function DrawerFooter({ ticket, onStatusChange, onForward }: {
   // No handlers (e.g. the ticket details page) → no actions to offer.
   if (!ticket || (!onStatusChange && !onForward)) return null;
   const status = ticket.status;
-  const inTriage = (ticket.assignedDepartment || 'OPERATIONS_TRIAGE') === 'OPERATIONS_TRIAGE';
+  const isTerminal = ['Resolved', 'Completed', 'Closed', 'Rejected'].includes(status);
   const btn = 'flex-1 py-2.5 rounded-xl font-semibold text-xs transition-colors';
   const actions: Array<{ label: string; onClick: () => void; cls: string }> = [];
 
   if (status === 'Awaiting Approval') {
     actions.push({ label: 'Approve', onClick: () => onStatusChange?.('Pending'), cls: 'bg-emerald-600 hover:bg-emerald-500 text-white' });
     actions.push({ label: 'Reject', onClick: () => onStatusChange?.('Rejected'), cls: 'bg-rose-600 hover:bg-rose-500 text-white' });
-  } else if (inTriage) {
-    if (onForward) {
-      actions.push({ label: 'Forward to a department', onClick: onForward, cls: 'bg-violet-600 hover:bg-violet-500 text-white' });
-    }
   } else {
     if (status === 'Pending') {
-      actions.push({ label: 'Acknowledge', onClick: () => onStatusChange?.('Acknowledged'), cls: 'bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 border border-blue-500/30' });
+      actions.push({ label: 'Acknowledge', onClick: () => onStatusChange?.('Acknowledged'), cls: 'bg-blue-600 hover:bg-blue-500 text-white' });
     }
     if (status === 'Pending' || status === 'Acknowledged') {
-      actions.push({ label: 'Assign', onClick: () => onStatusChange?.('Assigned'), cls: 'bg-violet-600/20 hover:bg-violet-600/30 text-violet-300 border border-violet-500/30' });
+      actions.push({ label: 'Assign', onClick: () => onStatusChange?.('Assigned'), cls: 'bg-violet-600 hover:bg-violet-500 text-white' });
       actions.push({ label: 'Escalate', onClick: () => onStatusChange?.('Escalated'), cls: 'bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30' });
     }
     if (['Acknowledged', 'Assigned', 'Escalated', 'In Progress'].includes(status)) {
       actions.push({ label: 'Resolve', onClick: () => onStatusChange?.('Resolved'), cls: 'bg-emerald-600 hover:bg-emerald-500 text-white' });
     }
+    if (onForward && !isTerminal) {
+      actions.push({ label: 'Forward', onClick: onForward, cls: 'bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700' });
+    }
   }
 
   return (
     <div className="p-4 border-t border-slate-800 bg-slate-900/80 space-y-2">
-      {inTriage && status !== 'Awaiting Approval' && (
-        <p className="text-[11px] text-amber-300/90 flex items-center gap-1.5">
-          <Send className="w-3 h-3" /> In Operations Triage — forward it to the owning department to action it.
-        </p>
-      )}
       {actions.length > 0 ? (
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2">
           {actions.map((a) => (
             <button key={a.label} onClick={a.onClick} className={`${btn} ${a.cls}`}>{a.label}</button>
           ))}
         </div>
-      ) : !inTriage && (
+      ) : (
         <p className="text-[11px] text-slate-500">No further actions — request is {status}.</p>
       )}
     </div>

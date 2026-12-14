@@ -227,23 +227,10 @@ export async function PATCH(req: NextRequest, { params }: RouteParams) {
         }
       }
 
-      // P0 Governance: Operations Triage can route a ticket (Forward) but has
-      // no authority to action it. Mirrors the client-side gate in
-      // src/app/(app)/service-tickets/page.tsx (canProgress) — enforced here too so
-      // a direct API call can't bypass the button-level UI restriction.
-      const PROGRESSION_STATUSES = ['Acknowledged', 'Assigned', 'Escalated', 'Resolved'];
-      if (PROGRESSION_STATUSES.includes(body.status as string)) {
-        const existingCustomFields = (existing.custom_fields && typeof existing.custom_fields === 'object')
-          ? (existing.custom_fields as Record<string, unknown>)
-          : {};
-        const assignedDepartment = (existingCustomFields.assignedDepartment as string) || 'OPERATIONS_TRIAGE';
-        if (assignedDepartment === 'OPERATIONS_TRIAGE') {
-          return NextResponse.json(
-            { ok: false, error: 'This ticket is still in Operations Triage — forward it to the owning department before taking further action.' },
-            { status: 403 }
-          );
-        }
-      }
+      // Operations / Dispatch owns incoming requests directly and may Acknowledge,
+      // Assign, Escalate, or Resolve without a mandatory department handoff first.
+      // Forwarding to another department remains available via /forward as an
+      // optional cross-department escalation path.
 
       // P0 Safety: closing a ticket that grounded its vehicle may release
       // the vehicle — but only when nothing else still holds it (another
