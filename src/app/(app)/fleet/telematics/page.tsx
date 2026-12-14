@@ -49,7 +49,13 @@ import {
   MoreVertical,
   Map,
   ExternalLink,
+  Plug,
 } from 'lucide-react';
+import TurnkeyConnectorsPanel from '@/components/telematics/TurnkeyConnectorsPanel';
+import {
+  parseProviderId,
+  samplePayloadForProvider,
+} from '@/lib/telematics/provider-adapters';
 
 const FleetLiveMap = dynamic(() => import('@/components/shared/FleetLiveMap'), {
   ssr: false,
@@ -290,13 +296,13 @@ export default function TelematicsPage() {
   }, []);
 
   // Active Tab state
-  const [activeTab, setActiveTab] = useState<'devices' | 'automation' | 'safety' | 'simulator' | 'guide'>('devices');
+  const [activeTab, setActiveTab] = useState<'devices' | 'connectors' | 'automation' | 'safety' | 'simulator' | 'guide'>('devices');
   const [automationData, setAutomationData] = useState<TelematicsAutomationData | null>(null);
   const [automationLoading, setAutomationLoading] = useState(false);
   const [analyticsData, setAnalyticsData] = useState<TelematicsAnalyticsData | null>(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
 
-  const [simVendor, setSimVendor] = useState<'flespi' | 'teltonika' | 'traccar' | 'generic'>('flespi');
+  const [simVendor, setSimVendor] = useState<'teltonika' | 'ruptela' | 'wialon' | 'geotab' | 'samsara' | 'flespi' | 'generic'>('teltonika');
   const [simPayload, setSimPayload] = useState('');
   const [simSubmitting, setSimSubmitting] = useState(false);
   const [simResponse, setSimResponse] = useState<SimWebhookResponse | null>(null);
@@ -434,7 +440,7 @@ export default function TelematicsPage() {
     };
   }, [fetchDevices, fetchAutomation, fetchAnalytics, activeTab]);
 
-  // Check for ?history= query param on load
+  // Check for ?history= or ?tab= query params on load
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const sp = new URLSearchParams(window.location.search);
@@ -442,14 +448,23 @@ export default function TelematicsPage() {
       if (hist) {
         setHistoryModalVehicle({ id: hist, codeOrPlate: hist });
       }
+      const tab = sp.get('tab');
+      if (tab === 'connectors' || tab === 'automation' || tab === 'safety' || tab === 'simulator' || tab === 'guide' || tab === 'devices') {
+        setActiveTab(tab);
+      }
     }
   }, []);
 
   // Load sample payloads for simulator
   useEffect(() => {
-    const defaultImei = devices.find((d) => d.deviceId)?.deviceId || '864201047281920';
+    const firstPaired = devices.find((d) => d.deviceId);
+    const defaultImei = firstPaired?.deviceId || '864201047281920';
+    const defaultLabel = firstPaired?.licensePlate || firstPaired?.vehicleCode || 'DXB-FLEET-01';
 
-    if (simVendor === 'flespi') {
+    const certifiedProvider = parseProviderId(simVendor);
+    if (certifiedProvider) {
+      setSimPayload(JSON.stringify(samplePayloadForProvider(certifiedProvider, defaultImei, defaultLabel), null, 2));
+    } else if (simVendor === 'flespi') {
       setSimPayload(
         JSON.stringify(
           [
@@ -468,49 +483,6 @@ export default function TelematicsPage() {
               'battery.voltage': 24.2,
             },
           ],
-          null,
-          2,
-        ),
-      );
-    } else if (simVendor === 'teltonika') {
-      setSimPayload(
-        JSON.stringify(
-          {
-            imei: defaultImei,
-            timestamp: new Date().toISOString(),
-            lat: 25.1025,
-            lng: 55.1984,
-            speed: 82,
-            angle: 270,
-            altitude: 20,
-            io: {
-              ignition: 1,
-              odometer: 89450,
-              fuel: 65,
-              battery_voltage: 12.8,
-              sos: 0,
-            },
-          },
-          null,
-          2,
-        ),
-      );
-    } else if (simVendor === 'traccar') {
-      setSimPayload(
-        JSON.stringify(
-          {
-            deviceId: defaultImei,
-            fixTime: new Date().toISOString(),
-            latitude: 24.9812,
-            longitude: 55.0841,
-            speed: 52.3,
-            course: 90,
-            attributes: {
-              ignition: true,
-              odometer: 112400,
-              fuelLevel: 84,
-            },
-          },
           null,
           2,
         ),
@@ -549,8 +521,13 @@ export default function TelematicsPage() {
         return;
       }
 
+      const certifiedProvider = parseProviderId(simVendor);
+      const endpoint = certifiedProvider
+        ? `/api/telematics/webhook?provider=${certifiedProvider}`
+        : '/api/telematics/webhook';
+
       // Signed in: the webhook records the ping for this session's tenant.
-      const res = await fetch('/api/telematics/webhook', {
+      const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(parsedBody),
@@ -720,6 +697,18 @@ export default function TelematicsPage() {
         </button>
 
         <button
+          onClick={() => setActiveTab('connectors')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition shrink-0 ${
+            activeTab === 'connectors'
+              ? 'bg-indigo-600 text-white shadow'
+              : 'text-[var(--text-muted)] hover:text-[var(--text-main)] hover:bg-[var(--bg-surface)]/50'
+          }`}
+        >
+          <Plug className="w-4 h-4" />
+          Turnkey Connectors (5)
+        </button>
+
+        <button
           onClick={() => setActiveTab('automation')}
           className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition shrink-0 ${
             activeTab === 'automation'
@@ -767,6 +756,11 @@ export default function TelematicsPage() {
           Gateway Setup Guide
         </button>
       </div>
+
+      {/* TAB 1B: Turnkey Telematics Connectors (5 Certified Providers) */}
+      {activeTab === 'connectors' && (
+        <TurnkeyConnectorsPanel onDevicesUpdated={() => void fetchDevices(false)} />
+      )}
 
       {/* TAB 1: Live Devices Grid & Map */}
       {activeTab === 'devices' && (
@@ -1924,8 +1918,8 @@ export default function TelematicsPage() {
                 </p>
               </div>
 
-              <div className="flex items-center gap-1 bg-[var(--bg-canvas)] p-1 rounded-xl border border-[var(--border-subtle)]">
-                {(['flespi', 'teltonika', 'traccar', 'generic'] as const).map((vendor) => (
+              <div className="flex flex-wrap items-center gap-1 bg-[var(--bg-canvas)] p-1 rounded-xl border border-[var(--border-subtle)]">
+                {(['teltonika', 'ruptela', 'wialon', 'geotab', 'samsara', 'flespi', 'generic'] as const).map((vendor) => (
                   <button
                     key={vendor}
                     onClick={() => setSimVendor(vendor)}
@@ -1949,13 +1943,13 @@ export default function TelematicsPage() {
                 value={simPayload}
                 onChange={(e) => setSimPayload(e.target.value)}
                 rows={12}
-                className="w-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl p-3 font-mono text-xs text-amber-200 focus:outline-none focus:border-amber-500 shadow-inner"
+                className="w-full bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl p-3 font-mono text-xs text-[var(--text-main)] focus:outline-none focus:border-amber-500 shadow-inner"
               />
             </div>
 
             <div className="flex items-center justify-between pt-2">
               <span className="text-[11px] text-[var(--text-faint)] font-mono">
-                Target: POST /api/telematics/webhook
+                Target: POST /api/telematics/webhook{parseProviderId(simVendor) ? `?provider=${simVendor}` : ''}
               </span>
               <button
                 onClick={handleSimulateWebhook}
@@ -2000,58 +1994,66 @@ export default function TelematicsPage() {
         </div>
       )}
 
-      {/* TAB 3: Gateway Setup Guide */}
+      {/* TAB 5: Gateway Setup Guide */}
       {activeTab === 'guide' && (
         <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 p-6 space-y-6">
-          <div>
-            <h3 className="text-lg font-bold text-[var(--text-main)]">Telematics Gateway Configuration Guide</h3>
-            <p className="text-xs text-[var(--text-muted)] mt-1">
-              Configure your telematics platform (Flespi stream, Teltonika FOTA WEB, Traccar forwarder) to push telemetry to Fleet360.
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h3 className="text-lg font-bold text-[var(--text-main)]">Telematics Gateway Configuration Guide</h3>
+              <p className="text-xs text-[var(--text-muted)] mt-1">
+                Connect Teltonika, Ruptela, Wialon, Geotab, or Samsara with per-tenant SHA-256 webhook keys and 1-click live vehicle mapping.
+              </p>
+            </div>
+            <button
+              onClick={() => setActiveTab('connectors')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-sm transition"
+            >
+              <Plug className="w-4 h-4" />
+              Open Turnkey Connectors (1-Click Setup)
+            </button>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
             <div className="p-4 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-2">
-              <p className="font-bold text-cyan-400 uppercase tracking-wider">1. Webhook Endpoint URL</p>
+              <p className="font-bold text-cyan-600 dark:text-cyan-400 uppercase tracking-wider">1. Certified Provider Ingest Endpoints</p>
               <div className="flex items-center justify-between p-2 rounded bg-[var(--bg-surface)] font-mono text-[var(--text-main)] border border-[var(--border-subtle)]">
-                <span className="truncate">https://your-domain.com/api/telematics/webhook</span>
+                <span className="truncate">POST /api/telematics/ingest/{'{teltonika|ruptela|wialon|geotab|samsara}'}</span>
                 <button
-                  onClick={() => handleCopyUrl('https://your-domain.com/api/telematics/webhook')}
+                  onClick={() => handleCopyUrl('/api/telematics/ingest/teltonika')}
                   className="text-[var(--text-muted)] hover:text-[var(--text-main)] ml-2"
                 >
-                  {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                  {copied ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
                 </button>
               </div>
             </div>
 
             <div className="p-4 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] space-y-2">
-              <p className="font-bold text-cyan-400 uppercase tracking-wider">2. Authentication</p>
+              <p className="font-bold text-cyan-600 dark:text-cyan-400 uppercase tracking-wider">2. Per-Tenant API Key Authentication</p>
               <div className="p-2 rounded bg-[var(--bg-surface)] text-[var(--text-main)] border border-[var(--border-subtle)]">
-                <span>A signed-in Fleet360 session; pings are recorded for your own company. Direct gateway credentials are issued per tenant on request.</span>
+                <span>
+                  Generate a tenant-scoped <code className="font-mono">X-Telematics-Key</code> in 1 click under{' '}
+                  <strong>Turnkey Connectors</strong>. Keys are stored as SHA-256 hashes and resolve your tenant automatically inside PostgreSQL RLS.
+                </span>
               </div>
             </div>
           </div>
 
           <div className="space-y-2">
             <p className="text-xs font-bold text-[var(--text-main)] uppercase tracking-wider">
-              Sample cURL Test Command:
+              Sample cURL Command (Teltonika Codec 8E JSON):
             </p>
-            <div className="bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl p-4 font-mono text-xs text-emerald-400 overflow-x-auto">
-              <code>{`curl -X POST https://your-domain.com/api/telematics/webhook \\
+            <div className="bg-[var(--bg-canvas)] border border-[var(--border-subtle)] rounded-xl p-4 font-mono text-xs text-emerald-700 dark:text-emerald-400 overflow-x-auto">
+              <code>{`curl -X POST https://your-domain.com/api/telematics/ingest/teltonika \\
   -H "Content-Type: application/json" \\
-  -H "Cookie: xl-session=<your session>" \\
-  -d '[
-    {
-      "ident": "864201047281920",
-      "timestamp": ${Math.floor(Date.now() / 1000)},
-      "position.latitude": 25.0418,
-      "position.longitude": 55.1402,
-      "position.speed": 64.5,
-      "position.direction": 142,
-      "can.vehicle.mileage": 148200,
-      "can.fuel.level": 78
-    }
-  ]'`}</code>
+  -H "X-Telematics-Key: fl360_tel_telt_<your-generated-key>" \\
+  -d '{
+    "imei": "864201047281920",
+    "timestamp": ${Date.now()},
+    "latlng": "25.041820,55.140210",
+    "speed": 64.5,
+    "angle": 142,
+    "io": { "239": 1, "16": 148200000, "89": 78, "66": 13850 }
+  }'`}</code>
             </div>
           </div>
         </div>

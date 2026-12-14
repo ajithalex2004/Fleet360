@@ -200,6 +200,14 @@ const RULE_EXEMPTIONS = [
     owner: 'Field Service Management Engineering',
     test: 'tests/unit/fsm-route-and-integrations.test.ts',
   },
+  {
+    file: 'src/app/api/telematics/ingest/[provider]/route.ts', method: 'POST', type: 'missing_auth',
+    reason: 'Certified external telematics provider gateways (Teltonika, Ruptela, Wialon, Geotab, Samsara) have no operator session. The handler verifies the SHA-256 hash of X-Telematics-Key against public.telematics_connectors inside withWebhookTenant and runs all device mapping and GPS telemetry ingestion strictly inside withTenantRls for the key owner tenant. Client tenant headers and body ownership fields are stripped.',
+    authMechanism: 'Per-tenant SHA-256 hashed API key (X-Telematics-Key) + provider match via withWebhookTenant',
+    dataScope: 'Device mappings, GPS pings, vehicle state and telemetry alerts of the key owner tenant only',
+    owner: 'Fleet & Telematics Engineering',
+    test: 'tests/unit/telematics-turnkey-connectors.test.ts',
+  },
   // ── Session & Platform Bootstrap ───────────────────────────────────────────
   {
     file: 'src/app/api/admin/session/route.ts',

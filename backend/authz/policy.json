@@ -1,5 +1,5 @@
 {
- "policyVersion": "2026-12-14.1",
+ "policyVersion": "2026-12-14.2",
  "catalogueVersion": "6da8dd3a",
  "catalogue": [
   "leasing:view:*",
@@ -1332,6 +1332,15 @@
    "write": {
     "kind": "module",
     "module": "fleet"
+   }
+  },
+  {
+   "prefix": "telematics/ingest",
+   "read": {
+    "kind": "external"
+   },
+   "write": {
+    "kind": "external"
    }
   },
   {

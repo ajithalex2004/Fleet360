@@ -3,7 +3,7 @@
 Generated from `src/lib/authz/policy-matrix.ts` and `SYSTEM_ROLES` by `tests/unit/authz-policy-matrix.test.ts`.
 Do not edit by hand: run `UPDATE_AUTHZ_MATRIX=1 npx vitest run tests/unit/authz-policy-matrix.test.ts`.
 
-- Policy version: `2026-12-14.1`
+- Policy version: `2026-12-14.2`
 - Permission catalogue version: `6da8dd3a` (324 permissions)
 
 ## API areas
@@ -107,7 +107,8 @@ Do not edit by hand: run `UPDATE_AUTHZ_MATRIX=1 npx vitest run tests/unit/authz-
 | `shipper-portal` | 9 | external | external |
 | `stripe` | 1 | external | external |
 | `sustainability` | 3 | module `sustainability` | module `sustainability` |
-| `telematics` | 5 | module `fleet` | module `fleet` |
+| `telematics` | 8 | module `fleet` | module `fleet` |
+| `telematics/ingest` | 1 | external | external |
 | `tenant` | 1 | self | tenant-admin |
 | `tenant-branches` | 1 | self | tenant-admin |
 | `tenant-subscriptions` | 2 | tenant-admin | tenant-admin |

@@ -33,7 +33,7 @@
  */
 import type { ModuleKey } from '@/lib/modules';
 
-export const POLICY_VERSION = '2026-12-14.1';
+export const POLICY_VERSION = '2026-12-14.2';
 
 export type Rule =
   | { kind: 'module'; module: ModuleKey; action?: 'view' | 'create' | 'edit' | 'delete' | 'approve' | 'export' }
@@ -116,6 +116,7 @@ export const AREAS: Readonly<Record<string, AreaRule>> = {
   'integrations/enterprise/webhook': EXTERNAL,
   'bus-ops/gateway': EXTERNAL,
   'assets/ble/ingest': EXTERNAL,
+  'telematics/ingest': EXTERNAL,
   'service-tickets/iot-ingest': EXTERNAL,
   'service-tickets/email-ingest': EXTERNAL,
   'service-tickets/track': EXTERNAL,
