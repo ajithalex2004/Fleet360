@@ -87,6 +87,21 @@ import {
   getDrayageDriverStatus,
   type DrayageDriverStatusTone,
 } from '@/lib/logistics/drayage-driver-status';
+import type {
+  DrayageJob,
+  MappedVehicle,
+  MappedDriver,
+  DrayageTrailer,
+  DrayageTerminal,
+  DrayageWarehouse,
+  DemurrageRisk,
+  BogieComboRecommendation,
+  StreetTurnRecommendation,
+  SmartBackhaulHoldItem,
+  AutoPilotDispatchItem,
+  Vehicle4FactorScore,
+} from '@/components/logistics/drayage/assignment/types';
+import { PcsTokenModal } from '@/components/logistics/drayage/assignment/PcsTokenModal';
 
 /** Dark-theme chip colours for the Driver App status line in the Status column. */
 const DRIVER_STATUS_TONE_WEB_CLASSES: Record<DrayageDriverStatusTone, string> = {
@@ -102,323 +117,6 @@ const DRIVER_STATUS_TONE_WEB_CLASSES: Record<DrayageDriverStatusTone, string> = 
   teal: 'bg-teal-500/10 border-teal-500/30 text-teal-300',
   slate: 'bg-slate-500/10 border-slate-500/30 text-slate-300',
 };
-
-interface DrayageJob {
-  id: string;
-  jobCode: string;
-  jobPhase: 'L1' | 'L2';
-  shipmentType: string;
-  status: string;
-  priority: string;
-  customerName: string;
-  warehouseName: string;
-  warehouseId?: string | null;
-  terminalName: string;
-  terminalId?: string | null;
-  returnTerminalName?: string | null;
-  returnTerminalId?: string | null;
-  originTerminalName?: string | null;
-  originTerminalId?: string | null;
-  containerNumber: string;
-  containerSize: string;
-  containerType: string;
-  doExpiryDate?: string | null;
-  tokenNumber: string | null;
-  assignedVehicleId: string | null;
-  assignedVehiclePlate: string | null;
-  assignedDriverId: string | null;
-  assignedDriverName: string | null;
-  assignedTrailerId: string | null;
-  assignedTrailerPlate: string | null;
-  rateAmountAed: number;
-  driverAllowanceAed: number;
-  notes: string | null;
-  createdAt: string;
-  cargoWeightKg?: number;
-  shippingLine?: string;
-  bogieJobId?: string | null;
-  streetTurnJobId?: string | null;
-  customsInspection?: boolean;
-  municipalityInspection?: boolean;
-  cpipInspection?: boolean;
-  mercInspection?: boolean;
-  boxcareInspection?: boolean;
-  podRequired?: boolean;
-  pcsTokenNumber?: string | null;
-  pcsSlotStart?: string | null;
-  pcsSlotEnd?: string | null;
-  pcsTokenStatus?: string | null;
-  updatedAt?: string | null;
-  l2PrebookedToken?: string | null;
-  inspectionStatus?: string | null;
-  doStatus?: string | null;
-  placementLocation?: 'RAMP' | 'YARD' | null;
-  trailerDetached?: boolean;
-  /** Remain Coupled: truck stays coupled to the container at the customer. */
-  remainCoupled?: boolean;
-  /** Phase 2: L1 planned to follow this job on the same truck after Return to Port. */
-  plannedNextL1Id?: string | null;
-  /** Phase 2: this pending L1 is reserved as the planned next job of that job. */
-  reservedForJobId?: string | null;
-  l2Activated?: boolean;
-  etcTime?: string | null;
-  customerPortal?: {
-    trackingToken: string;
-    shareablePath: string;
-    customerToken?: string;
-    customerShareablePath?: string;
-    clientToken?: string;
-    clientShareablePath?: string;
-    rampToken?: string;
-    rampShareablePath?: string;
-    customerLinkActive?: boolean;
-    clientLinkActive?: boolean;
-    rampLinkActive?: boolean;
-    customerWhatsApp: string;
-    customerEmail: string;
-    clientName?: string;
-    clientWhatsApp?: string;
-    clientEmail?: string;
-    rampContactName?: string;
-    rampWhatsApp?: string;
-    autoAlertsEnabled: boolean;
-  };
-  riskRadar?: {
-    portFreeTimeExpiry: string;
-    portDemurrageHoursRemaining: number;
-    portFreeDaysAllowed: number;
-    portDailyDemurrageAed: number;
-    lineDetentionExpiry: string;
-    lineDetentionHoursRemaining: number;
-    lineFreeDaysAllowed: number;
-    lineDailyDetentionAed: number;
-    doExpiryDate: string;
-    doHoursRemaining: number;
-    minHoursRemaining: number;
-    primaryRiskFactor: 'PORT_DEMURRAGE' | 'LINE_DETENTION' | 'DO_EXPIRY' | 'SAFE';
-    within24hPenaltyWindow: boolean;
-    autoEscalatedCritical: boolean;
-    dailyCombinedPenaltyAed: number;
-    accruedExposureAed: number;
-    status: 'EXPIRED' | 'CRITICAL_24H' | 'WARNING_48H' | 'SAFE';
-  };
-  portSlotPrediction?: {
-    hasActiveToken: boolean;
-    tokenNumber: string | null;
-    pcsProvider: 'DP_WORLD_DUBAI_TRADE' | 'AD_PORTS_MAQTA';
-    slotStart: string;
-    slotEnd: string;
-    slotWindowLabel: string;
-    corridorName: string;
-    trafficCondition: 'HEAVY_CONGESTION' | 'MODERATE_FLOW' | 'FREE_FLOW';
-    avgCorridorSpeedKmh: number;
-    distanceToPortKm: number;
-    drivingEtaMinutes: number;
-    gateQueueWaitMinutes: number;
-    totalEtaMinutes: number;
-    predictedGateArrivalIso: string;
-    predictedGateArrivalLabel: string;
-    slotBufferMinutes: number;
-    willMissSlot: boolean;
-    slotRiskStatus: 'SLOT_MISS_RISK' | 'TIGHT_BUFFER' | 'ON_TIME';
-    recommendation: string;
-  };
-}
-
-interface MappedVehicle {
-  id: string;
-  plateNumber: string;
-  make: string;
-  model: string;
-  type?: string | null;
-  vehicleUsage?: string | null;
-  status: string;
-  fuelLevelPct?: number | null;
-  currentMileage?: number | null;
-  nextServiceKm?: number | null;
-  lat?: number | null;
-  lng?: number | null;
-  hasLiveGps?: boolean;
-  isDriverLoggedIn?: boolean;
-  gpsStatus?: 'MOVING' | 'IDLE' | 'SWITCHED_OFF' | string;
-  updatedAt?: string | null;
-  assignedTripsCount?: number;
-  assignedDriverId?: string | null;
-  assignedDriverName?: string | null;
-}
-
-interface MappedDriver {
-  id: string;
-  fullName: string;
-  phone: string | null;
-  status: string;
-  complianceOk: boolean;
-  completedTripsToday?: number;
-  assignedVehicleId?: string | null;
-}
-
-interface DrayageTrailer {
-  id: string;
-  plateNumber: string;
-  trailerType: string;
-  masterStatus: string;
-  operationalStatus: string;
-  capacityTons?: number;
-  currentLocation?: string | null;
-  linkedContainerNumber?: string | null;
-}
-
-interface DrayageTerminal {
-  id: string;
-  name: string;
-  code: string;
-  portName: string;
-  emirate: string;
-  lat?: number;
-  lng?: number;
-  tripAmountAed?: number;
-  driverAllowanceAed?: number;
-}
-
-interface DrayageWarehouse {
-  id: string;
-  name: string;
-  code: string | null;
-  zone: string;
-  address: string;
-  lat?: number;
-  lng?: number;
-  tripAmountAed?: number;
-  driverAllowanceAed?: number;
-}
-
-interface DemurrageRisk {
-  level: 'CRITICAL' | 'MODERATE' | 'NORMAL' | 'EXPIRED';
-  hoursRemaining: number;
-  badgeText: string;
-  colorClass: string;
-  iconText: string;
-  penaltyEstimateAed: number;
-}
-
-interface BogieComboRecommendation {
-  id: string;
-  job1: DrayageJob;
-  job2: DrayageJob;
-  commonTerminal: string;
-  zone1: string;
-  zone2: string;
-  sameZone: boolean;
-  windowDiffHours: number;
-  dropSequence: string[];
-  combinedRevenueAed: number;
-  combinedAllowanceAed: number;
-  fuelSavingPct: number;
-  hasUrgentDemurrage: boolean;
-  tasSlot: string;
-  score: number;
-  box1WeightKg: number;
-  box2WeightKg: number;
-  totalPayloadKg: number;
-  isWeightCompliant: boolean;
-  weightLimitKg: number;
-  weightUtilizationPct: number;
-  chassisRequirement: string;
-}
-
-interface StreetTurnRecommendation {
-  id: string;
-  l2Job: DrayageJob;
-  exportJob: DrayageJob;
-  inboundJob: DrayageJob;
-  outboundJob: DrayageJob;
-  matchMode: 'INLAND_STREET_TURN' | 'PORT_TERMINAL_RELOAD' | 'DAISY_CHAIN_3LEG' | 'MULTI_LEG_CHAIN';
-  leg3Job?: DrayageJob | null;
-  /** Legs 4..N after leg 3 (alternating L1 import / L2 empty return), shown as tentative. */
-  extraLegs?: DrayageJob[];
-  leg3Risk?: DemurrageRisk;
-  leg3Zone?: string | null;
-  leg3HasBackhaul?: boolean;
-  holdLeg3Recommended?: boolean;
-  sourcePhase: 'L1_RAMP' | 'L2_EMPTY';
-  containerGrade: string;
-  shippingLine: string;
-  carrierPrefix: string;
-  containerNumber: string;
-  containerSize: string;
-  containerType: string;
-  originWarehouse: string;
-  destWarehouse: string;
-  zone: string;
-  destZone?: string;
-  interWarehouseDistanceKm: number;
-  terminalName: string;
-  tasSlot: string;
-  combinedRevenueAed: number;
-  combinedAllowanceAed: number;
-  deadheadKmSaved: number;
-  co2SavedKg: number;
-  fuelSavingsAed: number;
-  turnaroundHoursSaved: number;
-  hasUrgentDemurrage: boolean;
-  score: number;
-}
-
-interface SmartBackhaulHoldItem {
-  job: DrayageJob;
-  risk: DemurrageRisk;
-  zone: string;
-  terminalName: string;
-  outboundL1AtTerminal: number;
-  estimatedDeadheadKmAvoided: number;
-  fuelRiskAvoidedAed: number;
-  isCurrentlyHeld: boolean;
-  linkedDaisyChainPairId?: string;
-  recommendationText: string;
-}
-
-interface AutoPilotDispatchItem {
-  id: string;
-  type: 'BOGIE' | 'STREET_TURN' | 'PORT_RELOAD' | 'DAISY_CHAIN' | 'SINGLE';
-  jobIds: string[];
-  jobCodes: string[];
-  containers: string[];
-  customerNames: string[];
-  heldLeg3JobId?: string;
-  heldLeg3JobCode?: string;
-  routeDescription: string;
-  terminalName: string;
-  tokenNumber: string;
-  selectedVehicleId: string;
-  selectedVehiclePlate: string;
-  selectedDriverId: string;
-  selectedDriverName: string;
-  selectedTrailerId: string;
-  selectedTrailerPlate: string;
-  revenueAed: number;
-  allowanceAed: number;
-  demurrageRescue: boolean;
-  tasSlot: string;
-  matchScorePct?: number;
-  proximityKm?: number;
-}
-
-interface Vehicle4FactorScore {
-  vehicle: MappedVehicle;
-  driver?: MappedDriver;
-  proximityScore: number;    // 60%
-  idlenessScore: number;     // 25%
-  workloadScore: number;     // 10%
-  availabilityScore: number; // 5%
-  totalScore: number;        // 100%
-  distanceKm: number;
-  hasLiveGps: boolean;
-  idleHours: number;
-  tripsToday: number;
-  fuelPct: number;
-  maintenanceBufferKm: number;
-  rankBadge: string;
-}
 
 export default function DrayageAssignmentPage() {
   const { user } = usePermissions();
@@ -6081,83 +5779,17 @@ export default function DrayageAssignmentPage() {
       )}
 
       {/* Edit Token Modal */}
-      {editingTokenJob && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <h4 className="text-xs font-bold text-[var(--text-main)] flex items-center gap-2">
-                <Key className="w-4 h-4 text-emerald-400" />
-                Update Gate Token & 2-Hr Slot for {editingTokenJob.jobCode}
-              </h4>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-500/15 border border-blue-500/30 text-[10px] font-bold text-blue-300">
-                <Clock className="w-2.5 h-2.5 text-blue-400" />
-                <span>{formatTwoHourWindowLabel(editTokenSlotStartHour)}</span>
-              </span>
-            </div>
-
-            <div className="space-y-3 text-xs">
-              <div className="space-y-1">
-                <label className="text-[11px] font-semibold text-[var(--text-muted)] block">
-                  Gate / Port Token Number
-                </label>
-                <input
-                  type="text"
-                  value={newTokenValue}
-                  onChange={(e) => setNewTokenValue(e.target.value.toUpperCase())}
-                  placeholder="e.g. DPW-TKN-9021"
-                  className="w-full text-xs font-mono font-bold p-2.5 rounded-lg bg-[var(--bg-main)] border border-[var(--border-subtle)] text-[var(--text-main)] outline-none focus:border-blue-500 uppercase"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-[11px] font-semibold text-[var(--text-muted)] block">
-                    Slot Start Time
-                  </label>
-                  <select
-                    value={editTokenSlotStartHour}
-                    onChange={(e) => setEditTokenSlotStartHour(Number(e.target.value))}
-                    className="w-full p-2.5 rounded-lg bg-[var(--bg-main)] border border-[var(--border-subtle)] text-[var(--text-main)] font-semibold outline-none focus:border-blue-500 text-xs cursor-pointer"
-                  >
-                    {Array.from({ length: 24 }, (_, hr) => (
-                      <option key={hr} value={hr}>
-                        {formatShortHourAmPm(hr)} ({formatTwoHourWindowLabel(hr)})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-[11px] font-semibold text-[var(--text-muted)] block">
-                    End Time (Auto +2 Hrs)
-                  </label>
-                  <div className="w-full p-2.5 rounded-lg bg-blue-500/10 border border-blue-500/30 text-blue-300 font-bold text-xs flex items-center justify-between select-none">
-                    <span>{formatShortHourAmPm((editTokenSlotStartHour + 2) % 24)}</span>
-                    <span className="text-[10px] font-mono text-blue-400">+2 Hrs Gap</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
-              <button
-                type="button"
-                onClick={() => setEditingTokenJob(null)}
-                className="px-3 py-1.5 rounded-lg text-xs font-medium text-[var(--text-muted)]"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={handleUpdateToken}
-                className="px-3.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-500 transition-colors"
-              >
-                Save Token & Slot
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <PcsTokenModal
+        editingTokenJob={editingTokenJob}
+        formatTwoHourWindowLabel={formatTwoHourWindowLabel}
+        editTokenSlotStartHour={editTokenSlotStartHour}
+        newTokenValue={newTokenValue}
+        setNewTokenValue={setNewTokenValue}
+        setEditTokenSlotStartHour={setEditTokenSlotStartHour}
+        formatShortHourAmPm={formatShortHourAmPm}
+        setEditingTokenJob={setEditingTokenJob}
+        handleUpdateToken={handleUpdateToken}
+      />
 
       {/* Change L2 Return Terminal Modal */}
       {changingReturnTerminalJob && (
