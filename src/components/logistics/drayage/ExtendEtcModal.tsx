@@ -105,7 +105,10 @@ export function ExtendEtcModal({ job, actor, onClose, onSaved, onError }: Extend
       if (!res.ok) throw new Error(data.error || 'Could not change the ETC');
       onSaved(
         `${job.jobCode}: ETC now ${formatEtcDubai(data.etcTime)}` +
-          (data.revertedTo ? ` (back to ${String(data.revertedTo).replace(/_/g, ' ')} at the ramp)` : ''),
+          (data.revertedTo ? ` (back to ${String(data.revertedTo).replace(/_/g, ' ')} at the ramp)` : '') +
+          (data.restoredTruck
+            ? `; truck ${data.restoredTruck.vehiclePlate || data.restoredTruck.vehicleId} put back on the job`
+            : ''),
       );
     } catch (err) {
       onError(err instanceof Error ? err.message : 'Could not change the ETC');
