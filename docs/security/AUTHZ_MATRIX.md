@@ -3,7 +3,7 @@
 Generated from `src/lib/authz/policy-matrix.ts` and `SYSTEM_ROLES` by `tests/unit/authz-policy-matrix.test.ts`.
 Do not edit by hand: run `UPDATE_AUTHZ_MATRIX=1 npx vitest run tests/unit/authz-policy-matrix.test.ts`.
 
-- Policy version: `2026-12-07.1`
+- Policy version: `2026-12-14.1`
 - Permission catalogue version: `6da8dd3a` (324 permissions)
 
 ## API areas
@@ -78,6 +78,7 @@ Do not edit by hand: run `UPDATE_AUTHZ_MATRIX=1 npx vitest run tests/unit/authz-
 | `operations` | 2 | self | self |
 | `places` | 2 | self | module `dispatch` |
 | `platform` | 1 | external | external |
+| `platform/metrics` | 1 | self | self |
 | `powerbi` | 1 | module `reports` | module `reports` |
 | `public` | 8 | external | external |
 | `push` | 5 | self | self |

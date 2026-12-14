@@ -93,6 +93,8 @@ jobs:
         run: node scripts/check-no-runtime-ddl.mjs
 
       - name: Schema & raw-SQL drift guard (Blocking)
+        env:
+          DIRECT_URL: ${{ env.DATABASE_URL }}
         run: |
           npx prisma validate
           node scripts/check-no-raw-sql-drift.mjs
