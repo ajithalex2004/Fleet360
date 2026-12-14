@@ -58,6 +58,7 @@ import {
   isRampLinkActive,
 } from './public-tracking';
 import { parsePrebookedL2Token } from './internal/rules';
+import { logDrayageStatus } from './internal/db';
 
 export interface DrayageDispatchMessage {
   id: string;
@@ -596,6 +597,67 @@ export async function seedTenantDrayageDefaultsIfNeeded(db: DrayageDbClient, ten
   seededTenants.add(tenantId);
 }
 
+const lastChainLinkHealAt = new Map<string, number>();
+
+/** Statuses after which an L1 can no longer run as the chained next job of an L2. */
+const CHAIN_PARTNER_FINISHED_STATUSES = [
+  'COMPLETED',
+  'CANCELLED',
+  'REJECTED',
+  'STREET_TURNED',
+  'CONTAINER_DROPPED',
+  'EMPTY_DEPOSITED',
+  'CONTAINER_DELIVERED',
+];
+
+/**
+ * Stale chain links: an L2 still on the road whose chained next L1 has already finished (or was cancelled)
+ * on its own, e.g. on another truck. The link made the L2 look as if it already had its next job, so it got
+ * no Chain L1 button, no Needs-next-L1 entry and no Smart Analysis suggestion. Clears the link on the L2 (and
+ * the L1's link back to it) and logs it on the L2. Returns the L2 job codes that were cleared.
+ */
+export async function clearStaleDrayageChainLinks(db: DrayageDbClient, tenantId: string): Promise<string[]> {
+  const rows = await db
+    .$queryRawUnsafe<Array<{ l2_id: string; l2_code: string; l1_id: string; l1_code: string; l1_status: string }>>(
+      `SELECT l2.id AS l2_id, l2.job_code AS l2_code, l1.id AS l1_id, l1.job_code AS l1_code, l1.status AS l1_status
+         FROM logistics_drayage_jobs l2
+         JOIN logistics_drayage_jobs l1 ON l1.id = l2.street_turn_job_id AND l1.tenant_id = l2.tenant_id
+        WHERE l2.tenant_id = $1
+          AND (l2.job_phase = 'L2' OR UPPER(l2.job_code) LIKE '%-L2-%')
+          AND UPPER(COALESCE(l2.status, '')) <> ALL($2::text[])
+          AND (l1.job_phase = 'L1' OR UPPER(l1.job_code) LIKE '%-L1-%')
+          AND UPPER(COALESCE(l1.status, '')) = ANY($2::text[])`,
+      tenantId,
+      CHAIN_PARTNER_FINISHED_STATUSES,
+    )
+    .catch(() => []);
+  const cleared: string[] = [];
+  for (const r of rows) {
+    await db.$executeRawUnsafe(
+      `UPDATE logistics_drayage_jobs SET street_turn_job_id = NULL, updated_at = NOW() WHERE id = $1 AND tenant_id = $2`,
+      r.l2_id,
+      tenantId,
+    );
+    await db.$executeRawUnsafe(
+      `UPDATE logistics_drayage_jobs SET street_turn_job_id = NULL
+        WHERE id = $1 AND tenant_id = $2 AND street_turn_job_id = $3`,
+      r.l1_id,
+      tenantId,
+      r.l2_id,
+    );
+    await logDrayageStatus(db, {
+      tenantId,
+      jobId: r.l2_id,
+      jobCode: r.l2_code,
+      status: 'CHAIN_LINK_CLEARED',
+      notes: `Chain to ${r.l1_code} cleared: ${r.l1_code} is already ${String(r.l1_status || '').toUpperCase()}. ${r.l2_code} can take a new next L1.`,
+      actor: 'System',
+    });
+    cleared.push(r.l2_code);
+  }
+  return cleared;
+}
+
 export async function getDrayageWorkspaceData(db: DrayageDbClient, tenantId: string) {
   await seedTenantDrayageDefaultsIfNeeded(db, tenantId);
 
@@ -603,6 +665,16 @@ export async function getDrayageWorkspaceData(db: DrayageDbClient, tenantId: str
   if (shouldRunEtcAutoActivationCheck(tenantId)) {
     await checkAndAutoActivateExpiredEtcJobs(db, tenantId).catch((err) => {
       console.error('[getDrayageWorkspaceData] checkAndAutoActivateExpiredEtcJobs error:', err);
+    });
+  }
+
+  // Heal chain links whose next L1 already finished on its own (they hid the L2 from Chain / Smart Analysis).
+  // Workspace reads are frequent, so this runs at most once a minute per tenant.
+  const lastHeal = lastChainLinkHealAt.get(tenantId) ?? 0;
+  if (Date.now() - lastHeal > 60_000) {
+    lastChainLinkHealAt.set(tenantId, Date.now());
+    await clearStaleDrayageChainLinks(db, tenantId).catch((err) => {
+      console.error('[getDrayageWorkspaceData] clearStaleDrayageChainLinks error:', err);
     });
   }
 
