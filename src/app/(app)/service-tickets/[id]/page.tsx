@@ -444,13 +444,15 @@ export default function ServiceTicketDetailsPage({ params }: PageProps) {
 
                 <div className="flex items-center justify-between p-2 rounded-lg bg-slate-950 border border-slate-800">
                   <span className="text-slate-400">Assigned Technician</span>
-                  <span className="font-medium text-slate-200">{ticket.assignedTo || 'Unassigned (Triage)'}</span>
+                  <span className="font-medium text-slate-200">{ticket.assignedTo || 'Unassigned'}</span>
                 </div>
 
-                <div className="flex items-center justify-between p-2 rounded-lg bg-slate-950 border border-slate-800">
-                  <span className="text-slate-400">Assigned Department</span>
-                  <span className="font-medium text-violet-300">{ticket.assignedDepartment || 'OPERATIONS_TRIAGE'}</span>
-                </div>
+                {ticket.assignedDepartment && ticket.assignedDepartment !== 'OPERATIONS_TRIAGE' && (
+                  <div className="flex items-center justify-between p-2 rounded-lg bg-slate-950 border border-slate-800">
+                    <span className="text-slate-400">Assigned Department</span>
+                    <span className="font-medium text-violet-300">{ticket.assignedDepartment}</span>
+                  </div>
+                )}
 
                 {ticket.vehicleId && (
                   <div className="flex items-center justify-between p-2 rounded-lg bg-slate-950 border border-slate-800">
