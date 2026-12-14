@@ -5,7 +5,7 @@
  */
 
 import { createHash, randomUUID } from 'crypto';
-import { toEmirateIsoCode, UAE_PEPPOL_SCHEME_ID } from './uae';
+import { isValidUaeIban, toEmirateIsoCode, UAE_EMIRATES, UAE_PEPPOL_SCHEME_ID } from './uae';
 import { generateFtaTlvQrBase64 } from './fta-qr';
 
 export type PeppolTaxCategoryCode = 'S' | 'Z' | 'E' | 'O' | 'AE' | 'G';
@@ -145,14 +145,67 @@ function escapeXml(unsafe: string | number | undefined | null): string {
     .replace(/'/g, '&apos;');
 }
 
+export interface PeppolValidationOptions {
+  /**
+   * When true (used before live ASP/FTA transmission), enforces strict UAE MoF
+   * PINT-AE mandatory rules (structured seller/buyer postal address, valid
+   * buyer TRN when provided, and preceding invoice reference on 381/383 notes).
+   */
+  strict?: boolean;
+}
+
+export interface PintAeReadinessCheck {
+  code: string;
+  label: string;
+  passed: boolean;
+  severity: 'error' | 'warning';
+  message: string;
+}
+
+const VALID_EMIRATE_ISO_SET = new Set<string>(UAE_EMIRATES.map((e) => e.code));
+
+function isPlaceholderText(val: string | undefined | null): boolean {
+  const cleaned = (val ?? '').trim().toLowerCase();
+  return !cleaned || cleaned === '-' || cleaned === '—' || cleaned === '–' || cleaned === 'n/a' || cleaned === 'na' || cleaned === 'none';
+}
+
+function resolveStrictUaeEmirate(state?: string, city?: string): string | null {
+  const rawState = (state ?? '').trim();
+  if (rawState) {
+    const upper = rawState.toUpperCase();
+    if (VALID_EMIRATE_ISO_SET.has(upper)) return upper;
+    // Check if state names a valid emirate (e.g. "Dubai", "Abu Dhabi")
+    const match = UAE_EMIRATES.find(
+      (e) =>
+        e.nameEn.toLowerCase() === rawState.toLowerCase() ||
+        rawState.toLowerCase().includes(e.nameEn.toLowerCase()),
+    );
+    return match ? match.code : null;
+  }
+  const rawCity = (city ?? '').trim();
+  if (rawCity) {
+    const match = UAE_EMIRATES.find(
+      (e) =>
+        e.nameEn.toLowerCase() === rawCity.toLowerCase() ||
+        rawCity.toLowerCase().includes(e.nameEn.toLowerCase()),
+    );
+    if (match) return match.code;
+  }
+  return null;
+}
+
 /**
  * Performs comprehensive UAE PINT AE business-rule validation (IBR-AE-* / IBR-*).
  */
-export function validatePintAeInvoice(data: PeppolInvoiceData): {
+export function validatePintAeInvoice(
+  data: PeppolInvoiceData,
+  options?: PeppolValidationOptions,
+): {
   isValid: boolean;
   errors: string[];
   warnings: string[];
 } {
+  const strict = Boolean(options?.strict);
   const errors: string[] = [];
   const warnings: string[] = [];
 
@@ -162,19 +215,79 @@ export function validatePintAeInvoice(data: PeppolInvoiceData): {
     warnings.push(`[IBR-AE-05] Document currency is '${data.currency}'. Tax amounts are reported in 'AED' using exchange rate ${data.exchangeRate ?? 3.6725}.`);
   }
 
+  // Mandatory Seller TRN & Identity
   if (!isValidUaeTrn(data.seller.trn)) {
     errors.push(`[IBR-AE-01] Seller TRN '${data.seller.trn}' is invalid. UAE TRN must be 15 digits starting with '100'.`);
   }
-  if (!data.seller.name) errors.push('[IBR-006] Seller legal registration name is required.');
-  if (!data.buyer.name) errors.push('[IBR-007] Buyer legal registration name is required.');
-
-  if (data.buyer.trn && !isValidUaeTrn(data.buyer.trn)) {
-    warnings.push(`[IBR-AE-02] Buyer TRN '${data.buyer.trn}' does not follow UAE 15-digit standard.`);
+  if (!data.seller.name || isPlaceholderText(data.seller.name)) {
+    errors.push('[IBR-006] Seller legal registration name is required.');
+  }
+  if (!data.buyer.name || isPlaceholderText(data.buyer.name)) {
+    errors.push('[IBR-007] Buyer legal registration name is required.');
   }
 
+  // Mandatory Seller UAE Structured Postal Address (PINT-AE cac:PostalAddress)
+  const sellerCountry = (data.seller.address?.countryCode || '').trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(sellerCountry)) {
+    errors.push('[IBR-AE-03] Seller country code (cbc:IdentificationCode) must be a 2-letter ISO code (e.g. AE).');
+  }
+  if (isPlaceholderText(data.seller.address?.street)) {
+    errors.push('[IBR-AE-03] Seller structured street address (cbc:StreetName) is mandatory for UAE PINT-AE e-invoicing.');
+  }
+  if (isPlaceholderText(data.seller.address?.city)) {
+    errors.push('[IBR-AE-04] Seller city name (cbc:CityName) is mandatory for UAE PINT-AE e-invoicing.');
+  }
+  if (sellerCountry === 'AE') {
+    const sellerEmirateIso = resolveStrictUaeEmirate(data.seller.address?.state, data.seller.address?.city);
+    if (!sellerEmirateIso) {
+      errors.push(
+        `[IBR-AE-04] Seller UAE Emirate subdivision (cbc:CountrySubentity) is invalid ('${data.seller.address?.state || data.seller.address?.city || ''}'). Must be a valid ISO 3166-2:AE code (AE-AZ, AE-DU, AE-SH, AE-AJ, AE-UQ, AE-RK, AE-FU).`,
+      );
+    }
+  }
+
+  // Buyer Structured Postal Address & TRN
+  const buyerCountry = (data.buyer.address?.countryCode || 'AE').trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(buyerCountry)) {
+    errors.push('[IBR-AE-10] Buyer country code (cbc:IdentificationCode) must be a 2-letter ISO code (e.g. AE).');
+  }
+  if (isPlaceholderText(data.buyer.address?.street)) {
+    const msg = '[IBR-AE-10] Buyer street address (cbc:StreetName) is required for PINT-AE clearance.';
+    if (strict) errors.push(msg);
+    else warnings.push(msg);
+  }
+  if (isPlaceholderText(data.buyer.address?.city)) {
+    const msg = '[IBR-AE-10] Buyer city name (cbc:CityName) is required for PINT-AE clearance.';
+    if (strict) errors.push(msg);
+    else warnings.push(msg);
+  }
+  if (buyerCountry === 'AE' && data.buyer.address?.state) {
+    const buyerEmirateIso = resolveStrictUaeEmirate(data.buyer.address.state, data.buyer.address.city);
+    if (!buyerEmirateIso) {
+      const msg = `[IBR-AE-10] Buyer UAE Emirate subdivision '${data.buyer.address.state}' is not a valid ISO 3166-2:AE code.`;
+      if (strict) errors.push(msg);
+      else warnings.push(msg);
+    }
+  }
+
+  if (data.buyer.trn && !isValidUaeTrn(data.buyer.trn)) {
+    const msg = `[IBR-AE-02] Buyer TRN '${data.buyer.trn}' does not follow UAE 15-digit standard (must start with '100').`;
+    if (strict) errors.push(msg);
+    else warnings.push(msg);
+  }
+
+  // Credit Note (381) / Debit Note (383) Mandatory Preceding Invoice Reference (UAE VAT Art. 61)
   const invoiceType = data.invoiceTypeCode || '380';
-  if ((invoiceType === '381' || invoiceType === '383') && !data.billingReference?.invoiceNumber) {
-    warnings.push(`[IBR-AE-08] Credit/Debit Note (${invoiceType}) should reference the preceding invoice number in cac:BillingReference.`);
+  const refInvoiceNo = (data.billingReference?.invoiceNumber ?? '').trim();
+  if ((invoiceType === '381' || invoiceType === '383') && (!refInvoiceNo || refInvoiceNo === 'ORIG-INV')) {
+    const msg = `[IBR-AE-08] Credit/Debit Note (${invoiceType}) must reference the preceding tax invoice number in cac:BillingReference (UAE VAT Decree-Law Art. 61).`;
+    if (strict) errors.push(msg);
+    else warnings.push(msg);
+  }
+
+  // Optional UAE IBAN sanity check
+  if (data.paymentIban && sellerCountry === 'AE' && !isValidUaeIban(data.paymentIban)) {
+    warnings.push(`[IBR-AE-11] Payee IBAN '${data.paymentIban}' does not match UAE 23-character IBAN format (AE + 21 digits).`);
   }
 
   if (!data.lines || data.lines.length === 0) {
@@ -218,10 +331,96 @@ export function validatePintAeInvoice(data: PeppolInvoiceData): {
 }
 
 /**
- * Generates and validates a PINT-UAE UBL 2.1 E-Invoice XML
+ * Produces a structured pre-flight UAE PINT-AE readiness checklist for the UI & API.
  */
-export function generatePeppolUaeInvoiceXml(data: PeppolInvoiceData): PeppolValidationResult {
-  const validation = validatePintAeInvoice(data);
+export function evaluatePintAeReadiness(data: PeppolInvoiceData): {
+  ready: boolean;
+  errors: string[];
+  warnings: string[];
+  checks: PintAeReadinessCheck[];
+} {
+  const strictRes = validatePintAeInvoice(data, { strict: true });
+  const sellerTrnOk = isValidUaeTrn(data.seller.trn);
+  const sellerAddrOk =
+    !isPlaceholderText(data.seller.address?.street) &&
+    !isPlaceholderText(data.seller.address?.city) &&
+    Boolean(resolveStrictUaeEmirate(data.seller.address?.state, data.seller.address?.city));
+  const buyerAddrOk =
+    !isPlaceholderText(data.buyer.address?.street) && !isPlaceholderText(data.buyer.address?.city);
+  const buyerTrnOk = !data.buyer.trn || isValidUaeTrn(data.buyer.trn);
+  const isNote = data.invoiceTypeCode === '381' || data.invoiceTypeCode === '383';
+  const refOk =
+    !isNote ||
+    (Boolean(data.billingReference?.invoiceNumber?.trim()) &&
+      data.billingReference?.invoiceNumber?.trim() !== 'ORIG-INV');
+
+  const checks: PintAeReadinessCheck[] = [
+    {
+      code: 'IBR-AE-01',
+      label: 'Seller UAE VAT TRN (15 digits, starts with 100)',
+      passed: sellerTrnOk,
+      severity: 'error',
+      message: sellerTrnOk ? `Valid Seller TRN (${data.seller.trn})` : 'Configure valid 15-digit UAE TRN in Company Profile.',
+    },
+    {
+      code: 'IBR-AE-03',
+      label: 'Seller UAE Structured Address & ISO 3166-2:AE Emirate',
+      passed: sellerAddrOk,
+      severity: 'error',
+      message: sellerAddrOk
+        ? `${data.seller.address.street}, ${data.seller.address.city} (${toEmirateIsoCode(data.seller.address.state || data.seller.address.city)})`
+        : 'Complete Seller street, city, and UAE Emirate in Company Profile.',
+    },
+    {
+      code: 'IBR-AE-10',
+      label: 'Buyer Structured Postal Address',
+      passed: buyerAddrOk,
+      severity: 'error',
+      message: buyerAddrOk
+        ? `${data.buyer.address.street}, ${data.buyer.address.city}`
+        : 'Add Buyer street and city address before Peppol transmission.',
+    },
+    {
+      code: 'IBR-AE-02',
+      label: 'Buyer UAE TRN Format (B2B)',
+      passed: buyerTrnOk,
+      severity: 'error',
+      message: data.buyer.trn
+        ? buyerTrnOk
+          ? `Valid Buyer TRN (${data.buyer.trn})`
+          : `Invalid Buyer TRN '${data.buyer.trn}' (must be 15 digits starting with 100).`
+        : 'B2C / Simplified invoice (no Buyer TRN supplied).',
+    },
+  ];
+
+  if (isNote) {
+    checks.push({
+      code: 'IBR-AE-08',
+      label: 'Preceding Invoice BillingReference (Art. 61)',
+      passed: refOk,
+      severity: 'error',
+      message: refOk
+        ? `Linked to original invoice ${data.billingReference?.invoiceNumber}`
+        : 'Credit/Debit Note must link to an original tax invoice number.',
+    });
+  }
+
+  return {
+    ready: strictRes.isValid,
+    errors: strictRes.errors,
+    warnings: strictRes.warnings,
+    checks,
+  };
+}
+
+/**
+ * Generates and validates a PINT-UAE UBL 2.1 E-Invoice or Credit Note XML
+ */
+export function generatePeppolUaeInvoiceXml(
+  data: PeppolInvoiceData,
+  options?: PeppolValidationOptions,
+): PeppolValidationResult {
+  const validation = validatePintAeInvoice(data, options);
   const { errors, warnings } = validation;
 
   if (!validation.isValid) {
@@ -371,8 +570,19 @@ export function generatePeppolUaeInvoiceXml(data: PeppolInvoiceData): PeppolVali
   };
 
   // Construct standard PINT-UAE UBL 2.1 XML
+  // Credit Notes (UNCL1001 381) emit UBL 2.1 <CreditNote> root, CreditNoteTypeCode,
+  // CreditNoteLine & CreditedQuantity per ISO/IEC 19845 & Peppol PINT-AE.
+  const isCreditNoteDoc = invoiceTypeCode === '381';
+  const rootTag = isCreditNoteDoc ? 'CreditNote' : 'Invoice';
+  const rootXmlns = isCreditNoteDoc
+    ? 'urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2'
+    : 'urn:oasis:names:specification:ubl:schema:xsd:Invoice-2';
+  const typeCodeTag = isCreditNoteDoc ? 'CreditNoteTypeCode' : 'InvoiceTypeCode';
+  const lineTag = isCreditNoteDoc ? 'CreditNoteLine' : 'InvoiceLine';
+  const qtyTag = isCreditNoteDoc ? 'CreditedQuantity' : 'InvoicedQuantity';
+
   const xmlBody = `<?xml version="1.0" encoding="UTF-8"?>
-<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
+<${rootTag} xmlns="${rootXmlns}"
          xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"
          xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
   <cbc:CustomizationID>urn:peppol:pint:billing-1@ae-1</cbc:CustomizationID>
@@ -381,8 +591,8 @@ export function generatePeppolUaeInvoiceXml(data: PeppolInvoiceData): PeppolVali
   <cbc:UUID>${escapeXml(docUuid)}</cbc:UUID>
   <cbc:IssueDate>${escapeXml(data.issueDate)}</cbc:IssueDate>
   <cbc:IssueTime>${escapeXml(issueTime)}</cbc:IssueTime>
-  ${data.dueDate ? `<cbc:DueDate>${escapeXml(data.dueDate)}</cbc:DueDate>` : ''}
-  <cbc:InvoiceTypeCode listID="UNCL1001">${escapeXml(invoiceTypeCode)}</cbc:InvoiceTypeCode>
+  ${!isCreditNoteDoc && data.dueDate ? `<cbc:DueDate>${escapeXml(data.dueDate)}</cbc:DueDate>` : ''}
+  <cbc:${typeCodeTag} listID="UNCL1001">${escapeXml(invoiceTypeCode)}</cbc:${typeCodeTag}>
   ${data.notes ? `<cbc:Note>${escapeXml(data.notes)}</cbc:Note>` : ''}
   <cbc:DocumentCurrencyCode>${escapeXml(data.currency)}</cbc:DocumentCurrencyCode>
   <cbc:TaxCurrencyCode>${escapeXml(taxCurrencyCode)}</cbc:TaxCurrencyCode>
@@ -556,11 +766,11 @@ export function generatePeppolUaeInvoiceXml(data: PeppolInvoiceData): PeppolVali
     <cbc:PayableAmount currencyID="${escapeXml(data.currency)}">${payableAmount.toFixed(2)}</cbc:PayableAmount>
   </cac:LegalMonetaryTotal>
 
-  <!-- Invoice Lines -->
+  <!-- Document Lines -->
   ${data.lines.map((line, idx) => `
-  <cac:InvoiceLine>
+  <cac:${lineTag}>
     <cbc:ID>${escapeXml(line.id || idx + 1)}</cbc:ID>
-    <cbc:InvoicedQuantity unitCode="${escapeXml(line.unitCode || unitCodeDefault)}">${line.quantity}</cbc:InvoicedQuantity>
+    <cbc:${qtyTag} unitCode="${escapeXml(line.unitCode || unitCodeDefault)}">${line.quantity}</cbc:${qtyTag}>
     <cbc:LineExtensionAmount currencyID="${escapeXml(data.currency)}">${line.netAmount.toFixed(2)}</cbc:LineExtensionAmount>
     ${line.allowanceAmount && line.allowanceAmount > 0 ? `
     <cac:AllowanceCharge>
@@ -590,8 +800,8 @@ export function generatePeppolUaeInvoiceXml(data: PeppolInvoiceData): PeppolVali
     <cac:Price>
       <cbc:PriceAmount currencyID="${escapeXml(data.currency)}">${line.unitPrice.toFixed(2)}</cbc:PriceAmount>
     </cac:Price>
-  </cac:InvoiceLine>`).join('')}
-</Invoice>`;
+  </cac:${lineTag}>`).join('')}
+</${rootTag}>`;
 
   // Cryptographic invoice digest (SHA-256) for audit trails & Peppol transport
   const digestHash = createHash('sha256').update(xmlBody, 'utf8').digest('hex');

@@ -208,6 +208,14 @@ const RULE_EXEMPTIONS = [
     owner: 'Fleet & Telematics Engineering',
     test: 'tests/unit/telematics-turnkey-connectors.test.ts',
   },
+  {
+    file: 'src/app/api/finance/peppol/webhook/[provider]/route.ts', method: 'POST', type: 'missing_auth',
+    reason: 'Certified UAE MoF Accredited Service Providers (Pagero, Avalara, ClearTax, Sovos, Custom AS4) push asynchronous FTA TDDS clearance & delivery status callbacks with no operator session. The handler verifies the SHA-256 hash of X-Peppol-Webhook-Key against public.peppol_asp_connectors inside withWebhookTenant and updates public.peppol_transmissions strictly inside withTenantRls for the connector owner tenant. Client tenant headers and ownership fields are stripped.',
+    authMechanism: 'Per-tenant SHA-256 hashed webhook secret (X-Peppol-Webhook-Key) + provider match via withWebhookTenant',
+    dataScope: 'Peppol PINT-AE transmission status updates of the connector owner tenant only',
+    owner: 'Finance & UAE Tax Compliance Engineering',
+    test: 'tests/unit/uae-peppol-pint-ae.test.ts',
+  },
   // ── Session & Platform Bootstrap ───────────────────────────────────────────
   {
     file: 'src/app/api/admin/session/route.ts',

@@ -33,6 +33,7 @@ const FINANCE_TABS = [
   { href: '/finance/budgets',             label: 'Budgets',             icon: '🎯' },
   { href: '/finance/budget-approvals',    label: 'Approvals',           icon: '✅' },
   { href: '/finance/tax',                 label: 'Tax Engine',          icon: '🏛️' },
+  { href: '/finance/e-invoicing',         label: 'UAE E-Invoicing',     icon: '🇦🇪' },
   { href: '/finance/vat',                 label: 'VAT Returns',         icon: '📤' },
   { href: '/finance/vat-branch',          label: 'VAT by Branch',       icon: '🧾' },
   { href: '/finance/corporate-tax',       label: 'Corporate Tax',       icon: '🇦🇪' },

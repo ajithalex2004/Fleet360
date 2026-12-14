@@ -142,6 +142,13 @@ export const PUBLIC_PREFIXES: readonly string[] = [
   // covers only /api/telematics/ingest/<provider>, leaving /api/telematics/connectors*
   // and /api/telematics/webhook strictly session-protected.
   '/api/telematics/ingest/',
+  // UAE MoF Peppol PINT-AE Accredited Service Provider (ASP) status callbacks
+  // (Pagero, Avalara, ClearTax, Sovos, Custom AS4) — external ASPs have no
+  // operator session and authenticate via per-tenant SHA-256 hashed
+  // X-Peppol-Webhook-Key inside withWebhookTenant; prefix covers only
+  // /api/finance/peppol/webhook/<provider>, leaving connector & transmission
+  // APIs strictly session-protected.
+  '/api/finance/peppol/webhook/',
   // Inbound ERP webhooks (Enterprise Bridge). The ERP has no Fleet360
   // session; the handler is the auth boundary: it requires the connection's
   // own webhook secret (x-webhook-secret or Bearer, constant-time compare),

@@ -6,6 +6,7 @@ import { requireAuthorizedTenant } from '@/lib/tenant-context';
 import { withAuditedAction } from '@/lib/audited-action';
 import { withSavepoint } from '@/lib/rental/locks';
 import {
+  evaluatePintAeReadiness,
   generatePeppolUaeInvoiceXml,
   isValidUaeTrn,
   type PeppolBillingReference,
@@ -16,14 +17,18 @@ import {
   type PeppolTaxCategoryCode,
 } from '@/lib/finance/peppol-e-invoice';
 import { buildPeppolWorkbook } from '@/lib/finance/peppol-xlsx';
+import { transmitViaAspConnector } from '@/lib/finance/peppol-asp-connector';
+import {
+  loadActiveAspConnector,
+  loadTenantEinvoiceSeller,
+  recordPeppolTransmission,
+} from '@/lib/finance/peppol-db';
 import {
   emirateOf,
-  extractTenantTaxMetadata,
   normalizeTrn,
   toEmirateIsoCode,
   type TenantTaxAndPeppolMetadata,
 } from '@/lib/finance/uae';
-import { validateOutboundWebhookUrl } from '@/lib/rental-channels';
 
 export const dynamic = 'force-dynamic';
 
@@ -148,69 +153,8 @@ async function tenantSeller(
   tx: TxClient,
   tenantId: string,
 ): Promise<{ seller: PeppolParty; meta: TenantTaxAndPeppolMetadata } | null> {
-  const t = await tx.tenant.findUnique({ where: { id: tenantId } }).catch(() => null);
-  if (!t) return null;
-
-  const branches = await withSavepoint(
-    tx,
-    'peppol_tenant_branches',
-    () =>
-      tx.$queryRawUnsafe<Array<{
-        trade_license_no: string | null;
-        billing_address: string | null;
-        billing_city: string | null;
-        emirate: string | null;
-      }>>(
-        `SELECT trade_license_no, billing_address, billing_city, emirate
-           FROM tenant_branches
-          WHERE tenant_id = $1 AND deleted_at IS NULL AND is_active = TRUE
-          ORDER BY is_default DESC, created_at ASC
-          LIMIT 1`,
-        tenantId,
-      ),
-    [],
-  );
-
-  const branchLicense = branches[0]?.trade_license_no ?? null;
-  const branchAddress = branches[0]?.billing_address ?? null;
-  const branchCity = branches[0]?.billing_city ?? null;
-  const branchEmirate = branches[0]?.emirate ?? null;
-
-  const meta = extractTenantTaxMetadata({
-    localizedName: t.localizedName,
-    address: t.address || branchAddress,
-    trn: t.trn,
-    branchTradeLicenseNo: branchLicense,
-  });
-
-  const cleanTrn = normalizeTrn(t.trn);
-
-  return {
-    seller: {
-      name: t.name,
-      nameAr: meta.nameAr || undefined,
-      trn: cleanTrn,
-      corporateTaxTrn: meta.corporateTaxTrn || undefined,
-      crn: meta.tradeLicenseNo || undefined,
-      crnSchemeId: meta.tradeLicenseAuthority || 'TL',
-      endpointId: meta.peppolEndpointId || cleanTrn,
-      endpointSchemeId: meta.peppolSchemeId || '0235',
-      address: {
-        street: meta.streetName || branchAddress || t.address || '—',
-        additionalStreet: meta.additionalStreetName || undefined,
-        city: meta.cityName || branchCity || meta.emirate || 'Dubai',
-        state: meta.emirateCode || toEmirateIsoCode(branchEmirate || meta.emirate),
-        postalCode: meta.postalZone || undefined,
-        countryCode: meta.countryCode || 'AE',
-      },
-      contact: {
-        name: t.contactName || undefined,
-        email: t.contactEmail || undefined,
-        phone: t.contactPhone || undefined,
-      },
-    },
-    meta,
-  };
+  const loaded = await loadTenantEinvoiceSeller(tx, tenantId);
+  return loaded ? { seller: loaded.seller, meta: loaded.meta } : null;
 }
 
 async function lookupCustomerTaxInfo(
@@ -905,6 +849,7 @@ export async function GET(
     const safeName = invoiceData.invoiceNumber.replace(/[^A-Za-z0-9._-]/g, '_');
 
     if (format === 'json') {
+      const readiness = evaluatePintAeReadiness(invoiceData);
       return NextResponse.json({
         invoiceNumber: invoiceData.invoiceNumber,
         invoiceTypeCode: invoiceData.invoiceTypeCode || '380',
@@ -912,6 +857,7 @@ export async function GET(
         digestHash: result.digestHash,
         qrCodeBase64: result.qrCodeBase64,
         warnings: result.warnings,
+        readiness,
         xml: result.xml,
       });
     }
@@ -956,7 +902,7 @@ async function handlePOST(
     const { tenantId, userId } = authz;
     const { id } = await params;
 
-    // Phase 1: Load tenant seller & invoice data inside RLS transaction (no network I/O)
+    // Phase 1: Load tenant seller, invoice & active MoF ASP connector inside RLS (no network I/O)
     const phase1 = await withTenantRls(prisma, tenantId, async (tx) => {
       const sellerInfo = await tenantSeller(tx, tenantId);
       if (!sellerInfo || !isValidUaeTrn(sellerInfo.seller.trn)) {
@@ -966,7 +912,8 @@ async function handlePOST(
       if (!loaded) {
         return { kind: 'not_found' as const };
       }
-      return { kind: 'ready' as const, sellerInfo, loaded };
+      const aspConnector = await loadActiveAspConnector(tx, tenantId);
+      return { kind: 'ready' as const, sellerInfo, loaded, aspConnector };
     });
 
     if (phase1.kind === 'missing_trn') {
@@ -983,152 +930,110 @@ async function handlePOST(
       return NextResponse.json({ error: 'Invoice not found' }, { status: 404 });
     }
 
-    const { sellerInfo, loaded } = phase1;
+    const { sellerInfo, loaded, aspConnector } = phase1;
     const invoiceData: PeppolInvoiceData = { ...loaded.invoice, seller: sellerInfo.seller };
-    const result = generatePeppolUaeInvoiceXml(invoiceData);
-    if (!result.isValid || !result.xml) {
+    const readiness = evaluatePintAeReadiness(invoiceData);
+    const result = generatePeppolUaeInvoiceXml(invoiceData, { strict: true });
+    if (!result.isValid || !result.xml || !result.digestHash) {
       return NextResponse.json(
         {
-          error: 'Peppol PINT-UAE validation failed',
+          error: 'Peppol PINT-AE mandatory validation failed',
           details: result.errors,
           warnings: result.warnings,
+          readiness,
+          fixUrl: result.errors.some((e) => e.includes('IBR-AE-01') || e.includes('IBR-AE-03') || e.includes('IBR-AE-04'))
+            ? '/admin/company-profile'
+            : undefined,
         },
         { status: 422 },
       );
     }
 
-    // Phase 2: Transmit to external PEPPOL ASP gateway OUTSIDE withTenantRls
+    const taxableAmount = round2(
+      Math.max(
+        0,
+        invoiceData.lines.reduce((s, l) => s + Number(l.netAmount || 0), 0) - Number(invoiceData.discountAmount ?? 0),
+      ),
+    );
+    const vatAmount = round2(invoiceData.lines.reduce((s, l) => s + Number(l.vatAmount || 0), 0));
+    const totalAmount = round2(taxableAmount + vatAmount);
+
+    // Phase 2: Transmit via certified UAE MoF ASP Connector OUTSIDE withTenantRls
     const submissionId = `PEPPOL-AE-${Date.now().toString(36).toUpperCase()}-${randomUUID().slice(0, 6).toUpperCase()}`;
     const transmittedAt = new Date().toISOString();
-    let peppolStatus: 'ACKNOWLEDGED' | 'TRANSMITTED' = 'ACKNOWLEDGED';
-    let gatewayResponseNote = `Cleared via ${sellerInfo.meta.aspProvider} (${sellerInfo.meta.aspEnvironment}) — Profile urn:peppol:pint:billing-1@ae-1`;
+    const docTypeCode: PeppolInvoiceTypeCode = invoiceData.invoiceTypeCode || '380';
+    const sellerEndpoint = `${invoiceData.seller.endpointSchemeId || '0235'}:${invoiceData.seller.endpointId || invoiceData.seller.trn}`;
+    const buyerEndpoint = invoiceData.buyer.endpointId
+      ? `${invoiceData.buyer.endpointSchemeId || '0235'}:${invoiceData.buyer.endpointId}`
+      : 'B2C';
 
-    if (sellerInfo.meta.aspEndpointUrl && sellerInfo.meta.aspEnvironment === 'PRODUCTION') {
-      try {
-        const safeAspEndpoint = validateOutboundWebhookUrl(sellerInfo.meta.aspEndpointUrl);
-        if (!safeAspEndpoint) {
-          throw new Error('Invalid or disallowed ASP endpoint URL');
-        }
-        const aspRes = await fetch(safeAspEndpoint, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/xml; charset=utf-8',
-            'X-Peppol-Profile': 'urn:peppol:pint:billing-1@ae-1',
-            'X-Peppol-Sender-ID': `${invoiceData.seller.endpointSchemeId || '0235'}:${invoiceData.seller.endpointId}`,
-            'X-Peppol-Receiver-ID': `${invoiceData.buyer.endpointSchemeId || '0235'}:${invoiceData.buyer.endpointId || 'B2C'}`,
-            'X-Invoice-Digest-SHA256': result.digestHash || '',
-            ...(sellerInfo.meta.aspClientId ? { 'X-ASP-Client-Id': sellerInfo.meta.aspClientId } : {}),
-            ...(sellerInfo.meta.aspApiKey ? { Authorization: `Bearer ${sellerInfo.meta.aspApiKey}` } : {}),
-          },
-          body: result.xml,
-          signal: AbortSignal.timeout(15_000),
-        });
-        if (aspRes.ok) {
-          peppolStatus = 'ACKNOWLEDGED';
-          gatewayResponseNote = `Accepted by ${sellerInfo.meta.aspProvider} (${aspRes.status})`;
-        } else {
-          peppolStatus = 'TRANSMITTED';
-          gatewayResponseNote = `Queued for AS4 retry on ${sellerInfo.meta.aspProvider} (HTTP ${aspRes.status})`;
-        }
-      } catch (netErr: unknown) {
-        peppolStatus = 'TRANSMITTED';
-        const msg = netErr instanceof Error ? netErr.message : 'ASP unreachable';
-        gatewayResponseNote = `Signed & queued in local outbox (${msg})`;
-      }
-    }
-
-    const receiptPayload = JSON.stringify({
-      peppolStatus,
-      peppolSubmissionId: submissionId,
-      peppolDigestHash: result.digestHash,
-      qrCodeBase64: result.qrCodeBase64,
-      peppolTransmittedAt: transmittedAt,
-      aspProvider: sellerInfo.meta.aspProvider,
+    const aspOutcome = await transmitViaAspConnector(aspConnector.runtime, {
+      submissionId,
+      documentNumber: invoiceData.invoiceNumber,
+      documentTypeCode: docTypeCode,
+      xml: result.xml,
+      xmlSha256: result.digestHash,
+      sellerEndpoint,
+      buyerEndpoint,
+      currency: invoiceData.currency || 'AED',
+      totalAmount,
+      vatAmount,
     });
 
-    // Phase 3: Persist clearance receipt & immutable VAT/PEPPOL audit entry inside RLS with savepoints
-    await withTenantRls(prisma, tenantId, async (tx) => {
-      if (loaded.sourceTable === 'FINANCE_INVOICE') {
-        await withSavepoint(
-          tx,
-          'peppol_persist_fi',
-          () =>
-            tx.$executeRawUnsafe(
-              `UPDATE finance_invoices
-                  SET source_payload = COALESCE(source_payload, '{}'::jsonb) || $3::jsonb,
-                      updated_at = NOW()
-                WHERE id = $1::uuid AND tenant_id = $2`,
-              loaded.rawId,
-              tenantId,
-              receiptPayload,
-            ),
-          0,
-        );
-      } else if (loaded.sourceTable === 'RENTAL_INVOICE' || loaded.sourceTable === 'RENTAL_CREDIT_NOTE') {
-        await withSavepoint(
-          tx,
-          'peppol_persist_mirrored_rac',
-          () =>
-            tx.$executeRawUnsafe(
-              `UPDATE finance_invoices
-                  SET source_payload = COALESCE(source_payload, '{}'::jsonb) || $3::jsonb,
-                      updated_at = NOW()
-                WHERE tenant_id = $2
-                  AND module_source = 'RENTAL'
-                  AND reference_id::text = $1
-                  AND deleted_at IS NULL`,
-              loaded.rawId,
-              tenantId,
-              receiptPayload,
-            ),
-          0,
-        );
-      }
-
-      await withSavepoint(
-        tx,
-        'peppol_vat_audit_log',
-        () =>
-          tx.$executeRawUnsafe(
-            `INSERT INTO finance_vat_audit_logs (
-              id, tenant_id, action, entity_type, entity_id, details, performed_by, created_at
-            ) VALUES ($1::uuid, $2, $3, $4, $5, $6::jsonb, $7, NOW())`,
-            randomUUID(),
-            tenantId,
-            'PEPPOL_TRANSMIT',
-            loaded.sourceTable,
-            loaded.rawId,
-            JSON.stringify({
-              invoiceNumber: invoiceData.invoiceNumber,
-              invoiceTypeCode: invoiceData.invoiceTypeCode || '380',
-              submissionId,
-              peppolStatus,
-              aspProvider: sellerInfo.meta.aspProvider,
-              aspEnvironment: sellerInfo.meta.aspEnvironment,
-              digestHash: result.digestHash,
-              qrCodeBase64: result.qrCodeBase64,
-              gatewayResponseNote,
-              transmittedAt,
-            }),
-            userId || 'system',
-          ),
-        0,
-      );
-    });
+    // Phase 3: Persist full transmission tracking record, invoice receipt & immutable VAT audit inside RLS
+    const transmissionId = await withTenantRls(prisma, tenantId, async (tx) =>
+      recordPeppolTransmission(tx, tenantId, {
+        connectorId: aspConnector.runtime.id,
+        sourceTable: loaded.sourceTable,
+        sourceId: loaded.rawId,
+        documentNumber: invoiceData.invoiceNumber,
+        documentTypeCode: docTypeCode,
+        precedingInvoiceNumber: invoiceData.billingReference?.invoiceNumber ?? null,
+        submissionId,
+        aspProvider: aspConnector.runtime.provider,
+        aspEnvironment: aspConnector.runtime.environment,
+        aspDocumentId: aspOutcome.aspDocumentId,
+        ftaClearanceId: aspOutcome.ftaClearanceId,
+        peppolStatus: aspOutcome.peppolStatus,
+        ftaStatus: aspOutcome.ftaStatus,
+        sellerTrn: invoiceData.seller.trn,
+        buyerName: invoiceData.buyer.name,
+        buyerTrn: invoiceData.buyer.trn || null,
+        currency: invoiceData.currency || 'AED',
+        taxableAmount,
+        vatAmount,
+        totalAmount,
+        xmlSha256: result.digestHash!,
+        qrCodeBase64: result.qrCodeBase64 ?? null,
+        validationWarnings: result.warnings,
+        gatewayResponseNote: aspOutcome.gatewayResponseNote,
+        errorDetails: aspOutcome.errorDetails,
+        transmittedAt,
+        ftaClearedAt: aspOutcome.ftaClearedAt,
+        actorUserId: userId || 'system',
+      }),
+    );
 
     return NextResponse.json({
-      ok: true,
+      ok: aspOutcome.ok,
+      transmissionId,
       invoiceNumber: invoiceData.invoiceNumber,
-      invoiceTypeCode: invoiceData.invoiceTypeCode || '380',
+      invoiceTypeCode: docTypeCode,
+      precedingInvoiceNumber: invoiceData.billingReference?.invoiceNumber ?? null,
       submissionId,
-      peppolStatus,
-      aspProvider: sellerInfo.meta.aspProvider,
-      aspEnvironment: sellerInfo.meta.aspEnvironment,
+      aspDocumentId: aspOutcome.aspDocumentId,
+      ftaClearanceId: aspOutcome.ftaClearanceId,
+      peppolStatus: aspOutcome.peppolStatus,
+      ftaStatus: aspOutcome.ftaStatus,
+      aspProvider: aspConnector.runtime.provider,
+      aspEnvironment: aspConnector.runtime.environment,
       digestHash: result.digestHash,
       qrCodeBase64: result.qrCodeBase64,
       warnings: result.warnings,
-      gatewayResponseNote,
+      gatewayResponseNote: aspOutcome.gatewayResponseNote,
+      errorDetails: aspOutcome.errorDetails,
       transmittedAt,
+      ftaClearedAt: aspOutcome.ftaClearedAt,
     });
   } catch (error: unknown) {
     console.error('Error transmitting Peppol e-invoice:', error);
