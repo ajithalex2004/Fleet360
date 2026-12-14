@@ -57,8 +57,9 @@ export async function GET(
            LEFT JOIN vehicle_types vt ON vt.id::text = v.vehicle_type_id
            LEFT JOIN spatial.places z ON z.id = v.zone_id
            LEFT JOIN drivers d ON d.id::text = v.assigned_driver_id::text
-           WHERE v.id = $1 AND v.deleted_at IS NULL`,
+           WHERE v.id = $1 AND v.tenant_id = $2 AND v.deleted_at IS NULL`,
           id,
+          tenantId,
         ),
         tx.busGpsPing.findFirst({
           where: { vehicleId: id },
@@ -113,8 +114,9 @@ export async function PUT(
 
       // Fetch previous state for lifecycle delta tracking
       const prevRows = await tx.$queryRawUnsafe<Array<Record<string, unknown>>>(
-        `SELECT id, status, lifecycle_stage, assigned_driver_id, odometer_reading, device_id, sim_card_no FROM vehicles WHERE id = $1`,
+        `SELECT id, status, lifecycle_stage, assigned_driver_id, odometer_reading, device_id, sim_card_no FROM vehicles WHERE id = $1 AND tenant_id = $2`,
         id,
+        tenantId,
       );
       const prev = prevRows[0] || null;
       if (!prev) {
@@ -267,11 +269,12 @@ export async function PUT(
         }
       }
 
-      queryParams.push(id);
-      const idParam = queryParams.length;
+      queryParams.push(id, tenantId);
+      const idParam = queryParams.length - 1;
+      const tenantParam = queryParams.length;
 
       const rows = await tx.$queryRawUnsafe<Array<Record<string, unknown>>>(
-        `UPDATE vehicles SET ${setClauses.join(', ')} WHERE id = $${idParam} AND deleted_at IS NULL RETURNING *`,
+        `UPDATE vehicles SET ${setClauses.join(', ')} WHERE id = $${idParam} AND tenant_id = $${tenantParam} AND deleted_at IS NULL RETURNING *`,
         ...queryParams,
       );
 
@@ -387,8 +390,9 @@ export async function DELETE(
     try {
       const { id } = await params;
       await tx.$executeRawUnsafe(
-        `UPDATE vehicles SET deleted_at = NOW() WHERE id = $1`,
+        `UPDATE vehicles SET deleted_at = NOW() WHERE id = $1 AND tenant_id = $2`,
         id,
+        tenantId,
       );
 
       // Record decommissioned lifecycle event

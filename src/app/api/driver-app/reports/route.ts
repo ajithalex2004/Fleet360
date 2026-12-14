@@ -344,16 +344,24 @@ export async function GET(req: NextRequest) {
         updated_at: Date;
       }
 
-      // Single-quote escape: replace every ' with '' (SQL standard)
-      const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
-
       const whereParts: string[] = [
-        `tenant_id = ${q(ctx.tenantId)}::uuid`,
-        `driver_id = ${q(ctx.userId)}::uuid`,
+        'tenant_id = $1::uuid',
+        'driver_id = $2::uuid',
       ];
-      if (kind)    whereParts.push(`kind = ${q(kind)}`);
-      if (status)  whereParts.push(`status = ${q(status)}`);
-      if (subtype) whereParts.push(`subtype = ${q(subtype)}`);
+      const queryParams: unknown[] = [ctx.tenantId, ctx.userId];
+      if (kind) {
+        queryParams.push(kind);
+        whereParts.push(`kind = $${queryParams.length}`);
+      }
+      if (status) {
+        queryParams.push(status);
+        whereParts.push(`status = $${queryParams.length}`);
+      }
+      if (subtype) {
+        queryParams.push(subtype);
+        whereParts.push(`subtype = $${queryParams.length}`);
+      }
+      queryParams.push(limit);
 
       const sql = `
         SELECT id, kind, type, subtype, severity, title, description, location,
@@ -365,9 +373,9 @@ export async function GET(req: NextRequest) {
         FROM driver_reports
         WHERE ${whereParts.join(' AND ')}
         ORDER BY created_at DESC
-        LIMIT ${limit}
+        LIMIT $${queryParams.length}
       `;
-      const rows = await tx.$queryRawUnsafe<ReportRow[]>(sql);
+      const rows = await tx.$queryRawUnsafe<ReportRow[]>(sql, ...queryParams);
 
       return NextResponse.json(
         {

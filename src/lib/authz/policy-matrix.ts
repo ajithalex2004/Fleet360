@@ -33,7 +33,7 @@
  */
 import type { ModuleKey } from '@/lib/modules';
 
-export const POLICY_VERSION = '2026-12-07.1';
+export const POLICY_VERSION = '2026-12-14.1';
 
 export type Rule =
   | { kind: 'module'; module: ModuleKey; action?: 'view' | 'create' | 'edit' | 'delete' | 'approve' | 'export' }
@@ -75,6 +75,7 @@ export const AREAS: Readonly<Record<string, AreaRule>> = {
   notifications: SELF,
   push: SELF,
   'my-approvals': SELF,
+  'platform/metrics': SELF,
   search: SELF,
   chat: SELF,
   operations: SELF,        // assistant chat

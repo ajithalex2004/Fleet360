@@ -86,19 +86,19 @@ export const PINNED_LAUNCHERS: ReadonlyArray<PinnedLauncherDef> = [
   {
     moduleId: 'dispatch',
     shortTitle: 'Dispatch Control',
-    metricSummary: '84 Trips · < 2m',
+    metricSummary: 'Live Dispatch Hub',
     tone: 'primary',
   },
   {
     moduleId: 'drayage',
     shortTitle: 'Port Drayage',
-    metricSummary: '100% PCS Sync',
+    metricSummary: 'PCS Gate & Radar',
     tone: 'surface',
   },
   {
     moduleId: 'agents',
     shortTitle: 'AI Copilot',
-    metricSummary: '10 Online · 98.2%',
+    metricSummary: '10 AI Modules',
     tone: 'secondary',
   },
 ];
@@ -117,10 +117,9 @@ export const PLATFORM_DIRECTORY: ReadonlyArray<PlatformModuleEntry> = [
       '10 autonomous AI copilots — predictive maintenance, smart dispatch optimizer, accident triage, WhatsApp RAC booking assistant, and compliance ratchets.',
     tags: ['10 AI Agents', 'Predictive Triage', 'Smart Dispatch', 'WhatsApp AI'],
     metrics: [
-      { label: 'Autonomous Agents', value: '10 Online' },
-      { label: 'AI Accuracy', value: '98.2%' },
-      { label: 'Triage Speed', value: '0.4s' },
-      { label: 'Cost Avoidance', value: 'AED 42k' },
+      { label: 'Active Copilots', value: '10 Modules' },
+      { label: 'Execution Mode', value: 'Tenant RLS' },
+      { label: 'Live Telemetry', value: 'Sign in' },
     ],
     actions: [
       { label: 'Open Agent Command', href: '/agents' },
@@ -139,9 +138,9 @@ export const PLATFORM_DIRECTORY: ReadonlyArray<PlatformModuleEntry> = [
       'Autonomous policy guardrails (L0–L4), financial token spend budgets, multi-provider AI gateway, and ground-truth model benchmarks.',
     tags: ['Governance', 'ROI Tracking', 'AI Gateway', 'Benchmarks'],
     metrics: [
-      { label: 'Net ROI', value: '+AED 42.4k' },
-      { label: 'Autonomy Level', value: 'L2 Guarded' },
-      { label: 'Model Quality', value: '96.8%' },
+      { label: 'Autonomy Guard', value: 'L0–L4 Policy' },
+      { label: 'Audit Trail', value: 'Tenant RLS' },
+      { label: 'Live Telemetry', value: 'Sign in' },
     ],
     actions: [
       { label: 'Open ROI Dashboard', href: '/ai-platform' },
@@ -162,9 +161,8 @@ export const PLATFORM_DIRECTORY: ReadonlyArray<PlatformModuleEntry> = [
       'End-to-end L1/L2 container haulage, live E11/E311 corridor radar, Dubai Trade & ATLP e-Token automation, 2x20FT Bogie & Street-Turn triangulation.',
     tags: ['Live Corridor Radar', 'PCS e-Tokens', '2x20FT Bogie', 'Consignee Portal'],
     metrics: [
-      { label: 'PCS Gate Sync', value: '100% Auto' },
+      { label: 'PCS Gate Sync', value: 'Auto Token' },
       { label: 'Corridor Radar', value: 'Live GPS' },
-      { label: 'Deadhead Saved', value: '-42 km' },
       { label: 'Ramp Offload', value: 'Live ETC' },
     ],
     actions: [
@@ -186,9 +184,8 @@ export const PLATFORM_DIRECTORY: ReadonlyArray<PlatformModuleEntry> = [
       'Fixed corporate bus route schedules, PCE constraint optimization, passenger manifests, shift roster synchronization, and live boarding.',
     tags: ['Staff Shuttles', 'PCE Optimizer', 'Shift Sync', 'Manifests'],
     metrics: [
-      { label: 'Active Routes', value: '89 Routes' },
-      { label: 'PCE Optimization', value: '94.2%' },
-      { label: 'Monthly Pax', value: '28.4k' },
+      { label: 'Route Engine', value: 'PCE Active' },
+      { label: 'Live Boarding', value: 'BLE / QR' },
     ],
     actions: [
       { label: 'Open Route Planner', href: '/bus-ops/route-planner' },
@@ -207,8 +204,8 @@ export const PLATFORM_DIRECTORY: ReadonlyArray<PlatformModuleEntry> = [
       'Student safety registry, RFID badge attendance tracking, guardian WhatsApp SMS alerts, and DOT safety compliance.',
     tags: ['Student RFID', 'Guardian Alerts', 'DOT Safety'],
     metrics: [
-      { label: 'Active Students', value: '3,420' },
-      { label: 'Live Buses', value: '62' },
+      { label: 'Attendance', value: 'RFID / Live' },
+      { label: 'Guardian Alerts', value: 'WhatsApp' },
     ],
     actions: [
       { label: 'Open Bus Registry', href: '/school-bus' },
@@ -227,8 +224,8 @@ export const PLATFORM_DIRECTORY: ReadonlyArray<PlatformModuleEntry> = [
       'Heavy logistics dispatch, digital ePOD, bulk consignment merge optimizer, cold chain telematics, and route tracking.',
     tags: ['Heavy Freight', 'Digital ePOD', 'Cold Chain', 'Multi-Drop'],
     metrics: [
-      { label: 'On-Time Rate', value: '99.1%' },
-      { label: 'In Transit', value: '35 Trips' },
+      { label: 'Proof of Delivery', value: 'Digital ePOD' },
+      { label: 'Tracking', value: 'Live GPS' },
     ],
     actions: [
       { label: 'Open Freight Dispatch', href: '/logistics' },
@@ -247,8 +244,8 @@ export const PLATFORM_DIRECTORY: ReadonlyArray<PlatformModuleEntry> = [
       'Corporate long-term leases, automated monthly billing, lessee profiles, contract renewals, and return inspection scoring.',
     tags: ['Corporate Leases', 'Billing Schedules', 'Vehicle Returns'],
     metrics: [
-      { label: 'Active Leases', value: '412' },
-      { label: 'Renewals (30D)', value: '18' },
+      { label: 'Billing Engine', value: 'Monthly Auto' },
+      { label: 'Return Grading', value: 'Live Audit' },
     ],
     actions: [
       { label: 'Open Lease Master', href: '/leasing' },
@@ -267,10 +264,8 @@ export const PLATFORM_DIRECTORY: ReadonlyArray<PlatformModuleEntry> = [
       'Fleet RAC desk, dynamic tariffs, customer KYC, cross-border permits (Oman/KSA), damage claims, and automated traffic fine billing.',
     tags: ['Daily/Weekly RAC', 'KYC Verification', 'Cross-Border', 'Damage Claims'],
     metrics: [
-      { label: 'Utilization', value: '89.4%' },
-      { label: 'RAC Fleet Size', value: '1,166' },
-      { label: 'Active Bookings', value: '586' },
-      { label: 'Avg Daily Rate', value: 'AED 185' },
+      { label: 'Tariff Engine', value: 'Dynamic' },
+      { label: 'Billing & Fines', value: 'UAE 5% VAT' },
     ],
     actions: [
       { label: '+ New Booking', href: '/rental/bookings' },
@@ -291,8 +286,8 @@ export const PLATFORM_DIRECTORY: ReadonlyArray<PlatformModuleEntry> = [
       'Real-time multi-modal dispatch command center with auto-dispatch algorithm, trip merge optimizer, and live GIS map tracking.',
     tags: ['Auto-Dispatch', 'Live Map', 'Trip Merge', 'Driver Radar'],
     metrics: [
-      { label: 'Active Trips', value: '84 Trips' },
-      { label: 'Dispatch SLA', value: '< 2 min' },
+      { label: 'Dispatch Mode', value: 'Auto + Live' },
+      { label: 'GIS Tracking', value: 'Google Maps' },
     ],
     actions: [
       { label: 'Open Dispatch Center', href: '/dispatch' },
@@ -311,8 +306,7 @@ export const PLATFORM_DIRECTORY: ReadonlyArray<PlatformModuleEntry> = [
       'Private transport partner network & outsourced dispatch marketplace — Blind RFQ bidding, zone rate cards, and UAE FTA Tax Invoices.',
     tags: ['Partner Network', 'Blind RFQ', 'FTA Invoices', 'Scorecards'],
     metrics: [
-      { label: 'Active RFQs', value: '12 Live' },
-      { label: 'Partner Network', value: '24 Verified' },
+      { label: 'Marketplace', value: 'Blind RFQ' },
       { label: 'Settlement', value: '3-Way Auto' },
     ],
     actions: [
@@ -404,8 +398,8 @@ export const PLATFORM_DIRECTORY: ReadonlyArray<PlatformModuleEntry> = [
       'Vehicle lifecycle inventory, Mulkiya & Insurance document vault, Salik tolls, fine reconciliation, and full TCO analysis.',
     tags: ['Vehicle Master', 'Allocations', 'Mulkiya Vault', 'TCO Engine'],
     metrics: [
-      { label: 'Total Fleet', value: '1,420' },
-      { label: 'Ready for Dispatch', value: '1,166' },
+      { label: 'Fleet Registry', value: 'Live Master' },
+      { label: 'TCO & Docs', value: 'Automated' },
     ],
     actions: [{ label: 'Open Vehicle Master', href: '/fleet/vehicles' }],
   },
@@ -421,8 +415,8 @@ export const PLATFORM_DIRECTORY: ReadonlyArray<PlatformModuleEntry> = [
       'Full garage workflow — service requests, workshop quotations, work orders, parts inventory, and predictive wear analytics.',
     tags: ['Work Orders', 'Quotations', 'Parts Usage', 'QC Check'],
     metrics: [
-      { label: 'In Workshop', value: '18' },
-      { label: 'Avg Turnaround', value: '10 hrs' },
+      { label: 'Workshop Flow', value: 'End-to-End' },
+      { label: 'Quality Gate', value: 'QC Sign-Off' },
     ],
     actions: [{ label: 'Open Work Orders', href: '/maintenance' }],
   },
@@ -570,15 +564,35 @@ export function filterPlatformModules(
   });
 }
 
+/** Overlay live tenant KPI metrics fetched from `/api/platform/metrics` onto directory entries. */
+export function applyLivePlatformMetrics(
+  entries: readonly PlatformModuleEntry[],
+  liveMetrics: Readonly<Record<string, PlatformModuleMetric[]>> | null | undefined,
+): PlatformModuleEntry[] {
+  if (!liveMetrics) return [...entries];
+  return entries.map((entry) => {
+    const live = liveMetrics[entry.id];
+    if (!Array.isArray(live) || live.length === 0) return entry;
+    return { ...entry, metrics: live };
+  });
+}
+
 /** Resolve up to 3 pinned quick-launchers scoped to the tenant's accessible modules. */
 export function resolvePinnedLaunchers(
   accessible: readonly PlatformModuleEntry[],
+  livePinnedSummaries?: Readonly<Record<string, string>> | null,
 ): Array<PinnedLauncherDef & { module: PlatformModuleEntry }> {
   const byId = new Map(accessible.map((m) => [m.id, m]));
   const pinned: Array<PinnedLauncherDef & { module: PlatformModuleEntry }> = [];
   for (const def of PINNED_LAUNCHERS) {
     const mod = byId.get(def.moduleId);
-    if (mod) pinned.push({ ...def, module: mod });
+    if (mod) {
+      pinned.push({
+        ...def,
+        metricSummary: livePinnedSummaries?.[def.moduleId] || def.metricSummary,
+        module: mod,
+      });
+    }
   }
   if (pinned.length < 3) {
     const used = new Set(pinned.map((p) => p.moduleId));
@@ -588,7 +602,7 @@ export function resolvePinnedLaunchers(
       pinned.push({
         moduleId: mod.id,
         shortTitle: mod.name,
-        metricSummary: mod.metrics[0]?.value ?? mod.status,
+        metricSummary: livePinnedSummaries?.[mod.id] || mod.metrics[0]?.value || mod.status,
         tone: pinned.length === 0 ? 'primary' : pinned.length === 1 ? 'surface' : 'secondary',
         module: mod,
       });

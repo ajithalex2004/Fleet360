@@ -213,18 +213,20 @@ function hasTenantFilter(handlerBody) {
     /where:\s*\{[^}]*tenantId/,
     // Multi-line where object: const where = { tenantId, ... }
     /const\s+where\s*=\s*\{[^}]*tenantId/,
-    // Spread in where: ...{ tenantId }
-    /where:\s*\{[^}]*\.\.\..*tenantId/,
-    // Raw SQL: WHERE ... tenant_id =
-    /WHERE[^;]*tenant_id\s*=/,
-    // Parameterized: tenant_id = $N
-    /tenant_id\s*=\s*\$\d+/,
-    // AND tenant_id = (for conditional filters)
-    /AND\s+\w+\.tenant_id\s*=/,
+    // Spread in where: ...{ tenantId } or ...tenantFilter
+    /where:\s*\{[^}]*\.\.\.(?:tenantFilter|[^}]*tenantId)/,
+    // Raw SQL: WHERE ... tenant_id = (with optional ::text / ::uuid cast)
+    /WHERE[^;]*tenant_id(?:::\w+)?\s*=/,
+    // Parameterized: tenant_id = $N or tenant_id::text = $N
+    /tenant_id(?:::\w+)?\s*=\s*(?:\$\d+|\$\{)/,
+    // AND alias.tenant_id = (with optional ::text / ::uuid cast)
+    /AND\s+\w+\.tenant_id(?:::\w+)?\s*=/,
+    // Direct lookup of the tenant's own row in `tenants` table by id = $1
+    /FROM\s+(?:public\.)?tenants\b[\s\S]*?WHERE[\s\S]*?\bid(?:::\w+)?\s*=\s*\$\d+/i,
     // where: { contract: { id }, tenantId } — tenantId after a nested object
     /where:\s*\{(?:[^{}]|\{[^{}]*\})*\btenantId\b/,
-    // A write that stamps the row's tenant: data: { ...body, tenantId }
-    /data:\s*\{(?:[^{}]|\{[^{}]*\})*\btenantId\b/,
+    // A write that stamps the row's tenant: data: { ...body, tenantId } or createData = { tenantId, ... }
+    /(?:data:|createData[^=]*=)\s*\{(?:[^{}]|\{[^{}]*\})*\btenantId\b/,
     // Raw SQL insert naming the tenant column: INSERT INTO t (tenant_id, ...)
     /INSERT\s+INTO\s+[\w."]+\s*\([^)]*\btenant_id\b/i,
   ];

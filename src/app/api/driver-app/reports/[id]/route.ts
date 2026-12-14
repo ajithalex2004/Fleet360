@@ -15,7 +15,7 @@ import { prisma } from '@/lib/prisma';
 import { requireDriverSession } from '@/lib/driver-session';
 import { privateCacheControl } from '@/lib/server-cache';
 
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 export async function GET(
   req: NextRequest,
   props: { params: Promise<{ id: string }> },
@@ -64,6 +64,7 @@ export async function GET(
                created_at, updated_at
         FROM driver_reports
         WHERE id = ${params.id}::uuid
+          AND tenant_id = ${ctx.tenantId}::uuid
         LIMIT 1
       `;
       if (rows.length === 0) {

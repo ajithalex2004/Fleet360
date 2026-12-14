@@ -36,6 +36,8 @@ on:
       - 'scripts/check-destructive-migrations.js'
       - 'scripts/fresh-install-migrate.cjs'
       - 'scripts/verify-fresh-install-postflight.cjs'
+      - 'scripts/check-no-raw-sql-drift.mjs'
+      - 'scripts/check-fresh-db-schema-coverage.cjs'
       - 'tests/integration/rental-journal-schema-regression.cjs'
       - 'tests/unit/fresh-install-migrate.test.ts'
       - '.github/workflows/migration-safety.yml'
@@ -236,6 +238,11 @@ jobs:
       - name: Run post-flight verification (schema, privileges, dual-tenant RLS)
         run: |
           node scripts/verify-fresh-install-postflight.cjs
+
+      - name: Verify prisma/raw migration coverage & zero drift (KNOWN-DRIFT-001)
+        run: |
+          node scripts/check-no-raw-sql-drift.mjs
+          node scripts/check-fresh-db-schema-coverage.cjs
 
       - name: Rental prerequisite and journal UUID regression checks
         env:

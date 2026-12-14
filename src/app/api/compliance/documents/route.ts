@@ -41,7 +41,9 @@ export async function POST(req: NextRequest) {
     try {
         const bodyRaw = await req.json();
       const body = stripTenantOwnershipFields(bodyRaw);
-        const document = await tx.complianceDocument.create({ data: body as Prisma.ComplianceDocumentUncheckedCreateInput });
+        const document = await tx.complianceDocument.create({
+          data: { ...body, tenantId } as Prisma.ComplianceDocumentUncheckedCreateInput,
+        });
         return NextResponse.json(document, { status: 201 });
         } catch (e) {
         console.error('Error creating document:', e);

@@ -37,8 +37,9 @@ export async function GET(_: NextRequest, props: { params: Promise<{ id: string 
           `SELECT s.*, r.name AS route_name
              FROM school_bus_students s
              LEFT JOIN bus_routes r ON r.id = s.route_id
-            WHERE s.id = $1 AND s.deleted_at IS NULL`,
-          params.id
+            WHERE s.id = $1 AND s.tenant_id = $2 AND s.deleted_at IS NULL`,
+          params.id,
+          tenantId,
         );
         if (!s) return NextResponse.json({ error: 'Student not found' }, { status: 404 });
 
@@ -97,10 +98,10 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
         if (!fields.length) return NextResponse.json({ error: 'No fields to update' }, { status: 400 });
 
         fields.push(`updated_at = NOW()`);
-        vals.push(params.id);
+        vals.push(params.id, tenantId);
 
         await tx.$executeRawUnsafe(
-          `UPDATE school_bus_students SET ${fields.join(', ')} WHERE id = $${pi} AND deleted_at IS NULL`,
+          `UPDATE school_bus_students SET ${fields.join(', ')} WHERE id = $${pi} AND tenant_id = $${pi + 1} AND deleted_at IS NULL`,
           ...vals
         );
 
@@ -125,8 +126,9 @@ export async function DELETE(_: NextRequest, props: { params: Promise<{ id: stri
   return withTenantRls(prisma, tenantId, async (tx) => {
     try {
         await tx.$executeRawUnsafe(
-          `UPDATE school_bus_students SET deleted_at = NOW(), is_active = false WHERE id = $1 AND deleted_at IS NULL`,
-          params.id
+          `UPDATE school_bus_students SET deleted_at = NOW(), is_active = false WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`,
+          params.id,
+          tenantId,
         );
         return NextResponse.json({ ok: true });
         } catch (err) {

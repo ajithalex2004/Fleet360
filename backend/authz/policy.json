@@ -1,5 +1,5 @@
 {
- "policyVersion": "2026-12-07.1",
+ "policyVersion": "2026-12-14.1",
  "catalogueVersion": "6da8dd3a",
  "catalogue": [
   "leasing:view:*",
@@ -1027,6 +1027,15 @@
    },
    "write": {
     "kind": "external"
+   }
+  },
+  {
+   "prefix": "platform/metrics",
+   "read": {
+    "kind": "self"
+   },
+   "write": {
+    "kind": "self"
    }
   },
   {
