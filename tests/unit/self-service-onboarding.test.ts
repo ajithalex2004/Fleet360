@@ -25,6 +25,7 @@ const {
 }));
 
 vi.mock('@/lib/prisma', () => ({ prisma: {} }));
+vi.mock('@/lib/audit', () => ({ logAudit: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('@/lib/rls', () => ({
   withTenantRls: mockWithTenantRls,
 }));

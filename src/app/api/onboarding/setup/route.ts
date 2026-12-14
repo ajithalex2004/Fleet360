@@ -16,6 +16,7 @@ import { prisma } from '@/lib/prisma';
 import { withTenantRls } from '@/lib/rls';
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 import { captureException } from '@/lib/sentry';
+import { withAuditedAction } from '@/lib/audited-action';
 import { bootstrapOnboardingWorkspace } from '@/lib/onboarding/bootstrap-workspace';
 
 const DepartmentSchema = z.object({
@@ -58,7 +59,7 @@ const SetupBodySchema = z.object({
   customerInvites: z.array(CustomerInviteSchema).max(50).optional(),
 });
 
-export async function POST(req: NextRequest) {
+async function handlePOST(req: NextRequest) {
   const authz = requireAuthorizedTenant(req, { allowPlatformSwitch: true });
   if (!authz.ok) return NextResponse.json({ ok: false, error: authz.error }, { status: authz.status });
   if (!authz.userId) return NextResponse.json({ ok: false, error: 'Authentication required' }, { status: 401 });
@@ -119,3 +120,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: 'Onboarding workspace setup failed.' }, { status: 500 });
   }
 }
+
+// Privileged writes are always audited (src/lib/audited-action.ts).
+export const POST = withAuditedAction(handlePOST);
