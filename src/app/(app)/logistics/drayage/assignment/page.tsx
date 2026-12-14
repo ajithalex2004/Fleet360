@@ -2064,7 +2064,7 @@ export default function DrayageAssignmentPage() {
                     handleOpenChangeReturnTerminal(job);
                   }}
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/35 text-cyan-300 hover:bg-cyan-500/25 text-[10px] font-bold transition-colors whitespace-nowrap"
-                  title="Unlocked: Change L2 Empty Return Terminal (Post-Port Exit through L2 - PENDING)"
+                  title="Unlocked: Change L2 Empty Return Terminal (from Container Picked on L1 through L2 - PENDING)"
                 >
                   <ArrowUpDown className="w-2.5 h-2.5 shrink-0" />
                   <span>Change Return</span>
@@ -2075,7 +2075,7 @@ export default function DrayageAssignmentPage() {
                   title={
                     job.jobPhase === 'L2'
                       ? 'Locked: L2 Return Terminal is locked after L2 - PENDING (Vehicle Assigned)'
-                      : 'Locked: Change Return Terminal unlocks at EN_ROUTE_WAREHOUSE (after exiting the port)'
+                      : 'Locked: Change Return Terminal unlocks once the container is picked up at the port (Container Picked)'
                   }
                 >
                   <Lock className="w-2.5 h-2.5 shrink-0" />
