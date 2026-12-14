@@ -27,7 +27,7 @@ export async function GET(req: NextRequest, props: { params: Promise<{ id: strin
         const incident = await tx.tripIncident.findFirst({ where: { id: params.id, tenantId } });
         if (!incident) return NextResponse.json({ error: 'Not found' }, { status: 404 });
         return NextResponse.json(incident);
-      } catch (e) {
+      } catch {
         return NextResponse.json({ error: 'Failed to fetch' }, { status: 500 });
       }
   });
@@ -59,7 +59,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
         if (body.status === 'RESOLVED' && !body.resolvedAt) body.resolvedAt = new Date();
         const incident = await tx.tripIncident.update({ where: { id: params.id }, data: { ...body, updatedAt: new Date() } });
         return NextResponse.json(incident);
-      } catch (e) {
+      } catch {
         return NextResponse.json({ error: 'Failed to update' }, { status: 500 });
       }
   });
@@ -88,7 +88,7 @@ export async function DELETE(req: NextRequest, props: { params: Promise<{ id: st
         if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 });
         await tx.tripIncident.delete({ where: { id: params.id } });
         return NextResponse.json({ success: true });
-        } catch (e) {
+        } catch {
         return NextResponse.json({ error: 'Failed to delete' }, { status: 500 });
       }
   });

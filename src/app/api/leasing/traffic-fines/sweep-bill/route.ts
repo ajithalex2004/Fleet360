@@ -64,6 +64,8 @@ export async function POST(req: NextRequest) {
 
     type FineWithContract = Awaited<ReturnType<typeof prisma.leaseTrafficFine.findMany>>[number] & {
       contract: { id: string; lesseeId: string; contractNumber: string | null; currency: string | null } | null;
+      adminFee?: number | string | null;
+      admin_fee?: number | string | null;
     };
 
     interface Assessment {
@@ -144,7 +146,7 @@ export async function POST(req: NextRequest) {
             const invoiceNo = `INV-${String(count + 1).padStart(6, '0')}`;
             const currency = items[0].currency ?? 'AED';
             const finePrincipal = items.reduce((s, f) => s + Number(f.finalAmount ?? f.fineAmount), 0);
-            const adminFee = items.reduce((s, f) => s + Number((f as any).adminFee ?? (f as any).admin_fee ?? 0), 0);
+            const adminFee = items.reduce((s, f) => s + Number(f.adminFee ?? f.admin_fee ?? 0), 0);
             const subTotal = finePrincipal + adminFee;
             // UAE FTA VATP006 / VATP040: Statutory fine principal is 0% VAT; 5% standard VAT applies exclusively to administrative surcharge
             const vatAmount = Math.round(adminFee * 0.05 * 100) / 100;
@@ -153,10 +155,20 @@ export async function POST(req: NextRequest) {
             const issueDate = new Date();
             const dueDate = new Date(issueDate.getTime() + 30 * 86400000);
 
-            const linesData: any[] = [];
+            const linesData: Array<{
+              tenantId: string;
+              contractId: string;
+              vehicleRef: string | null;
+              description: string;
+              lineType: string;
+              quantity: number;
+              unitAmount: number;
+              totalAmount: number;
+              currency: string;
+            }> = [];
             for (const f of items) {
               const p = Number(f.finalAmount ?? f.fineAmount);
-              const fee = Number((f as any).adminFee ?? (f as any).admin_fee ?? 0);
+              const fee = Number(f.adminFee ?? f.admin_fee ?? 0);
               linesData.push({
                 tenantId,
                 contractId: f.contract!.id,
@@ -199,7 +211,7 @@ export async function POST(req: NextRequest) {
               },
             });
 
-            await postLeaseInvoiceToGl(tx as any, {
+            await postLeaseInvoiceToGl(tx, {
               invoiceId: invoice.id,
               tenantId,
               preparedBy: req.headers.get('x-user-id') ?? 'leasing-traffic-fines-sweep',

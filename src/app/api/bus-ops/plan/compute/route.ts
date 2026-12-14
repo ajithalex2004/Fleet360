@@ -32,7 +32,7 @@ import { withTenantRls } from '@/lib/rls';
 import { revalidateCache } from '@/lib/server-cache';
 import { runcut, type PlanTrip, DEFAULT_WORK_RULES, type WorkRules } from '@/lib/plan/runcut';
 import { block, type BlockOptions } from '@/lib/plan/block';
-import { roster, type RosterPattern, type RosterDriver } from '@/lib/plan/roster';
+import { roster, type RosterPattern } from '@/lib/plan/roster';
 import { requireBusOpsAdminAccess } from '@/lib/bus-ops/require-admin-access';
 import {
   resolveVehicleTurnaroundMinutes,

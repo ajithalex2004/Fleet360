@@ -156,9 +156,12 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
       });
 
       return NextResponse.json({ contract, paymentsCreated: payments.length }, { status: 201 });
-    } catch (e: any) {
-      console.error('POST /api/leasing/quotations/[id]/convert error:', e?.message);
-      return NextResponse.json({ error: e?.message || 'Internal server error' }, { status: e?.status || 500 });
+    } catch (e: unknown) {
+      const err = typeof e === 'object' && e !== null ? (e as { message?: string; status?: number }) : undefined;
+      const message = e instanceof Error ? e.message : err?.message;
+      const status = typeof err?.status === 'number' ? err.status : 500;
+      console.error('POST /api/leasing/quotations/[id]/convert error:', message);
+      return NextResponse.json({ error: message || 'Internal server error' }, { status });
     }
   });
 }

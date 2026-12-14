@@ -32,12 +32,11 @@ export const dynamic = 'force-dynamic';
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { withTenantRls } from '@/lib/rls';
 import { geocode, GeocodeError, type GeocodeResult } from '@/lib/logistics/geocoder';
 import { computeDistanceMatrix } from '@/lib/logistics/distance-matrix';
 import { computeGoogleDirections } from '@/lib/logistics/google-directions';
 
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 export const runtime = 'nodejs';
 
 interface Leg { fromLabel: string; toLabel: string; km: number; min: number }

@@ -64,7 +64,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
           orderBy: { createdAt: 'desc' },
         });
 
-        const ops: any[] = [
+        const ops: PromiseLike<unknown>[] = [
           tx.tripSchedule.update({
             where: { id: params.id },
             data: { status: 'COMPLETED', updatedAt: new Date() },
@@ -151,7 +151,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
         await writeRequiredAudit({ tenantId, userId: authz.userId ?? undefined, entityType: 'TripSchedule', entityId: params.id, action: 'COMPLETE', details: 'Trip complete command committed' }, tx);
         return NextResponse.json({ schedule: results[0] });
     });
-  } catch (e) {
+  } catch {
     return NextResponse.json({ error: 'Failed to complete' }, { status: 500 });
   }
 }

@@ -17,6 +17,21 @@ import {
 } from '@/lib/finance/rac-gl-posting';
 import { nextRentalSerial, withInvoicePaymentLock } from '@/lib/rental/locks';
 
+interface RentalInvoicePaymentRow {
+  status?: string | null;
+  invoice_type?: string | null;
+  total_amount?: string | number | null;
+  paid_amount?: string | number | null;
+  balance_due?: string | number | null;
+  currency?: string | null;
+  invoice_no?: string | null;
+  invoice_date?: string | Date | null;
+  subtotal?: string | number | null;
+  discount_amount?: string | number | null;
+  tax_amount?: string | number | null;
+  [key: string]: unknown;
+}
+
 export async function GET(req: NextRequest, props: { params: Promise<{ id: string }> }) {
   const params = await props.params;
 
@@ -95,7 +110,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
 
     const outcome = await withTenantRls<PaymentOutcome>(prisma, tenantId, async (tx) =>
       withInvoicePaymentLock(tx, tenantId, params.id, async () => {
-        const rows = await tx.$queryRawUnsafe<any[]>(
+        const rows = await tx.$queryRawUnsafe<RentalInvoicePaymentRow[]>(
           `SELECT *
              FROM rental_invoices
             WHERE id = $1
@@ -238,7 +253,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
           preparedBy: receivedBy,
         });
 
-        const updated = await tx.$queryRawUnsafe<any[]>(
+        const updated = await tx.$queryRawUnsafe<Record<string, unknown>[]>(
           'SELECT * FROM rental_invoices WHERE id = $1 AND tenant_id::text = $2',
           params.id,
           tenantId,

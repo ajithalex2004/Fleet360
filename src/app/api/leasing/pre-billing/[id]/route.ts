@@ -29,7 +29,8 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
     }
     const bodyRaw = await req.json();
   const body = stripTenantOwnershipFields(bodyRaw);
-    const { contract, ...data } = body;
+    const data = { ...body };
+    delete data.contract;
     if (data.status === 'SENT' && !data.sentAt) data.sentAt = new Date();
     if (data.status === 'CONFIRMED' && !data.confirmedAt) data.confirmedAt = new Date();
     const stmt = await withTenantRls(prisma, tenantId, async (tx) =>
@@ -39,7 +40,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
     }),
     );
     return NextResponse.json(stmt);
-  } catch (e) {
+  } catch {
     return NextResponse.json({ error: 'Failed' }, { status: 500 });
   }
 }

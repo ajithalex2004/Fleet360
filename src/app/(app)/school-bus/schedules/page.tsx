@@ -282,7 +282,6 @@ function ScheduleModal({ initial, onSave, onClose }: ModalProps) {
 function ScheduleCard({ s, onEdit, onDelete }: { s: Schedule; onEdit: () => void; onDelete: () => void }) {
   const weekBadge    = WEEK_BADGE[s.week_type]    ?? 'bg-[var(--bg-surface-hover)] text-[var(--text-muted)] border-[var(--border-strong)]';
   const sessionBadge = SESSION_BADGE[s.session]   ?? 'bg-[var(--bg-surface-hover)] text-[var(--text-muted)]';
-  const isActive = s.status === 'ACTIVE';
 
   return (
     <div className={`bg-[var(--bg-surface)] border rounded-xl p-4 transition-all ${

@@ -41,9 +41,6 @@ interface FleetSummary {
 /* ─────────────────────────── constants ──────────────────────── */
 const REFRESH_MS = 15_000;
 
-// Default map centre
-const DUBAI_CENTER = { lat: 25.2048, lng: 55.2708 };
-
 const STATUS_CONFIG: Record<string, { color: string; bg: string; border: string; label: string; dot: string }> = {
   EN_ROUTE:  { color: 'text-green-400',  bg: 'bg-green-500/15',  border: 'border-green-500/30',  dot: 'bg-green-400',  label: 'En Route'  },
   AT_STOP:   { color: 'text-blue-400',   bg: 'bg-blue-500/15',   border: 'border-blue-500/30',   dot: 'bg-blue-400',   label: 'At Stop'   },
@@ -115,7 +112,6 @@ function MapCanvas({ positions, selected, onSelect }: MapProps) {
         {/* Vehicle pins */}
         {positions.map(p => {
           const { x, y } = project(p.lat, p.lng);
-          const cfg = STATUS_CONFIG[p.status] ?? STATUS_CONFIG['IDLE'];
           const isSelected = p.id === selected;
           const pinColor =
             p.status === 'EN_ROUTE'  ? '#22c55e' :

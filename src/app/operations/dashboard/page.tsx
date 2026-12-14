@@ -9,7 +9,7 @@ import {
     Driver,
     MaintenancePriority
 } from '@/types/maintenance';
-import { getMaintenanceRequests, getVehicles, getDrivers } from '@/services/mockData';
+import { getMaintenanceRequests, getVehicles, getDrivers } from '@/services/maintenance-api';
 
 
 export default function OperationsDashboardPage() {

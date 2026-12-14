@@ -31,12 +31,11 @@ export const dynamic = 'force-dynamic';
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 import { previewMerge } from '@/lib/bus-ops/merge-trips';
 import { parseMergeInputBody } from '@/lib/bus-ops/merge-trips-body';
 
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 export async function POST(req: NextRequest) {
   const policyError = await requireBusOpsRequest(req);
   if (policyError) return policyError;

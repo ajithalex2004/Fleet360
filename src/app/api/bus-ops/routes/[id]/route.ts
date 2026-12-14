@@ -50,7 +50,7 @@ export async function GET(req: NextRequest, { params }: IdCtx) {
         });
         if (!route) return NextResponse.json({ error: 'Not found' }, { status: 404 });
         return NextResponse.json(route);
-      } catch (e) {
+      } catch {
         return NextResponse.json({ error: 'Failed to fetch' }, { status: 500 });
       }
   });
@@ -81,7 +81,8 @@ export async function PATCH(req: NextRequest, { params }: IdCtx) {
       const body = stripTenantOwnershipFields(bodyRaw);
         // `schedules` on the route is a computed relation — never accept it on write.
         // `stops` is handled separately below; it stays out of the top-level update.
-        const { stops, schedules: _schedules, ...data } = body;
+        const { stops, ...data } = body;
+        delete data.schedules;
 
         // Stops are a 1:N replace-set: when the client sends a stops array, treat
         // it as the new complete list. Delete existing rows in the same tx and
@@ -222,7 +223,7 @@ export async function DELETE(req: NextRequest, { params }: IdCtx) {
         // disappears from the grid immediately, not after the 30 s TTL expires.
         revalidateCache([CACHE_TAG]);
         return NextResponse.json({ success: true });
-        } catch (e) {
+        } catch {
         return NextResponse.json({ error: 'Failed to delete' }, { status: 500 });
       }
   });

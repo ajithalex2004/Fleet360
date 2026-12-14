@@ -68,7 +68,7 @@ interface SweepSummary {
 export default function FleetDocumentsPage() {
   const [documents, setDocuments] = useState<VehicleDocumentItem[]>([]);
   const [sweepSummary, setSweepSummary] = useState<SweepSummary | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
   const [sweeping, setSweeping] = useState(false);
   const [error, setError] = useState('');
   const [sweepMessage, setSweepMessage] = useState('');

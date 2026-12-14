@@ -2,19 +2,7 @@
 
 import React, { useEffect, useState, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import {
-  TrendingUp,
-  Plus,
-  Flag,
-  Sparkles,
-  Bot,
-  AlertTriangle,
-  Coins,
-  ShieldCheck,
-  ArrowDownRight,
-  RefreshCw,
-  Bus,
-} from 'lucide-react';
+import { TrendingUp, Plus, Flag, Sparkles, Bot, AlertTriangle, Coins, ArrowDownRight, RefreshCw, Bus } from 'lucide-react';
 import { PageHeader } from '@/components/bus-ops/theme';
 import { KpiCard, StatGrid } from '@/components/ui/page-theme';
 import { runAgentAndWait } from '@/lib/agents/run-client';
@@ -93,7 +81,7 @@ export default function DemandForecastPage() {
   const router = useRouter();
   const [data, setData] = useState<ForecastResponse | null>(null);
   const [weeks, setWeeks] = useState(4);
-  const [aiOn, setAiOn] = useState(true);
+  const [aiOn] = useState(true);
   const [loading, setLoading] = useState(true);
   const [agentRunning, setAgentRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);

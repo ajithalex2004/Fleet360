@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 // GET /api/maintenance/work-orders/[id]/job-cards
 // Returns all job cards (with tasks) for the given work order.
 export async function GET(

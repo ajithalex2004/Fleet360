@@ -18,8 +18,7 @@ export const dynamic = 'force-dynamic';
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { withTenantRls } from '@/lib/rls';
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 import { classifyDocument } from '@/lib/agents/doc-classifier/agent';
 import { logAudit } from '@/lib/audit';
 import { captureException } from '@/lib/sentry';

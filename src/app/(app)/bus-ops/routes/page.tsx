@@ -28,7 +28,7 @@ interface BusRoute  {
   departureTime?: string | null; expectedArrivalTime?: string | null;
   assignedVehicleId?: string | null; assignedDriverId?: string | null;
   zoneId?: string | null;
-  schedules?: any[]; createdAt?: string;
+  schedules?: unknown[]; createdAt?: string;
 }
 
 interface VehicleOption { id: string; licensePlate?: string | null; make?: string | null; model?: string | null; seatingCapacity?: number | null }

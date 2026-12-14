@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import {
     WorkOrder,
@@ -31,7 +31,7 @@ import {
     getVehicles,
     getGarages,
     updateMaintenanceRequest
-} from '@/services/mockData';
+} from '@/services/maintenance-api';
 import { formatCurrency } from '@/utils/currency';
 import { Permission, hasPermission, getCurrentUserRole } from '@/services/rbac';
 import { useToast } from '@/contexts/ToastContext';
@@ -40,7 +40,6 @@ import { displayCode } from '@/lib/ui/display-id';
 
 export default function WorkOrderPage() {
     const params = useParams();
-    const router = useRouter();
     const { addToast } = useToast();
     // In our list view, we link to /maintenance/work-orders/[requestId]
     // So params.id is actually the requestId

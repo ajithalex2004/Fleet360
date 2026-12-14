@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 import { TRIP_IN_FLIGHT_SQL } from '@/lib/trip-status';
 /**
  * GET /api/bus-ops/analytics
@@ -32,7 +32,6 @@ export async function GET(req: NextRequest) {
 
       try {
         const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-        const sevenDaysAgo  = new Date(Date.now() - 7  * 24 * 60 * 60 * 1000);
 
         const [
           totalTrips,

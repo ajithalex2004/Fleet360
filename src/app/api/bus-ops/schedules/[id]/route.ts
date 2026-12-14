@@ -88,7 +88,7 @@ export async function GET(req: NextRequest, props: { params: Promise<{ id: strin
         });
         if (!schedule) return NextResponse.json({ error: 'Not found' }, { status: 404 });
         return NextResponse.json(schedule);
-      } catch (e) {
+      } catch {
         return NextResponse.json({ error: 'Failed to fetch' }, { status: 500 });
       }
   });
@@ -274,7 +274,7 @@ export async function DELETE(req: NextRequest, props: { params: Promise<{ id: st
           `${existing.confirmedCount ?? 0} confirmed passenger(s)); deletedAt set, status CANCELLED.`;
 
         return NextResponse.json({ success: true });
-        } catch (e) {
+        } catch {
         return NextResponse.json({ error: 'Failed to delete' }, { status: 500 });
       }
   });

@@ -13,15 +13,13 @@ export const dynamic = 'force-dynamic';
  * Migration endpoint: POST /api/school-bus/fees/migrate
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { withTenantRls } from '@/lib/rls';
 
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 export async function GET(req: NextRequest) {
   const authz = requireAuthorizedTenant({ headers: req.headers, nextUrl: req.nextUrl });
   if (!authz.ok) {
     return NextResponse.json({ error: authz.error }, { status: authz.status });
   }
-  const { tenantId } = authz;
 
   const sp = new URL(req.url).searchParams;
   const params = new URLSearchParams({ module: 'SCHOOL_BUS' });
@@ -38,7 +36,6 @@ export async function POST(req: NextRequest) {
   if (!authz.ok) {
     return NextResponse.json({ error: authz.error }, { status: authz.status });
   }
-  const { tenantId } = authz;
 
   // Forward body to Finance invoices endpoint with module=SCHOOL_BUS injected
   try {

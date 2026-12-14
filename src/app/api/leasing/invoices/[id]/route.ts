@@ -51,7 +51,9 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
 
     const bodyRaw = await req.json();
     const body = stripTenantOwnershipFields(bodyRaw);
-    const { lines, lessee, ...data } = body;
+    const data = { ...body };
+    delete data.lines;
+    delete data.lessee;
     if (data.status === 'SENT' && !data.sentAt) data.sentAt = new Date();
     if (data.status === 'PAID' && !data.paidAt) data.paidAt = new Date();
     const inv = await withTenantRls(prisma, tenantId, async (tx) => {
@@ -61,7 +63,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
       });
 
       if (data.status === 'ISSUED' || data.status === 'SENT') {
-        await postLeaseInvoiceToGl(tx as any, {
+        await postLeaseInvoiceToGl(tx, {
           invoiceId: params.id,
           tenantId,
           preparedBy: req.headers.get('x-user-id') ?? 'leasing-api',

@@ -5,7 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 export async function GET(req: NextRequest, props: { params: Promise<{ id: string }> }) {
   const policyError = await requireBusOpsRequest(req);
   if (policyError) return policyError;
@@ -34,7 +34,7 @@ export async function GET(req: NextRequest, props: { params: Promise<{ id: strin
           orderBy: { employeeName: 'asc' },
         });
         return NextResponse.json(passengers);
-      } catch (e) {
+      } catch {
         return NextResponse.json({ error: 'Failed to fetch' }, { status: 500 });
       }
   });

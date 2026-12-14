@@ -42,22 +42,21 @@ const MAX_IMPORT_ROWS = 2000;
 // they have and we want to accept it without a schema round-trip. The mapper
 // normalises (lowercase + strip non-alphanumerics) both sides before matching.
 
-const CANONICAL_HEADERS = [
-  'unitName',
-  'fromLocation',
-  'fromLat', 'fromLng',
-  'dropOffLocation',
-  'dropOffLat', 'dropOffLng',
-  'pickupTime', 'dropOffTime',
-  'returnPickupTime', 'returnArrivalTime',
-  'capacity',
-  'daysOfWeek',
-  'frequency',
-  'routeCode',
-  'requiredVehicleGroup',
-  'requiredLicenseType',
-  'notes',
-] as const;
+export type CanonicalHeader =
+  | 'unitName'
+  | 'fromLocation'
+  | 'fromLat' | 'fromLng'
+  | 'dropOffLocation'
+  | 'dropOffLat' | 'dropOffLng'
+  | 'pickupTime' | 'dropOffTime'
+  | 'returnPickupTime' | 'returnArrivalTime'
+  | 'capacity'
+  | 'daysOfWeek'
+  | 'frequency'
+  | 'routeCode'
+  | 'requiredVehicleGroup'
+  | 'requiredLicenseType'
+  | 'notes';
 
 const HEADER_ALIASES: Record<string, string[]> = {
   unitName: ['unit name', 'unit', 'workplace', 'destination', 'site', 'workplace name'],
@@ -149,8 +148,6 @@ function coerceString(cell: unknown): string {
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
-export type CanonicalHeader = typeof CANONICAL_HEADERS[number];
-
 export interface CanonicalRow {
   __row: number;                     // 1-based row number in the sheet (excl header)
   unitName?: string;
@@ -241,29 +238,29 @@ function parseWorkbook(buffer: ArrayBuffer): { headers: string[]; unknownHeaders
     const errs: string[] = [];
     const cr: CanonicalRow = { __row: i + 1, __errors: errs };
 
-    const timeFields: CanonicalHeader[] = ['pickupTime', 'dropOffTime', 'returnPickupTime', 'returnArrivalTime'];
+    const timeFields = ['pickupTime', 'dropOffTime', 'returnPickupTime', 'returnArrivalTime'] as const;
     for (const f of timeFields) {
       const hm = excelTimeToHm(canonical[f]);
-      if (hm) (cr as any)[f] = hm;
+      if (hm) cr[f] = hm;
       else if (canonical[f] != null && canonical[f] !== '') {
         errs.push(`${f}: could not parse "${String(canonical[f])}" as a time`);
       }
     }
 
-    const numFields: CanonicalHeader[] = ['fromLat', 'fromLng', 'dropOffLat', 'dropOffLng', 'capacity'];
+    const numFields = ['fromLat', 'fromLng', 'dropOffLat', 'dropOffLng', 'capacity'] as const;
     for (const f of numFields) {
       const n = coerceNumber(canonical[f]);
-      if (n != null) (cr as any)[f] = n;
+      if (n != null) cr[f] = n;
       else if (canonical[f] != null && canonical[f] !== '') {
         errs.push(`${f}: not a number ("${String(canonical[f])}")`);
       }
     }
 
-    const strFields: CanonicalHeader[] = ['unitName', 'fromLocation', 'dropOffLocation', 'daysOfWeek', 'frequency',
-      'routeCode', 'requiredVehicleGroup', 'requiredLicenseType', 'notes'];
+    const strFields = ['unitName', 'fromLocation', 'dropOffLocation', 'daysOfWeek', 'frequency',
+      'routeCode', 'requiredVehicleGroup', 'requiredLicenseType', 'notes'] as const;
     for (const f of strFields) {
       const s = coerceString(canonical[f]);
-      if (s) (cr as any)[f] = s;
+      if (s) cr[f] = s;
     }
 
     // Required-field pre-flight (mirrors server; catches obvious problems
@@ -353,6 +350,13 @@ function downloadTemplateXlsx() {
   );
 }
 
+function stripRowMeta(row: CanonicalRow): Omit<CanonicalRow, '__row' | '__errors'> {
+  const out: Partial<CanonicalRow> = { ...row };
+  delete out.__row;
+  delete out.__errors;
+  return out;
+}
+
 // ── Component ───────────────────────────────────────────────────────────────
 
 export default function RoutesBulkImportModal({
@@ -425,7 +429,7 @@ export default function RoutesBulkImportModal({
       const res = await fetch('/api/bus-ops/routes/bulk-import?dryRun=true', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rows: validRows.map(({ __row, __errors, ...r }) => r) }),
+        body: JSON.stringify({ rows: validRows.map(stripRowMeta) }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) { setError(describeRequestFailure(res.status, data)); return; }
@@ -443,7 +447,7 @@ export default function RoutesBulkImportModal({
       const res = await fetch(`/api/bus-ops/routes/bulk-import?idempotencyKey=${encodeURIComponent(idempotencyKey)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rows: validRows.map(({ __row, __errors, ...r }) => r) }),
+        body: JSON.stringify({ rows: validRows.map(stripRowMeta) }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) { setError(describeRequestFailure(res.status, data)); return; }

@@ -181,7 +181,7 @@ export async function POST(req: NextRequest) {
           });
           invoiceId = invoice.id;
 
-          glEntry = await postLeaseInvoiceToGl(tx as any, {
+          glEntry = await postLeaseInvoiceToGl(tx, {
             invoiceId: invoice.id,
             tenantId,
             preparedBy: authz.userId ?? 'system',
@@ -227,7 +227,7 @@ export async function POST(req: NextRequest) {
             });
           }
 
-          glEntry = await postOperationalJournalEntry(tx as any, {
+          glEntry = await postOperationalJournalEntry(tx, {
             tenantId,
             entryDate: new Date().toISOString().slice(0, 10),
             narration: `Lease Traffic Fine Recharge ${leaseFine.fineNo ?? leaseFine.id}`,
@@ -373,7 +373,7 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      const glEntry = await postOperationalJournalEntry(tx as any, {
+      const glEntry = await postOperationalJournalEntry(tx, {
         tenantId,
         entryDate: new Date().toISOString().slice(0, 10),
         narration: `Traffic Fine Recharge ${fine.fineRef ?? fine.id}`,

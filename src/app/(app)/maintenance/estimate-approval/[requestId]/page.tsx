@@ -8,7 +8,7 @@ import {
     MaintenanceStatus,
     Vehicle
 } from '@/types/maintenance';
-import { getGarages, getMaintenanceRequests, getVehicles } from '@/services/mockData';
+import { getGarages, getMaintenanceRequests, getVehicles } from '@/services/maintenance-api';
 import { formatCurrency } from '@/utils/currency';
 import { validateApprovalLink } from '@/services/approvalLinkService';
 import { Permission, hasPermission, getCurrentUserRole } from '@/services/rbac';

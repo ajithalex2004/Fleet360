@@ -245,7 +245,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
     const vatPct = inv.taxRate ? Number(inv.taxRate) : 5;
     const rawLines = inv.lineItems ?? [];
 
-    const pdfLines = rawLines.map((l: any) => {
+    const pdfLines = rawLines.map((l) => {
       const ltUpper = String(l.lineType ?? '').toUpperCase();
       const isFine =
         ltUpper === 'FINE' || ltUpper === 'TRAFFIC_FINE' || ltUpper === 'STATUTORY_FINE';

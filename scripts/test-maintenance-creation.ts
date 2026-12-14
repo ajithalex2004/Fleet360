@@ -1,5 +1,5 @@
 
-import { createMaintenanceRequest } from '../src/services/mockData';
+import { createMaintenanceRequest } from '../src/services/maintenance-api';
 
 async function test() {
     console.log('--- Testing Maintenance Request Creation ---');

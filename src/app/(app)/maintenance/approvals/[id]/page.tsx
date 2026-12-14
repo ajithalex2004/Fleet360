@@ -14,7 +14,7 @@ import {
     getVehicles,
     getGarages,
     updateMaintenanceRequest
-} from '@/services/mockData';
+} from '@/services/maintenance-api';
 import StatusBadge from '@/components/ui/StatusBadge';
 import { ACTIVE_TOGGLE } from '@/lib/ui/toggle';
 import { DriverRef } from '@/components/ui/EntityRef';

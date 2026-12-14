@@ -6,7 +6,7 @@ import { prisma } from '@/lib/prisma';
 import { calculateDue, sortByUrgency, type VehicleSnapshot } from '@/lib/pm/due-calculator';
 import { PMItemStatus, type PMTrigger, type MaintenancePlan, PMTriggerType } from '@/types/maintenance';
 
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 export async function GET(
     _request: NextRequest,
     props: { params: Promise<{ id: string }> },

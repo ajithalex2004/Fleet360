@@ -430,14 +430,6 @@ function initialForm(row: PlanningConstraint | null): FormState {
   };
 }
 
-function setParam(
-  form: FormState,
-  key: string,
-  value: unknown,
-): FormState {
-  return { ...form, params: { ...form.params, [key]: value } };
-}
-
 function strParam(params: Record<string, unknown>, key: string): string {
   const v = params[key];
   if (v == null) return '';
@@ -481,11 +473,12 @@ function useConstraintLookups() {
         ]);
         if (!cancelled && zRes.ok) {
           const zData = await zRes.json();
-          const list = Array.isArray(zData) ? zData : Array.isArray(zData?.data) ? zData.data : Array.isArray(zData?.geofences) ? zData.geofences : [];
+          interface RawZone { id?: unknown; name?: unknown; type?: string | null; active?: boolean; deletedAt?: unknown }
+          const list: RawZone[] = Array.isArray(zData) ? zData : Array.isArray(zData?.data) ? zData.data : Array.isArray(zData?.geofences) ? zData.geofences : [];
           setZones(
             list
-              .filter((z: any) => z && z.id && z.name && z.active !== false && !z.deletedAt)
-              .map((z: any) => ({ id: String(z.id), name: String(z.name), type: z.type ?? null, active: z.active !== false }))
+              .filter((z) => z && z.id && z.name && z.active !== false && !z.deletedAt)
+              .map((z) => ({ id: String(z.id), name: String(z.name), type: z.type ?? null, active: z.active !== false }))
               .sort((a: ZoneOption, b: ZoneOption) => a.name.localeCompare(b.name)),
           );
         }

@@ -10,7 +10,7 @@ import {
     EnhancedDriver,
     WorkOrderConfirmation
 } from '@/types/maintenance';
-import { getMaintenanceRequests, getGarages, getDrivers } from '@/services/mockData';
+import { getMaintenanceRequests, getGarages, getDrivers } from '@/services/maintenance-api';
 import { sendWorkOrderEmailAction, sendDriverAssignmentEmailAction } from './actions';
 import { formatCurrency } from '@/utils/currency';
 

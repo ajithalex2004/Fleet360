@@ -3,24 +3,7 @@ import { KpiCard, StatGrid } from '@/components/ui/page-theme';
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { ACTIVE_TOGGLE_BORDERED } from '@/lib/ui/toggle';
-import {
-  Activity,
-  AlertOctagon,
-  AlertTriangle,
-  CheckCircle2,
-  Cpu,
-  Gauge,
-  HelpCircle,
-  Play,
-  RefreshCw,
-  Search,
-  ShieldCheck,
-  Thermometer,
-  Wrench,
-  Zap,
-  Radio,
-  Sliders,
-} from 'lucide-react';
+import { Activity, AlertOctagon, AlertTriangle, CheckCircle2, Cpu, Gauge, Play, RefreshCw, Search, ShieldCheck, Thermometer, Radio } from 'lucide-react';
 
 interface DtcFaultItem {
   code: string;
@@ -81,7 +64,7 @@ export default function FleetDiagnosticsPage() {
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [selectedSubsystem, setSelectedSubsystem] = useState('ALL');
-  const [selectedVehicle, setSelectedVehicle] = useState<VehicleDiagnosticItem | null>(null);
+  const [, setSelectedVehicle] = useState<VehicleDiagnosticItem | null>(null);
 
   // Simulation state
   const [simVehicleId, setSimVehicleId] = useState('');
@@ -316,7 +299,7 @@ export default function FleetDiagnosticsPage() {
             <label className="block text-[11px] text-[var(--text-muted)] mb-1">Simulate Fault Scenario</label>
             <select
               value={simFaultPreset}
-              onChange={(e) => setSimFaultPreset(e.target.value as any)}
+              onChange={(e) => setSimFaultPreset(e.target.value as 'OVERHEAT' | 'OIL_LOSS' | 'MISFIRE' | 'HEALTHY')}
               className="w-full px-3 py-1.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-subtle)] text-xs text-[var(--text-main)] focus:outline-none focus:border-cyan-500"
             >
               <option value="OVERHEAT">P0217 - Engine Coolant Overheat (118°C)</option>

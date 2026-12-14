@@ -1,19 +1,13 @@
 'use client';
 
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import {
-    MaintenanceRequest,
-    Vehicle,
-    MaintenanceStatus,
-    Attachment,
-    AttachmentType,
-} from '@/types/maintenance';
+import { MaintenanceRequest, Vehicle, MaintenanceStatus } from '@/types/maintenance';
 import {
     getMaintenanceRequests,
     getVehicles,
     updateMaintenanceRequest,
-} from '@/services/mockData';
+} from '@/services/maintenance-api';
 import StatusBadge from '@/components/ui/StatusBadge';
 import { getNextStatuses } from '@/services/workflowStateMachine-client';
 import FilterBar from '@/components/Maintenance/FilterBar';
@@ -109,7 +103,6 @@ export default function MaintenanceRequestsPage() {
     const [filteredRequests, setFilteredRequests] = useState<MaintenanceRequest[]>([]);
     const [vehicles, setVehicles] = useState<Record<string, Vehicle>>({});
     const [loading, setLoading] = useState(true);
-    const [error, setError] = useState<string | null>(null);
 
 
 
@@ -152,7 +145,6 @@ export default function MaintenanceRequestsPage() {
                 setVehicles(vehMap);
             } catch (err) {
                 console.error('Failed to load requests:', err);
-                setError('Failed to load requests');
             } finally {
                 setLoading(false);
             }

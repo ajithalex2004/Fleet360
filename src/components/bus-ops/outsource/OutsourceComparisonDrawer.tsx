@@ -8,19 +8,32 @@
 'use client';
 
 import React, { useState } from 'react';
-import {
-  X,
-  Award,
-  DollarSign,
-  CheckCircle2,
-  Clock,
-  Truck,
-  ShieldCheck,
-  AlertCircle,
-} from 'lucide-react';
+import { X, Award, CheckCircle2, Clock } from 'lucide-react';
+
+interface OutsourceQuote {
+  id: string;
+  partner?: { legalName?: string | null } | null;
+  totalAmount: number | string;
+  amount: number | string;
+  vatAmount: number | string;
+  revisionNo: number;
+  notes?: string | null;
+  validUntil: string | Date;
+}
+
+interface OutsourceRequest {
+  id: string;
+  sourceReferenceId?: string | null;
+  requestNumber: string;
+  pickupLocation: string;
+  dropoffLocation: string;
+  requiredCapacity: number;
+  award?: { quoteId?: string | null } | null;
+  quotes?: OutsourceQuote[];
+}
 
 interface OutsourceComparisonDrawerProps {
-  request: any;
+  request: OutsourceRequest | null;
   isOpen: boolean;
   onClose: () => void;
   onAwarded: () => void;
@@ -104,7 +117,7 @@ export function OutsourceComparisonDrawer({
 
               {quotes.length > 0 ? (
                 <div className="space-y-3">
-                  {quotes.map((q: any) => {
+                  {quotes.map((q) => {
                     const isAwarded = request.award?.quoteId === q.id;
                     return (
                       <div

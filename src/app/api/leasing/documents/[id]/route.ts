@@ -36,7 +36,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
     }),
     );
     return NextResponse.json(doc);
-  } catch (e) {
+  } catch {
     return NextResponse.json({ error: 'Failed' }, { status: 500 });
   }
 }

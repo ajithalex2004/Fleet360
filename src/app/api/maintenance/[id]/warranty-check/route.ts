@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 // GET /api/maintenance/[id]/warranty-check
 // Returns active warranties for the vehicle linked to this request.
 // Useful to call when request reaches ESTIMATION_APPROVED.

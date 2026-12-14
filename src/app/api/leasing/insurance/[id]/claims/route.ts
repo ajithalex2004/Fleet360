@@ -73,7 +73,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
       });
     });
     return NextResponse.json(claim, { status: 201 });
-    } catch (e) {
+    } catch {
     return NextResponse.json({ error: 'Failed' }, { status: 500 });
   }
 }

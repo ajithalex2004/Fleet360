@@ -104,6 +104,7 @@ export const MODULE_FEATURES: readonly ModuleFeatureDef[] = [
   f('fleet', 'fleet.fuel-management', 'Fuel Management', 'Fuel cards, fuel logs and consumption analytics', true),
   f('fleet', 'fleet.traffic-fines', 'Traffic Fines', 'Fine capture and driver allocation', true),
   f('fleet', 'fleet.tco-analysis', 'TCO Analysis', 'Total cost of ownership per vehicle', true),
+  f('fleet', 'fleet.telematics-connectors', 'Turnkey Telematics Connectors', 'Certified webhook & API connectors for Teltonika, Ruptela, Wialon, Geotab and Samsara', true),
 
   // ── Driver Management ──
   f('driver-mgmt', 'driver-mgmt.performance-scoring', 'Performance Scoring', 'Driver behaviour scoring and coaching', true),
@@ -129,6 +130,7 @@ export const MODULE_FEATURES: readonly ModuleFeatureDef[] = [
   // ── Compliance ──
   f('compliance', 'compliance.expiry-alerts', 'Expiry Alerts', 'Alerts before permits, insurance and registrations expire', true),
   f('compliance', 'compliance.salik', 'Salik Accounts', 'Salik toll account tracking', true),
+  f('compliance', 'compliance.rta-permits', 'RTA & Mulkiya Compliance', 'RTA permits, Mulkiya registrations, and regulatory document vault', true),
 
   // ── Customer App ──
   f('customer', 'customer.self-service-booking', 'Self-Service Booking', 'Customers book and manage trips from the app', true),

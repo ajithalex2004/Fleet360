@@ -11,7 +11,7 @@ import { approvalAmount } from '@/lib/maintenance/estimate-decision';
 import { approvalInProgress, withApprovalStart } from '@/lib/workflow/approvals';
 import { hasTenantWorkflow } from '@/lib/workflow-db';
 import { runAsTenant } from '@/lib/rls-scope';
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 import {
   publishMaintenanceApproved,
   publishMaintenanceRejected,
@@ -200,11 +200,19 @@ export async function PATCH(request: NextRequest, props: { params: Promise<{ id:
             // (client-generated ids aren't real DB ids) and diff against what's
             // already persisted so re-submitting the same list is a no-op.
             if (Array.isArray(body.attachments)) {
+                interface IncomingAttachment {
+                    type?: string | null;
+                    fileName?: string | null;
+                    url?: unknown;
+                }
+                const incomingAttachments = body.attachments as IncomingAttachment[];
                 const existingAttachments = await tx.attachment.findMany({
                     where: { tenantId, maintenanceRequestId: params.id, deletedAt: null },
                 });
                 const incomingUrls = new Set(
-                    body.attachments.map((a: any) => a?.url).filter((u: unknown) => typeof u === 'string' && u.length > 0)
+                    incomingAttachments
+                        .map((a) => a?.url)
+                        .filter((u): u is string => typeof u === 'string' && u.length > 0)
                 );
                 const existingUrls = new Set(existingAttachments.map(a => a.url).filter(Boolean));
 
@@ -213,7 +221,10 @@ export async function PATCH(request: NextRequest, props: { params: Promise<{ id:
                     await tx.attachment.update({ where: { id: att.id }, data: { deletedAt: new Date() } });
                 }
 
-                const toAdd = body.attachments.filter((a: any) => typeof a?.url === 'string' && a.url.length > 0 && !existingUrls.has(a.url));
+                const toAdd = incomingAttachments.filter(
+                    (a): a is IncomingAttachment & { url: string } =>
+                        typeof a?.url === 'string' && a.url.length > 0 && !existingUrls.has(a.url)
+                );
                 for (const att of toAdd) {
                     await tx.attachment.create({
                         data: {
@@ -233,9 +244,14 @@ export async function PATCH(request: NextRequest, props: { params: Promise<{ id:
             // fire-and-forget with .catch: the insert raced the commit and,
             // landing after it, failed with "transaction closed" and was
             // dropped — the change committed with no event.
-            const newStatus = (updated as any).status as string | undefined;
+            const newStatus = updated.status ?? undefined;
             if (newStatus) {
-                const req  = updated as any;
+                type ExtendedUpdatedRequest = typeof updated & {
+                    approvedBy?: string | null;
+                    rejectedBy?: string | null;
+                    rejectionReason?: string | null;
+                };
+                const req: ExtendedUpdatedRequest = updated;
                 const now  = new Date().toISOString();
                 const base = {
                     requestId:  params.id,

@@ -6,7 +6,7 @@ import { prisma } from '@/lib/prisma';
 import { runAsTenant } from '@/lib/rls-scope';
 import { publishRecoveryCompleted } from '@/lib/maintenance/publish-event';
 
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 // ── GET /api/maintenance/breakdown-reports/[id] ───────────────────────────────
 
 export async function GET(

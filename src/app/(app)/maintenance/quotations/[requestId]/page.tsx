@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import {
     MaintenanceRequest,
@@ -15,10 +15,9 @@ import {
     getMaintenanceRequests,
     getGarages,
     getVehicles
-} from '@/services/mockData';
+} from '@/services/maintenance-api';
 
 export default function QuotationsPage() {
-    const router = useRouter();
     const { requestId = '' } = useParams<{ requestId: string }>() ?? {};
 
     const [request, setRequest] = useState<MaintenanceRequest | null>(null);
@@ -80,9 +79,11 @@ export default function QuotationsPage() {
         });
     };
 
-    const handlePartChange = (index: number, field: keyof PartItem, value: any) => {
+    const handlePartChange = <K extends keyof PartItem>(index: number, field: K, value: PartItem[K]) => {
         const updatedParts = [...quotationForm.partsBreakdown];
-        updatedParts[index] = { ...updatedParts[index], [field]: value };
+        const updatedPart: PartItem = { ...updatedParts[index] };
+        updatedPart[field] = value;
+        updatedParts[index] = updatedPart;
 
         // Auto-calculate total price
         if (field === 'quantity' || field === 'unitPrice') {

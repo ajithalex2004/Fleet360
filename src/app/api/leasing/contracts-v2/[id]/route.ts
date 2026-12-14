@@ -151,9 +151,12 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
         data: { ...fields, updatedAt: new Date() },
       });
       return NextResponse.json(contract);
-    } catch (e: any) {
-      console.error('PATCH /api/leasing/contracts-v2/[id] error:', e?.message);
-      return NextResponse.json({ error: e?.message || 'Internal server error' }, { status: e?.status || 500 });
+    } catch (e: unknown) {
+      const err = typeof e === 'object' && e !== null ? (e as { message?: string; status?: number }) : undefined;
+      const message = e instanceof Error ? e.message : err?.message;
+      const status = typeof err?.status === 'number' ? err.status : 500;
+      console.error('PATCH /api/leasing/contracts-v2/[id] error:', message);
+      return NextResponse.json({ error: message || 'Internal server error' }, { status });
     }
   });
   return action === 'submit'
@@ -183,9 +186,12 @@ export async function DELETE(req: NextRequest, props: { params: Promise<{ id: st
         data: { deletedAt: new Date(), status: 'TERMINATED' },
       });
       return NextResponse.json({ success: true });
-    } catch (e: any) {
-      console.error('DELETE /api/leasing/contracts-v2/[id] error:', e?.message);
-      return NextResponse.json({ error: e?.message || 'Internal server error' }, { status: e?.status || 500 });
+    } catch (e: unknown) {
+      const err = typeof e === 'object' && e !== null ? (e as { message?: string; status?: number }) : undefined;
+      const message = e instanceof Error ? e.message : err?.message;
+      const status = typeof err?.status === 'number' ? err.status : 500;
+      console.error('DELETE /api/leasing/contracts-v2/[id] error:', message);
+      return NextResponse.json({ error: message || 'Internal server error' }, { status });
     }
   });
 }

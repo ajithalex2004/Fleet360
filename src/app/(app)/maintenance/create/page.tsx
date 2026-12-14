@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { SearchableSelect } from '@/components/ui/SearchableSelect';
 import {
+    Driver,
     Vehicle,
     Garage,
     MaintenanceType,
@@ -15,7 +16,7 @@ import {
     getGarages,
     createMaintenanceRequest,
     getDrivers
-} from '@/services/mockData';
+} from '@/services/maintenance-api';
 
 // Comprehensive Maintenance Jobs Database
 const MAINTENANCE_JOBS_DATABASE = {
@@ -129,8 +130,7 @@ export default function CreateRequestPage() {
     const router = useRouter();
     const [vehicles, setVehicles] = useState<Vehicle[]>([]);
     const [garages, setGarages] = useState<Garage[]>([]);
-    const [drivers, setDrivers] = useState<any[]>([]);
-    const [loading, setLoading] = useState(false);
+    const [drivers, setDrivers] = useState<Driver[]>([]);
     const [submitting, setSubmitting] = useState(false);
 
     // Form State

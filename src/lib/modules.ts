@@ -154,6 +154,7 @@ export const MODULES: readonly ModuleDef[] = [
     tags: ['Workflow', 'Quotations', 'Work Orders', 'Analytics'],
     subscription: 'toggleable',
     status: 'live',
+    apiPathPrefixes: ['/api/maintenance', '/api/maintenance-requests', '/api/work-orders', '/api/garages'],
   },
   {
     key: 'leasing',
@@ -209,7 +210,7 @@ export const MODULES: readonly ModuleDef[] = [
     // corresponding folder — staff-transport endpoints (schedules, routes,
     // passengers, dispatch, geofences, live-map, alerts) all live under
     // /api/bus-ops.
-    apiPathPrefixes: ['/api/bus-ops'],
+    apiPathPrefixes: ['/api/bus-ops', '/api/route-optimizer'],
   },
   {
     key: 'school-bus',
@@ -292,7 +293,7 @@ export const MODULES: readonly ModuleDef[] = [
     tags: ['Documents', 'Fuel Logs', 'Fines', 'TCO'],
     subscription: 'toggleable',
     status: 'live',
-    apiPathPrefixes: ['/api/vehicles', '/api/fleet', '/api/drivers'],
+    apiPathPrefixes: ['/api/vehicles', '/api/fleet', '/api/drivers', '/api/telematics'],
   },
   {
     key: 'driver-mgmt',
@@ -366,6 +367,7 @@ export const MODULES: readonly ModuleDef[] = [
     tags: ['RTA', 'Insurance', 'Permits', 'Salik'],
     subscription: 'toggleable',
     status: 'live',
+    apiPathPrefixes: ['/api/compliance', '/api/documents'],
   },
   {
     key: 'customer',

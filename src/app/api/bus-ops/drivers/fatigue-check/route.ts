@@ -5,11 +5,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
-import {
-  evaluateDriverFatigue,
-  type FatigueCheckParams,
-  type FatigueEvaluationResult,
-} from '@/lib/bus-ops/driver-fatigue-guard';
+import { evaluateDriverFatigue, type FatigueEvaluationResult } from '@/lib/bus-ops/driver-fatigue-guard';
 
 export const runtime = 'nodejs';
 

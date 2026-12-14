@@ -13,12 +13,10 @@ interface Waypoint {
 
 export default function SchoolBusRoutePlannerPage() {
   const router  = useRouter();
-  const [saving, setSaving] = useState(false);
   const [saved,  setSaved]  = useState<string | null>(null);
   const [error,  setError]  = useState<string | null>(null);
 
   const handleSave = async (route: RouteResult, waypoints: Waypoint[]) => {
-    setSaving(true);
     setError(null);
     try {
       const origin      = waypoints.find(w => w.type === 'origin');
@@ -63,7 +61,6 @@ export default function SchoolBusRoutePlannerPage() {
       setTimeout(() => router.push('/school-bus/routes'), 2000);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to save route');
-      setSaving(false);
     }
   };
 

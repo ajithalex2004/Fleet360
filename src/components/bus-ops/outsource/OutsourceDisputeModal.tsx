@@ -7,12 +7,19 @@
 'use client';
 
 import React, { useState } from 'react';
-import { AlertCircle, CheckCircle2, DollarSign, X } from 'lucide-react';
+import { AlertCircle, X } from 'lucide-react';
+
+interface OutsourceInvoice {
+  id: string;
+  partnerId: string;
+  invoiceNumber: string;
+  totalAmount: number | string;
+}
 
 interface OutsourceDisputeModalProps {
   isOpen: boolean;
   onClose: () => void;
-  invoice: any;
+  invoice: OutsourceInvoice | null;
   onDisputeRaised: () => void;
 }
 

@@ -30,7 +30,7 @@ import { prisma } from '@/lib/prisma';
 import { withTenantRls } from '@/lib/rls';
 import { revalidateCache } from '@/lib/server-cache';
 import { requireBusOpsAdminAccess } from '@/lib/bus-ops/require-admin-access';
-import { expandHeadway, daysToMask, maskToDays } from '@/lib/headway/service';
+import { expandHeadway, daysToMask } from '@/lib/headway/service';
 
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 /**

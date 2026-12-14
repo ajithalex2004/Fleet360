@@ -2,30 +2,16 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import {
-    MaintenanceRequest,
-    ApprovalRecord,
-    ApprovalStatus,
-    ApproverRole,
-    Vehicle,
-    Garage,
-    MaintenanceStatus,
-    EnhancedMaintenanceRequest,
-    QuotationStatus,
-    Attachment,
-    AttachmentType
-} from '@/types/maintenance';
+import { Vehicle, Garage, MaintenanceStatus, EnhancedMaintenanceRequest, QuotationStatus, Attachment, AttachmentType } from '@/types/maintenance';
 import {
     getMaintenanceRequests,
     getVehicles,
     getGarages,
     updateMaintenanceRequest,
     updateQuotation
-} from '@/services/mockData';
+} from '@/services/maintenance-api';
 import StatusBadge from '@/components/ui/StatusBadge';
 import { formatCurrency } from '@/utils/currency';
-import { Permission, hasPermission, getCurrentUserRole } from '@/services/rbac';
-import { UserRole } from '@/types/maintenance';
 import FilterBar from '@/components/Maintenance/FilterBar';
 import { displayCode } from '@/lib/ui/display-id';
 
@@ -49,17 +35,6 @@ export default function ApprovalsPage() {
 
     // Quotation Selection State
     const [selectedQuotationId, setSelectedQuotationId] = useState<string | null>(null);
-
-    // Get current user role (in production, from auth context)
-    const currentUserRole = getCurrentUserRole();
-    const canApprove = hasPermission(currentUserRole, Permission.APPROVE_REQUEST);
-
-    // Mock current user (in real app, this would come from auth)
-    const currentUser = {
-        id: 'user-1',
-        name: 'Maintenance Manager',
-        role: ApproverRole.MAINTENANCE_MANAGER
-    };
 
     useEffect(() => {
         const fetchData = async () => {
@@ -216,7 +191,7 @@ export default function ApprovalsPage() {
                             selectedQuotationId: selectedQuotationId,
                             status: newStatus,
                             workOrderNo,
-                            attachments: attachmentsPayload as any, // Cast to any to allow Prisma nested write
+                            attachments: attachmentsPayload as unknown as Attachment[], // Prisma nested write payload
                             actualPartsCost: selectedQuote.totalCost,
                             actualCost: selectedQuote.totalCost
                         });
@@ -261,18 +236,6 @@ export default function ApprovalsPage() {
                 newStatus = MaintenanceStatus.REJECTED;
             }
         }
-
-        const newApprovalRecord: ApprovalRecord = {
-            id: `approval-${Date.now()}`,
-            requestId: selectedRequest.id,
-            approverRole: currentUser.role,
-            approverName: currentUser.name,
-            approverEmail: 'user@example.com',
-            requestedAt: new Date().toISOString(),
-            respondedAt: new Date().toISOString(),
-            status: approvalAction === 'approve' ? ApprovalStatus.APPROVED : (approvalAction === 're-assign' ? ApprovalStatus.PENDING : ApprovalStatus.REJECTED),
-            comments: approvalComments
-        };
 
         try {
             await updateMaintenanceRequest(selectedRequest.id, {

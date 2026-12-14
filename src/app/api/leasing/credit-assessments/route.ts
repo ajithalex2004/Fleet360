@@ -36,7 +36,7 @@ export async function GET(req: NextRequest) {
           orderBy: { assessmentDate: 'desc' },
         });
         return NextResponse.json(items);
-      } catch (e) {
+      } catch {
         return NextResponse.json({ error: 'Failed' }, { status: 500 });
       }
   });
@@ -70,7 +70,7 @@ export async function POST(req: NextRequest) {
     }),
     );
     return NextResponse.json(item, { status: 201 });
-    } catch (e) {
+    } catch {
     return NextResponse.json({ error: 'Failed' }, { status: 500 });
   }
 }

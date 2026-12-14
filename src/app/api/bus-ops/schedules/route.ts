@@ -26,7 +26,7 @@ const getSchedules = async (
     routeId: string | null,
     dateStr: string | null,
   ) => {
-    const where: any = { deletedAt: null, tenantId };
+    const where: Prisma.TripScheduleWhereInput = { deletedAt: null, tenantId };
     // Canonical status filters must also match the legacy strings
     // STARTED/EN_ROUTE were renamed from, so a query for the current
     // vocabulary doesn't silently miss rows still on the old one.

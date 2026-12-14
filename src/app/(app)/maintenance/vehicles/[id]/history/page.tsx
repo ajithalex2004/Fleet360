@@ -14,7 +14,7 @@ import {
 import {
     getMaintenanceRequests,
     getVehicles
-} from '@/services/mockData';
+} from '@/services/maintenance-api';
 
 export default function VehicleHistoryPage() {
     const { id: vehicleId = '' } = useParams<{ id: string }>() ?? {};

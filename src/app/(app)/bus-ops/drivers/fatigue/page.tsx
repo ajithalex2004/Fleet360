@@ -1,20 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import {
-  ShieldAlert,
-  Clock,
-  CheckCircle2,
-  AlertTriangle,
-  XCircle,
-  RefreshCw,
-  Search,
-  UserCheck,
-  Moon,
-  Timer,
-  Calendar,
-  Zap,
-} from 'lucide-react';
+import { Clock, CheckCircle2, AlertTriangle, XCircle, RefreshCw, Search, UserCheck, Zap } from 'lucide-react';
 import type { FatigueEvaluationResult } from '@/lib/bus-ops/driver-fatigue-guard';
 import { KpiCard, StatGrid } from '@/components/ui/page-theme';
 

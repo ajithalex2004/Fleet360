@@ -13,11 +13,8 @@
  * runcutting, blocking, rostering, and what-if comparison in one screen.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Sparkles, RefreshCw, Save, CheckCircle2, AlertTriangle, GitCompare,
-  Play, Plus, X, ChevronDown, ChevronUp, SlidersHorizontal, Bot,
-} from 'lucide-react';
-import { useFetchedData, fetchOnce } from '@/hooks/useFetchedData';
+import { Sparkles, RefreshCw, Save, CheckCircle2, GitCompare, Play, ChevronDown, ChevronUp, SlidersHorizontal, Bot } from 'lucide-react';
+import { useFetchedData } from '@/hooks/useFetchedData';
 import { cbaToWorkRules } from '@/lib/cba/engine';
 import type { CbaRules } from '@/lib/cba/types';
 import PceVerdictPanel, { type PceVerdictBody } from '@/components/bus-ops/PceVerdictPanel';

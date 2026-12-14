@@ -22,7 +22,7 @@ import { prisma } from '@/lib/prisma';
 import { computeRiskScore } from '@/lib/maintenance/risk-score';
 import type { RiskScoreInputs } from '@/types/maintenance';
 
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 
 /**
  * Requests store statuses as display text ("Under Maintenance", "Open")

@@ -1,7 +1,7 @@
 export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
-import { withTenantRls } from '@/lib/rls';
+import { withTenantRls, type TxClient } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 import { runOutsideRlsScope } from '@/lib/rls-scope';
 import { ensureHosSchema } from '@/lib/fleet/hos-schema';
@@ -9,10 +9,10 @@ import { ensureHosSchema } from '@/lib/fleet/hos-schema';
 import { requireAuthorizedTenant } from '@/lib/tenant-context';
 type Row = Record<string, unknown>;
 
-const query = <T = Row>(tx: any, sql: string, ...v: unknown[]) =>
-  tx.$queryRawUnsafe(sql, ...v).catch(() => [] as T[]);
+const query = <T = Row>(tx: TxClient, sql: string, ...v: unknown[]): Promise<T[]> =>
+  tx.$queryRawUnsafe<T[]>(sql, ...v).catch(() => [] as T[]);
 
-const exec = (tx: any, sql: string, ...v: unknown[]) =>
+const exec = (tx: TxClient, sql: string, ...v: unknown[]): Promise<number> =>
   tx.$executeRawUnsafe(sql, ...v).catch(() => 0);
 
 function ser<T>(v: T): T {
@@ -35,7 +35,7 @@ const LIMITS = {
   MAX_ON_DUTY_8D_MINS: 70 * 60,    // 4200 mins
 };
 
-async function runViolationCheck(tx: any, tenantId: string, driverId: string, driverName: string | null) {
+async function runViolationCheck(tx: TxClient, tenantId: string, driverId: string, driverName: string | null) {
   const now = new Date().toISOString();
 
   const [driving24h, onDuty24h, driving7d, onDuty8d] = await Promise.all([

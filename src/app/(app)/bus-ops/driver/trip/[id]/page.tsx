@@ -62,7 +62,7 @@ const GPS_MIN_INTERVAL_MS = 10_000;
 // still carrying the pre-rename status must keep tracking, not silently stop.
 const TRACKED_STATUSES = new Set(['STARTED', 'EN_ROUTE', 'DEPARTED', 'IN_TRANSIT']);
 
-const STATUS_OPTIONS = ['CONFIRMED', 'BOARDED', 'ABSENT', 'NO_SHOW'] as const;
+type PassengerStatusOption = 'CONFIRMED' | 'BOARDED' | 'ABSENT' | 'NO_SHOW';
 const STATUS_BG: Record<string, string> = {
   CONFIRMED: 'bg-blue-500/20 text-blue-200 border-blue-500/40',
   BOARDED:   'bg-emerald-500/20 text-emerald-200 border-emerald-500/40',
@@ -225,7 +225,7 @@ export default function DriverTripDetailPage({ params }: { params: Promise<{ id:
     };
   }, [active, trip?.id, trip?.vehicleId]);
 
-  const setStatus = async (passenger: Passenger, newStatus: typeof STATUS_OPTIONS[number]) => {
+  const setStatus = async (passenger: Passenger, newStatus: PassengerStatusOption) => {
     setBusy(passenger.id);
     try {
       const res = await fetch(`/api/bus-ops/passengers/${passenger.id}`, {

@@ -146,7 +146,6 @@ const CSV_TEMPLATE =
   'EMP-001,Marina Morning Route,ICAD Gate 3,HQ Main Entrance,07:00,08:15,2026-08-13,,\n';
 
 function BulkImportModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
-  const [csv, setCsv] = useState('');
   const [preview, setPreview] = useState<Array<Record<string, string>>>([]);
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState<{ total: number; created: number; skipped: number; errored: number; errors: Array<{ row: number; error: string }> } | null>(null);
@@ -155,7 +154,6 @@ function BulkImportModal({ onClose, onDone }: { onClose: () => void; onDone: () 
   const onFile = async (f: File | null) => {
     if (!f) return;
     const text = await f.text();
-    setCsv(text);
     try { setPreview(parseCsv(text)); }
     catch { setErr('Could not parse CSV — check header row + column names'); }
   };
