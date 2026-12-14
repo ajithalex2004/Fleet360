@@ -136,6 +136,12 @@ export const PUBLIC_PREFIXES: readonly string[] = [
   // exists for — every gateway POST was 401'd by the middleware before
   // reaching the signature check.
   '/api/bus-ops/gateway/',
+  // Certified Turnkey Telematics provider ingestion webhooks (Teltonika, Ruptela,
+  // Wialon, Geotab, Samsara) — external telematics gateways authenticate via a
+  // per-tenant SHA-256 hashed X-Telematics-Key inside withWebhookTenant; prefix
+  // covers only /api/telematics/ingest/<provider>, leaving /api/telematics/connectors*
+  // and /api/telematics/webhook strictly session-protected.
+  '/api/telematics/ingest/',
   // Inbound ERP webhooks (Enterprise Bridge). The ERP has no Fleet360
   // session; the handler is the auth boundary: it requires the connection's
   // own webhook secret (x-webhook-secret or Bearer, constant-time compare),
