@@ -352,10 +352,10 @@ export function evaluateDispatcherJobReassignState(
 
 /**
  * Determines whether "Change Return Terminal" is unlocked for a job:
- * - Unlocked starting from EN_ROUTE_WAREHOUSE (as soon as the container exits the port on L1),
- *   through PLACED_AT_RAMP / PLACED_AT_YARD / MT_Reassign to Yard / READY_FOR_PICKUP,
+ * - Unlocked from CONTAINER_PICKED on L1 (the container has been picked up at the port), through inspection,
+ *   En Route, PLACED_AT_RAMP / PLACED_AT_YARD, the Remain Coupled steps, MT_Reassign to Yard / READY_FOR_PICKUP,
  *   and L2 - PENDING (before L2 Vehicle Assignment).
- * - Locked before EN_ROUTE_WAREHOUSE on L1, and locked after L2 - PENDING (once L2 is ASSIGNED or later).
+ * - Locked before the container is picked on L1, and locked after L2 - PENDING (once L2 is ASSIGNED or later).
  */
 export function canChangeDrayageReturnTerminal(job: {
   jobPhase?: 'L1' | 'L2' | string | null;
@@ -389,6 +389,11 @@ export function canChangeDrayageReturnTerminal(job: {
   }
 
   const allowedL1Statuses = new Set([
+    // From the moment the container is picked up at the port
+    'CONTAINER_PICKED',
+    'LOADED',
+    'UNDER_INSPECTION',
+    'INSPECTION_CLEARED',
     'EN_ROUTE_WAREHOUSE',
     'IN_TRANSIT',
     'PLACED_AT_RAMP',
@@ -402,6 +407,10 @@ export function canChangeDrayageReturnTerminal(job: {
     'READY_FOR_PICKUP',
     'CONTAINER_OFFLOADED',
     'WAITING_MT_RETURN',
+    // Remain Coupled steps at the customer
+    'UNLOAD_LOAD_COMPLETE',
+    'SHUNTING_TO_YARD',
+    'SHUNTING_TO_RAMP',
   ]);
 
   return allowedL1Statuses.has(st);

@@ -267,12 +267,6 @@ export default function PlatformPage() {
     }
   };
 
-  const openPalette = () => {
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new Event('fleet360:open-command-palette'));
-    }
-  };
-
   const showAdminBtn = !user || canOpen('admin');
   const totalAccessible = accessibleModules.length;
   const searchPlaceholder = tLabel(
@@ -358,19 +352,6 @@ export default function PlatformPage() {
                 <X className="w-3.5 h-3.5" />
               </button>
             )}
-            <button
-              type="button"
-              onClick={openPalette}
-              title={tLabel('Open Universal Command Palette')}
-              className="pf-font-mono text-[12px] leading-[16px] font-medium ml-2 rtl:ml-0 rtl:mr-2 px-2 py-0.5 rounded-[4px] border shrink-0 cursor-pointer"
-              style={{
-                backgroundColor: 'var(--pf-kbd-bg)',
-                borderColor: 'var(--pf-outline-variant)',
-                color: 'var(--pf-on-surface-variant)',
-              }}
-            >
-              ⌘K
-            </button>
           </form>
 
           {/* Right Action Cluster */}

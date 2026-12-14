@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   chainL2WithNextL1,
   findChainL1Candidates,
@@ -6,8 +6,18 @@ import {
   type DrayageDbClient,
 } from '@/lib/logistics/drayage-domain';
 
-const NOW = new Date('2026-12-10T08:00:00.000Z');
+const NOW = new Date();
 const hoursFromNow = (h: number) => new Date(NOW.getTime() + h * 3_600_000).toISOString();
+
+// The fixtures are dated relative to NOW (DO expiry, slots), and some code paths read the real clock:
+// pin the clock to NOW so the tests don't start failing once the calendar passes the fixture dates.
+beforeAll(() => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(NOW);
+});
+afterAll(() => {
+  vi.useRealTimers();
+});
 
 const l2Row = {
   id: 'job-l2',

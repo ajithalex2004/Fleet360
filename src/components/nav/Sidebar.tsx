@@ -17,7 +17,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ChevronDown, Pin, Settings, Eye, EyeOff, type LucideIcon } from 'lucide-react';
+import { ChevronRight, ChevronsLeft, ChevronsRight, ChevronDown, Pin, Settings, Eye, EyeOff, Search, X, type LucideIcon } from 'lucide-react';
 import { MODULES, NAV_CATEGORIES, moduleFromPathname, type ModuleDef, type SubPage, type NavCategory } from '@/lib/nav/modules';
 import { openTab, WorkspaceTabsFullError } from './workspace-tabs-store';
 import { canOpenModule } from '@/lib/nav/module-visibility';
@@ -93,6 +93,9 @@ export default function Sidebar({ onTabsFull }: Props) {
   const [collapsedCats, setCollapsedCats] = useState<Set<NavCategory>>(new Set());
   const [showSettings, setShowSettings] = useState(false);
   const [expandedModules, setExpandedModules] = useState<Set<string>>(new Set(['fleet', 'admin', 'finance', 'logistics']));
+  const [menuSearchOpen, setMenuSearchOpen] = useState(false);
+  const [menuSearch, setMenuSearch] = useState('');
+  const menuSearchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (activeModule?.id) {
@@ -161,7 +164,25 @@ export default function Sidebar({ onTabsFull }: Props) {
       return;
     }
     setCollapsed(true);
+    setMenuSearch('');
+    setMenuSearchOpen(false);
     try { window.localStorage.setItem(COLLAPSE_KEY, '1'); } catch {}
+  };
+
+  const openMenuSearch = () => {
+    if (collapsed && !pinned) {
+      setCollapsed(false);
+      try { window.localStorage.setItem(COLLAPSE_KEY, '0'); } catch {}
+    }
+    setMenuSearchOpen(true);
+    window.setTimeout(() => {
+      menuSearchInputRef.current?.focus();
+    }, 0);
+  };
+
+  const closeMenuSearch = () => {
+    setMenuSearch('');
+    setMenuSearchOpen(false);
   };
 
   const expandSidebar = () => {
@@ -224,6 +245,64 @@ export default function Sidebar({ onTabsFull }: Props) {
   const isEffectivelyCollapsed = collapsed && !pinned;
   const widthClass = isEffectivelyCollapsed ? 'w-[68px]' : wide ? 'w-76' : 'w-60';
 
+  const normalizedMenuQuery = menuSearch.trim().toLowerCase();
+  const isSearchingMenu = !isEffectivelyCollapsed && normalizedMenuQuery.length > 0;
+
+  const matchesMenuText = (raw?: string | null) => {
+    if (!raw) return false;
+    if (raw.toLowerCase().includes(normalizedMenuQuery)) return true;
+    return tLabel(raw).toLowerCase().includes(normalizedMenuQuery);
+  };
+
+  const filterSubPagesForSearch = (subs?: SubPage[]): SubPage[] | undefined => {
+    if (!subs) return undefined;
+    if (!isSearchingMenu) return subs;
+    const out: SubPage[] = [];
+    for (const sp of subs) {
+      const spMatches = matchesMenuText(sp.label) || matchesMenuText(sp.group);
+      const matchingChildren = sp.children?.filter(c => matchesMenuText(c.label));
+      if (spMatches) {
+        out.push(sp);
+      } else if (matchingChildren && matchingChildren.length > 0) {
+        out.push({ ...sp, children: matchingChildren });
+      }
+    }
+    return out;
+  };
+
+  const filteredNavCategories = NAV_CATEGORIES.reduce<Array<{
+    cat: (typeof NAV_CATEGORIES)[number];
+    modules: Array<{ module: ModuleDef; subPages?: SubPage[] }>;
+  }>>((acc, cat) => {
+    if (!isSuperAdmin && tenant?.navPermissions?.[`cat:${cat.id}`] === false) return acc;
+    if (!isSuperAdmin && !isTenantAdmin && tenant?.navPermissions?.[`other:cat:${cat.id}`] === false) return acc;
+    const catModules = MODULES.filter(m => m.category === cat.id && !hiddenModules.has(m.id) && canOpen(m.id));
+    if (catModules.length === 0) return acc;
+
+    if (!isSearchingMenu) {
+      acc.push({
+        cat,
+        modules: catModules.map(m => ({ module: m, subPages: visibleSubPages(m.subPages, m.id) })),
+      });
+      return acc;
+    }
+
+    const catMatches = matchesMenuText(cat.label);
+    const matchingMods: Array<{ module: ModuleDef; subPages?: SubPage[] }> = [];
+    for (const m of catModules) {
+      const allVisible = visibleSubPages(m.subPages, m.id);
+      const modMatches = catMatches || matchesMenuText(m.label);
+      const matchedSubs = modMatches ? allVisible : filterSubPagesForSearch(allVisible);
+      if (modMatches || (matchedSubs && matchedSubs.length > 0)) {
+        matchingMods.push({ module: m, subPages: matchedSubs });
+      }
+    }
+    if (matchingMods.length > 0) {
+      acc.push({ cat, modules: matchingMods });
+    }
+    return acc;
+  }, []);
+
   return (
     <aside
       className={`sticky top-0 h-screen max-h-screen relative flex flex-col flex-shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] transition-[width] duration-150 ${widthClass}`}
@@ -277,13 +356,76 @@ export default function Sidebar({ onTabsFull }: Props) {
         </div>
       </div>
 
+      {/* Menu Items Search Button / Inline Filter */}
+      <div className={`border-b border-[var(--border-subtle)] ${isEffectivelyCollapsed ? 'px-2 py-2 flex justify-center' : 'px-2.5 py-2'}`}>
+        {isEffectivelyCollapsed ? (
+          <button
+            type="button"
+            onClick={openMenuSearch}
+            title={tLabel('Search menu items')}
+            aria-label={tLabel('Search menu items')}
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-hover)]/70 text-[var(--text-muted)] hover:border-cyan-500/40 hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-main)] transition-colors cursor-pointer"
+          >
+            <Search className="h-3.5 w-3.5" />
+          </button>
+        ) : menuSearchOpen ? (
+          <div className="flex items-center gap-1.5 rounded-lg border border-cyan-500/50 bg-[var(--input-bg)] px-2.5 py-1.5 shadow-sm">
+            <Search className="h-3.5 w-3.5 flex-shrink-0 text-cyan-400" />
+            <input
+              ref={menuSearchInputRef}
+              type="text"
+              value={menuSearch}
+              onChange={(e) => setMenuSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  closeMenuSearch();
+                }
+              }}
+              placeholder={tLabel('Search menu items...')}
+              aria-label={tLabel('Search menu items')}
+              className="w-full min-w-0 bg-transparent text-xs text-[var(--text-main)] placeholder:text-[var(--text-faint)] focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={closeMenuSearch}
+              title={tLabel('Close menu search')}
+              aria-label={tLabel('Close menu search')}
+              className="rounded p-0.5 text-[var(--text-faint)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-main)] transition-colors cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={openMenuSearch}
+            aria-label={tLabel('Search menu items')}
+            className="flex w-full items-center gap-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-hover)]/70 px-2.5 py-1.5 text-xs text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-main)] transition-colors cursor-pointer group"
+          >
+            <Search className="h-3.5 w-3.5 flex-shrink-0 text-[var(--text-muted)] group-hover:text-cyan-400 transition-colors" />
+            <span className="truncate">{tLabel('Search menu items...')}</span>
+          </button>
+        )}
+      </div>
+
       <nav ref={navRef} className="flex-1 min-h-0 overflow-y-scroll overflow-x-hidden p-2 sidebar-scrollbar">
-        {NAV_CATEGORIES.map((cat, catIdx) => {
-          if (!isSuperAdmin && tenant?.navPermissions?.[`cat:${cat.id}`] === false) return null;
-          if (!isSuperAdmin && !isTenantAdmin && tenant?.navPermissions?.[`other:cat:${cat.id}`] === false) return null;
-          const catModules = MODULES.filter(m => m.category === cat.id && !hiddenModules.has(m.id) && canOpen(m.id));
-          if (catModules.length === 0) return null;
-          const isCatCollapsed = collapsedCats.has(cat.id);
+        {isSearchingMenu && filteredNavCategories.length === 0 ? (
+          <div className="px-3 py-8 text-center">
+            <p className="text-xs font-medium text-[var(--text-muted)]">
+              {tLabel('No matching menu items')}
+            </p>
+            <button
+              type="button"
+              onClick={() => setMenuSearch('')}
+              className="mt-2 inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] font-medium text-cyan-400 hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
+            >
+              <X className="h-3 w-3" />
+              {tLabel('Clear search')}
+            </button>
+          </div>
+        ) : filteredNavCategories.map(({ cat, modules: catModules }, catIdx) => {
+          const isCatCollapsed = isSearchingMenu ? false : collapsedCats.has(cat.id);
           const CatIcon = cat.icon;
 
           if (isEffectivelyCollapsed) {
@@ -291,7 +433,7 @@ export default function Sidebar({ onTabsFull }: Props) {
               <div key={cat.id}>
                 {catIdx > 0 && <div className="my-1.5 mx-2 border-t border-[var(--border-subtle)]/60" />}
                 <ul className="space-y-0.5">
-                  {catModules.map(m => {
+                  {catModules.map(({ module: m }) => {
                     const isActive = activeModule?.id === m.id;
                     return (
                       <li key={m.id}>
@@ -342,14 +484,17 @@ export default function Sidebar({ onTabsFull }: Props) {
 
               {!isCatCollapsed && (
                 <ul className="mt-0.5 space-y-0.5">
-                  {catModules.map(m => {
+                  {catModules.map(({ module: m, subPages }) => {
                     const isActive = activeModule?.id === m.id;
+                    const isModExpanded = isSearchingMenu
+                      ? Boolean(subPages?.length)
+                      : (isActive || expandedModules.has(m.id));
                     return (
                       <li key={m.id}>
                         <NavRow
                           module={m}
                           collapsed={false}
-                          isExpanded={isActive || expandedModules.has(m.id)}
+                          isExpanded={isModExpanded}
                           onToggleExpand={toggleModuleExpand}
                           active={isActive}
                           moduleId={m.id}
@@ -358,9 +503,9 @@ export default function Sidebar({ onTabsFull }: Props) {
                           onHide={hideModule}
                           onHover={() => {}}
                         />
-                        {(isActive || expandedModules.has(m.id)) && visibleSubPages(m.subPages, m.id)?.length ? (
+                        {isModExpanded && subPages?.length ? (
                           <ul className="mt-0.5 mb-1 space-y-0.5 pl-2 rtl:pl-0 rtl:pr-2 border-l rtl:border-l-0 rtl:border-r border-[var(--border-subtle)] ml-4 rtl:ml-0 rtl:mr-4">
-                            {visibleSubPages(m.subPages, m.id)!.map((sp, idx, arr) => {
+                            {subPages.map((sp, idx, arr) => {
                               const prevGroup = idx > 0 ? arr[idx - 1].group : undefined;
                               const showHeader = sp.group && sp.group !== prevGroup;
                               return (
@@ -376,6 +521,7 @@ export default function Sidebar({ onTabsFull }: Props) {
                                       parentIcon={m.icon}
                                       active={pathname === sp.href}
                                       moduleId={m.id}
+                                      forceExpand={isSearchingMenu}
                                       onTabOpen={openTab}
                                       onTabsFull={onTabsFull}
                                     />
@@ -627,9 +773,9 @@ function NavRow({
 }
 
 function SubRow({
-  page, parentIcon, active, moduleId, onTabOpen, onTabsFull,
+  page, parentIcon, active, moduleId, forceExpand, onTabOpen, onTabsFull,
 }: {
-  page: SubPage; parentIcon: LucideIcon; active: boolean; moduleId: string;
+  page: SubPage; parentIcon: LucideIcon; active: boolean; moduleId: string; forceExpand?: boolean;
   onTabOpen: (t: { key: string; label: string; moduleId: string; iconName: string }) => void;
   onTabsFull?: (message: string) => void;
 }) {
@@ -638,6 +784,7 @@ function SubRow({
   const hasChildren = Boolean(page.children && page.children.length > 0);
   const isChildActive = hasChildren && (pathname.startsWith(page.href) || page.children!.some(c => pathname === c.href || pathname.startsWith(c.href + '/')));
   const [expanded, setExpanded] = useState(true);
+  const isChildrenOpen = Boolean(forceExpand) || expanded;
   const Icon = page.icon ?? parentIcon;
   const label = tLabel(page.label);
 
@@ -681,11 +828,11 @@ function SubRow({
             }}
             className="p-0.5 rounded hover:bg-[var(--bg-surface-hover)] text-[var(--text-faint)] hover:text-[var(--text-main)]"
           >
-            {expanded ? <ChevronDown className="h-3 w-3 text-cyan-400" /> : <ChevronRight className="h-3 w-3 rtl:rotate-180" />}
+            {isChildrenOpen ? <ChevronDown className="h-3 w-3 text-cyan-400" /> : <ChevronRight className="h-3 w-3 rtl:rotate-180" />}
           </span>
         )}
       </Link>
-      {hasChildren && expanded && (
+      {hasChildren && isChildrenOpen && (
         <ul className="mt-0.5 mb-1 space-y-0.5 pl-2 rtl:pl-0 rtl:pr-2 border-l rtl:border-l-0 rtl:border-r border-[var(--border-subtle)] ml-3.5 rtl:ml-0 rtl:mr-3.5">
           {page.children!.map(child => {
             const ChildIcon = child.icon ?? Icon;

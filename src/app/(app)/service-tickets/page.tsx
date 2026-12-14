@@ -21,7 +21,7 @@ import { Headphones, Plus, AlertCircle, Clock, ChevronRight, ChevronDown, Star, 
 import { PageHeader } from '@/components/ui/page-theme';
 import SmartDataGrid, { type SmartDataGridColumn, type KpiTile, type BulkAction } from '@/components/ui/SmartDataGrid';
 import { TICKET_PRIORITIES } from '@/types/service-tickets';
-import type { TicketType, ServiceTicket, TenantTicketTypeAccess, FormFieldDef, TicketDepartment, TicketDepartmentDef, TicketPriority } from '@/types/service-tickets';
+import type { TicketType, ServiceTicket, TenantTicketTypeAccess, FormFieldDef, TicketDepartmentDef, TicketPriority } from '@/types/service-tickets';
 import type { ServiceTone } from '@/types/service-config';
 import { getServiceIcon } from '@/lib/service-tickets/icons';
 import { createMaintenanceRequest } from '@/services/maintenance-api';
@@ -152,7 +152,7 @@ export default function ServiceTicketsHome() {
   const [error, setError]             = useState<string | null>(null);
 
   const [activeType, setActiveType]             = useState<TicketType | 'ALL'>('ALL');
-  const [activeDepartment, setActiveDepartment] = useState<TicketDepartment | 'ALL'>('ALL');
+  const [activeStatus, setActiveStatus]         = useState<string>('ALL');
   const [showForm, setShowForm]                 = useState(false);
   const [moreMenuOpen, setMoreMenuOpen]         = useState(false);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
@@ -179,7 +179,6 @@ export default function ServiceTicketsHome() {
   const [assignModal, setAssignModal]           = useState<{
     mode: 'Assigned' | 'Escalated';
     tickets: ServiceTicket[];
-    skippedCount?: number;
   } | null>(null);
 
   /** Enabled types as a sorted list of (type, config) pairs. Sourced from
@@ -262,11 +261,10 @@ export default function ServiceTicketsHome() {
   const filtered = useMemo(() => {
     return tickets.filter(t => {
       const matchesType = activeType === 'ALL' || t.ticketType === activeType;
-      const dept = t.assignedDepartment || 'OPERATIONS_TRIAGE';
-      const matchesDept = activeDepartment === 'ALL' || dept === activeDepartment;
-      return matchesType && matchesDept;
+      const matchesStatus = activeStatus === 'ALL' || t.status === activeStatus;
+      return matchesType && matchesStatus;
     });
-  }, [tickets, activeType, activeDepartment]);
+  }, [tickets, activeType, activeStatus]);
 
   // ── Counts per type for tabs ─────────────────────────────────────────
   const countByType = useMemo(() => {
@@ -278,16 +276,14 @@ export default function ServiceTicketsHome() {
     return out;
   }, [tickets, enabledTypes]);
 
-  // ── Counts per department for tabs ───────────────────────────────────
-  const countByDept = useMemo(() => {
+  // ── Counts per status for filter dropdown ────────────────────────────
+  const countByStatus = useMemo(() => {
     const out: Record<string, number> = { ALL: tickets.length };
-    for (const dept of departments) out[dept.key] = 0;
     for (const t of tickets) {
-      const d = t.assignedDepartment || 'OPERATIONS_TRIAGE';
-      out[d] = (out[d] ?? 0) + 1;
+      out[t.status] = (out[t.status] ?? 0) + 1;
     }
     return out;
-  }, [tickets, departments]);
+  }, [tickets]);
 
   // ── Mutations ────────────────────────────────────────────────────────
   const patch = async (id: string, patchBody: Record<string, unknown>): Promise<ServiceTicket | null> => {
@@ -372,19 +368,18 @@ export default function ServiceTicketsHome() {
     newStatus: 'Acknowledged' | 'Resolved' | 'Assigned' | 'Escalated',
     selection: ServiceTicket[],
   ) => {
-    // Triage tickets must be forwarded to a department before they can be actioned.
-    const targets = selection.filter(t => (t.assignedDepartment || 'OPERATIONS_TRIAGE') !== 'OPERATIONS_TRIAGE');
+    const targets = selection.filter(t => t.status !== 'Awaiting Approval');
     const skipped = selection.length - targets.length;
     if (targets.length === 0) {
-      alert('The selected requests are still in Operations Triage — forward them to a department first.');
+      alert('Selected requests are awaiting approval — approve them before progressing.');
       return;
     }
 
     if (newStatus === 'Assigned' || newStatus === 'Escalated') {
-      setAssignModal({ mode: newStatus, tickets: targets, skippedCount: skipped });
+      setAssignModal({ mode: newStatus, tickets: targets });
       return;
     }
-    if (!window.confirm(`Apply "${newStatus}" to ${targets.length} requests?${skipped ? ` ${skipped} triage request(s) will be skipped.` : ''}`)) return;
+    if (!window.confirm(`Apply "${newStatus}" to ${targets.length} requests?${skipped ? ` ${skipped} awaiting-approval request(s) will be skipped.` : ''}`)) return;
 
     const updates = await Promise.all(targets.map(async t => {
       let mrId: string | null = null;
@@ -427,10 +422,19 @@ export default function ServiceTicketsHome() {
       targets.map((t) => {
         const prefix = isBulk ? `Bulk ${mode.toLowerCase()}` : mode;
         const note = `${prefix} to ${selection.displayLabel}${t.assignedTo ? ` (was ${t.assignedTo})` : ''}`;
+        const actor = userId ?? 'user';
+        const nowIso = new Date().toISOString();
+        const history = t.status === 'Pending' && mode === 'Assigned'
+          ? [
+              ...(t.history ?? []),
+              { status: 'Acknowledged', date: nowIso, actor, note: 'Acknowledged upon technician assignment' },
+              { status: mode, date: nowIso, actor, note },
+            ]
+          : withHistory(t, mode, actor, note);
         const payload: Record<string, unknown> = {
           status: mode,
           assignedTo: selection.assignedTo,
-          history: withHistory(t, mode, userId ?? 'user', note),
+          history,
         };
         if (selection.primaryTechnicianId || t.primaryTechnicianId) {
           payload.primaryTechnicianId = selection.primaryTechnicianId;
@@ -465,7 +469,6 @@ export default function ServiceTicketsHome() {
   rowActions.current = { handleStatusChange, openForward: setForwardingTicket, open360: setDrawerTicketId };
 
   const columns = useMemo<SmartDataGridColumn<ServiceTicket>[]>(() => {
-    const deptOf = (t: ServiceTicket) => departments.find(d => d.key === (t.assignedDepartment || 'OPERATIONS_TRIAGE'));
     return [
       {
         key: 'id', header: 'Request',
@@ -502,14 +505,6 @@ export default function ServiceTicketsHome() {
             {t.description && <div className="text-[11px] text-[var(--text-muted)] truncate" title={t.description}>{t.description}</div>}
           </div>
         ),
-      },
-      {
-        key: 'department', header: 'Department', filter: 'select',
-        accessor: (t) => deptOf(t)?.label ?? (t.assignedDepartment || 'OPERATIONS_TRIAGE'),
-        render: (t) => {
-          const b = departmentBadge(t.assignedDepartment || 'OPERATIONS_TRIAGE', deptOf(t));
-          return <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border whitespace-nowrap ${b.bg} ${b.text} ${b.border}`}>{b.label}</span>;
-        },
       },
       {
         key: 'status', header: 'Status', filter: 'select',
@@ -570,21 +565,22 @@ export default function ServiceTicketsHome() {
         render: (t) => <RowActions ticket={t} actions={rowActions.current} />,
       },
     ];
-  }, [typeConfigByType, archivedTypeNames, departments]);
+  }, [typeConfigByType, archivedTypeNames]);
+
+  const pendingAckCount = countByStatus.Pending ?? 0;
 
   const kpis = useMemo<KpiTile[]>(() => {
     const open = tickets.filter(t => !['Resolved', 'Completed', 'Closed', 'Rejected'].includes(t.status));
     return [
       { label: 'Open Requests', value: open.length, sub: `${tickets.length} total`, accent: 'violet', icon: Headphones },
-      { label: 'Triage hopper', value: countByDept.OPERATIONS_TRIAGE ?? 0, sub: 'awaiting routing', accent: 'amber', icon: Inbox },
+      { label: 'Pending Ack', value: pendingAckCount, sub: 'awaiting acknowledge', accent: 'amber', icon: Inbox },
       { label: 'Awaiting approval', value: tickets.filter(t => t.status === 'Awaiting Approval').length, accent: 'sky', icon: Clock },
       { label: 'SLA breached', value: tickets.filter(t => pendingAge(t)?.tone === 'breach').length, sub: 'pending past target', accent: 'rose', icon: AlertCircle },
       { label: 'Critical / High open', value: open.filter(t => t.priority === 'Critical' || t.priority === 'High').length, accent: 'rose', icon: AlertCircle },
     ];
-  }, [tickets, countByDept]);
+  }, [tickets, pendingAckCount]);
 
-  // Bulk actions only apply to tickets a department owns — triage tickets
-  // must be forwarded first (same rule as the per-row actions).
+  // Bulk actions apply directly to selected requests (no triage gate required).
   const bulkActions = useMemo<BulkAction<ServiceTicket>[]>(() => (
     (['Acknowledged', 'Assigned', 'Escalated', 'Resolved'] as const).map((status) => ({
       key: status,
@@ -598,7 +594,7 @@ export default function ServiceTicketsHome() {
     <div className="space-y-6 max-w-7xl">
       <PageHeader
         title="Field Service Management"
-        subtitle={`Central operations triage hopper · ${enabledTypes.length ? `${enabledTypes.length} service types` : 'loading service types'} · 1-click recovery · replacement fleet swaps`}
+        subtitle={`Operations dispatch & field service queue · ${enabledTypes.length ? `${enabledTypes.length} service types` : 'loading service types'} · 1-click acknowledge & technician dispatch`}
         icon={Headphones}
         accent="violet"
         actions={
@@ -676,20 +672,18 @@ export default function ServiceTicketsHome() {
         </div>
       )}
 
-      {/* Filters — department + type dropdowns */}
+      {/* Filters — status + type dropdowns */}
       <div className="flex flex-wrap items-end gap-3 bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl px-4 py-3 shadow-sm">
         <FilterSelect
-          label="Department"
+          label="Status"
           icon={Inbox}
-          value={activeDepartment}
-          onChange={(v) => setActiveDepartment(v as TicketDepartment | 'ALL')}
+          value={activeStatus}
+          onChange={setActiveStatus}
           options={[
-            { value: 'ALL', label: `All departments (${countByDept.ALL ?? 0})` },
-            ...(((countByDept.OPERATIONS_TRIAGE ?? 0) > 0 || activeDepartment === 'OPERATIONS_TRIAGE') &&
-            !departments.some((d) => d.key === 'OPERATIONS_TRIAGE')
-              ? [{ value: 'OPERATIONS_TRIAGE', label: `Pending triage (${countByDept.OPERATIONS_TRIAGE ?? 0})` }]
-              : []),
-            ...departments.map((d) => ({ value: d.key, label: `${d.label} (${countByDept[d.key] ?? 0})` })),
+            { value: 'ALL', label: `All statuses (${countByStatus.ALL ?? 0})` },
+            ...['Pending', 'Awaiting Approval', 'Acknowledged', 'Assigned', 'In Progress', 'Escalated', 'Resolved', 'Completed', 'Rejected', 'Closed']
+              .filter((st) => (countByStatus[st] ?? 0) > 0 || activeStatus === st)
+              .map((st) => ({ value: st, label: `${st} (${countByStatus[st] ?? 0})` })),
           ]}
         />
         <FilterSelect
@@ -701,21 +695,21 @@ export default function ServiceTicketsHome() {
             ...enabledTypes.map(({ type, cfg }) => ({ value: type, label: `${cfg.name} (${countByType[type] ?? 0})` })),
           ]}
         />
-        {(activeDepartment !== 'ALL' || activeType !== 'ALL') && (
+        {(activeStatus !== 'ALL' || activeType !== 'ALL') && (
           <button
-            onClick={() => { setActiveDepartment('ALL'); setActiveType('ALL'); }}
+            onClick={() => { setActiveStatus('ALL'); setActiveType('ALL'); }}
             className="text-xs text-[var(--text-muted)] hover:text-[var(--text-main)] underline underline-offset-2 pb-2"
           >
             Reset filters
           </button>
         )}
-        {countByDept.OPERATIONS_TRIAGE > 0 && (
+        {pendingAckCount > 0 && (
           <button
-            onClick={() => setActiveDepartment('OPERATIONS_TRIAGE')}
+            onClick={() => setActiveStatus('Pending')}
             className="ml-auto text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/40 px-2.5 py-1 rounded-full flex items-center gap-2 transition-colors cursor-pointer"
           >
             <span className="w-2 h-2 rounded-full bg-amber-500 animate-ping" />
-            <span>{countByDept.OPERATIONS_TRIAGE} requests pending triage</span>
+            <span>{pendingAckCount} awaiting acknowledgement</span>
           </button>
         )}
       </div>
@@ -744,7 +738,7 @@ export default function ServiceTicketsHome() {
         selectedId={drawerTicketId}
         loading={loading}
         emptyMessage={
-          activeType !== 'ALL' || activeDepartment !== 'ALL'
+          activeType !== 'ALL' || activeStatus !== 'ALL'
             ? 'No requests match these filters.'
             : 'No requests yet — use “New Request” to raise the first one.'
         }
@@ -769,11 +763,14 @@ export default function ServiceTicketsHome() {
         ticket={drawerTicket}
         headerMeta={drawerTicket ? (() => {
           const dept = drawerTicket.assignedDepartment || 'OPERATIONS_TRIAGE';
-          const b = departmentBadge(dept, departments.find(d => d.key === dept));
+          const showDept = dept !== 'OPERATIONS_TRIAGE';
+          const b = showDept ? departmentBadge(dept, departments.find(d => d.key === dept)) : null;
           return (
             <>
               <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium border whitespace-nowrap ${STATUS_BADGE[drawerTicket.status] ?? STATUS_BADGE.Pending}`}>{drawerTicket.status}</span>
-              <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border whitespace-nowrap ${b.bg} ${b.text} ${b.border}`}>{b.label}</span>
+              {b && (
+                <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border whitespace-nowrap ${b.bg} ${b.text} ${b.border}`}>{b.label}</span>
+              )}
             </>
           );
         })() : null}
@@ -816,7 +813,7 @@ export default function ServiceTicketsHome() {
           assignModal
             ? assignModal.tickets.length === 1
               ? (assignModal.tickets[0].readableId ?? assignModal.tickets[0].title)
-              : `${assignModal.tickets.length} requests${assignModal.skippedCount ? ` (${assignModal.skippedCount} triage skipped)` : ''}`
+              : `${assignModal.tickets.length} requests`
             : ''
         }
         department={assignModal?.tickets.length === 1 ? assignModal.tickets[0].assignedDepartment : null}
@@ -864,10 +861,8 @@ function RowActions({ ticket, actions }: {
     open360: (id: string) => void;
   };
 }) {
-  const dept = ticket.assignedDepartment || 'OPERATIONS_TRIAGE';
-  // Operations Triage may route (Forward) but not action a ticket.
-  const canProgress = dept !== 'OPERATIONS_TRIAGE';
   const awaitingApproval = ticket.status === 'Awaiting Approval';
+  const isTerminal = ['Resolved', 'Completed', 'Closed', 'Rejected'].includes(ticket.status);
   const go = (s: StatusTarget) => (e: React.MouseEvent) => { e.stopPropagation(); actions.handleStatusChange(ticket, s); };
   const btn = 'text-[11px] px-2 py-1 rounded-md font-semibold whitespace-nowrap';
   return (
@@ -876,28 +871,30 @@ function RowActions({ ticket, actions }: {
         className={`${btn} bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] text-[var(--text-main)] border border-[var(--border-subtle)] inline-flex items-center gap-1`}>
         <ExternalLink className="w-3 h-3" /> Details
       </Link>
-      <button onClick={(e) => { e.stopPropagation(); actions.openForward(ticket); }} title="Forward to a department"
-        className={`${btn} bg-violet-500/15 hover:bg-violet-500/25 text-violet-700 dark:text-violet-200 border border-violet-500/35 inline-flex items-center gap-1`}>
-        <Send className="w-3 h-3" /> Forward
-      </button>
       {awaitingApproval && (
         <>
           <button onClick={go('Pending')} className={`${btn} bg-emerald-600 hover:bg-emerald-500 text-white`}>Approve</button>
           <button onClick={go('Rejected')} className={`${btn} bg-rose-600 hover:bg-rose-500 text-white`}>Reject</button>
         </>
       )}
-      {canProgress && ticket.status === 'Pending' && (
+      {ticket.status === 'Pending' && (
         <button onClick={go('Acknowledged')} className={`${btn} bg-blue-600 hover:bg-blue-500 text-white`}>Acknowledge</button>
       )}
-      {canProgress && (ticket.status === 'Pending' || ticket.status === 'Acknowledged') && (
+      {(ticket.status === 'Pending' || ticket.status === 'Acknowledged') && (
         <>
           <button onClick={go('Assigned')} className={`${btn} bg-violet-600 hover:bg-violet-500 text-white`}>Assign</button>
           <button onClick={go('Escalated')} className={`${btn} bg-rose-600 hover:bg-rose-500 text-white`}>Escalate</button>
         </>
       )}
-      {canProgress && ['Acknowledged', 'Assigned', 'Escalated', 'In Progress'].includes(ticket.status) && (
+      {['Acknowledged', 'Assigned', 'Escalated', 'In Progress'].includes(ticket.status) && (
         <button onClick={go('Resolved')} className={`${btn} bg-emerald-600 hover:bg-emerald-500 text-white inline-flex items-center gap-0.5`}>
           Resolve <ChevronRight className="w-3 h-3" />
+        </button>
+      )}
+      {!isTerminal && !awaitingApproval && (
+        <button onClick={(e) => { e.stopPropagation(); actions.openForward(ticket); }} title="Optional: transfer to another department"
+          className={`${btn} bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] text-[var(--text-muted)] hover:text-[var(--text-main)] border border-[var(--border-subtle)] inline-flex items-center gap-1`}>
+          <Send className="w-3 h-3" /> Forward
         </button>
       )}
     </div>

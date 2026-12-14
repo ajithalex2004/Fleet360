@@ -9,7 +9,7 @@ import BranchSelector from '@/components/BranchSelector';
 import LanguageSwitcher from '@/components/LanguageSwitcher';
 import ThemeToggle from '@/components/ThemeToggle';
 import PushNotificationToggle from '@/components/PushNotificationToggle';
-import { ArrowLeft, LayoutGrid, Search } from 'lucide-react';
+import { ArrowLeft, LayoutGrid } from 'lucide-react';
 import { BACK_BUTTON } from '@/lib/ui/toggle';
 
 interface Props {
@@ -68,15 +68,9 @@ export default function PlatformHomeBar({
     }
   };
 
-  const openPalette = () => {
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new Event('fleet360:open-command-palette'));
-    }
-  };
-
   return (
     <div className="flex items-center justify-between px-4 py-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] z-50 backdrop-blur-md flex-shrink-0 transition-colors">
-      {/* Left: Back button + FLEET360 platform home + Command Palette */}
+      {/* Left: Back button + FLEET360 platform home */}
       <div className="flex items-center gap-2">
         <button
           type="button"
@@ -96,19 +90,6 @@ export default function PlatformHomeBar({
           <span className="hidden lg:inline whitespace-nowrap">FLEET360</span>
           <span className="lg:hidden">{tLabel('Home')}</span>
         </Link>
-
-        {/* Global ⌘K Omni-Search Button */}
-        <button
-          onClick={openPalette}
-          className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-muted)] hover:text-[var(--text-main)] text-xs transition-all cursor-pointer group"
-          title={tLabel('Search...')}
-        >
-          <Search className="w-3.5 h-3.5 text-[var(--text-muted)] group-hover:text-emerald-500 transition-colors" />
-          <span className="hidden sm:inline">{tLabel('Search...')}</span>
-          <kbd className="hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono text-[10px] text-[var(--text-muted)] group-hover:border-emerald-500/40">
-            <span>⌘</span>K
-          </kbd>
-        </button>
       </div>
 
       {/* Centre: current module breadcrumb */}
