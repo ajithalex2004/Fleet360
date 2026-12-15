@@ -1,4 +1,4 @@
-param(
+﻿param(
   [ValidateSet("release", "debug")]
   [string]$BuildType = "release",
   [string]$VersionName = "1.0.0",
@@ -53,9 +53,17 @@ try {
   }
 
   $portalGradle = $baseGradle `
-    -replace 'applicationId "com\.fleet360\.[a-zA-Z0-9_]+"', "applicationId `"$AppId`"" `
+    -replace 'applicationId "[^"]+"', "applicationId `"$AppId`"" `
     -replace 'versionCode \d+', "versionCode $VersionCode" `
     -replace 'versionName "[^"]+"', "versionName `"$VersionName`""
+
+  # Only apply com.google.gms.google-services when google-services.json has a matching client for $AppId.
+  $gmsJsonPath = "$root\android\app\google-services.json"
+  $hasMatchingGmsClient = (Test-Path $gmsJsonPath) -and ([System.IO.File]::ReadAllText($gmsJsonPath) -match [regex]::Escape("`"package_name`": `"$AppId`""))
+  if (-not $hasMatchingGmsClient) {
+    Write-Host "  (Skipping google-services plugin — no client entry for $AppId in google-services.json)" -ForegroundColor Yellow
+    $portalGradle = $portalGradle -replace "apply plugin:\s*'com\.google\.gms\.google-services'", "// skipped for white-label appId without google-services client"
+  }
   [System.IO.File]::WriteAllText($gradlePath, $portalGradle, $utf8NoBom)
 
   $portalCapJson = @"
