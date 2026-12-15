@@ -69,7 +69,7 @@ export default function PlatformHomeBar({
   };
 
   return (
-    <div className="flex min-w-0 flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-2 sm:px-4 py-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] z-50 backdrop-blur-md flex-shrink-0 transition-colors">
+    <div className="flex min-w-0 flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-2 sm:px-4 py-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] relative z-50 backdrop-blur-md flex-shrink-0 transition-colors">
       {/* Left: Back button + FLEET360 platform home */}
       <div className="flex flex-shrink-0 items-center gap-2">
         <button
