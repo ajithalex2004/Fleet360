@@ -31,7 +31,14 @@ import {
   type FsmTerritory,
   type FsmUserScope,
   type ShiftEntryType,
+  type ZoneLatLng,
+  type ZoneShape,
 } from './workforce';
+import {
+  computePolygonCentroid,
+  fromGeoJsonPolygon,
+  toGeoJsonPolygon,
+} from './territory-map';
 
 export class WorkforceError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -80,6 +87,7 @@ interface TerritoryRow {
   center_lat: string | number | null;
   center_lng: string | number | null;
   radius_km: string | number | null;
+  polygon_geojson: unknown;
   is_active: boolean;
   tech_count: string | number;
   team_count: string | number;
@@ -88,15 +96,19 @@ interface TerritoryRow {
 }
 
 function mapTerritory(r: TerritoryRow): FsmTerritory {
+  const polygon = fromGeoJsonPolygon(r.polygon_geojson);
+  const shape: ZoneShape = polygon && polygon.length >= 3 ? 'POLYGON' : 'CIRCLE';
   return {
     id: r.id,
     tenantId: r.tenant_id,
     code: r.code,
     name: r.name,
     city: r.city,
+    shape,
     centerLat: toNum(r.center_lat),
     centerLng: toNum(r.center_lng),
     radiusKm: toNum(r.radius_km),
+    polygon,
     isActive: r.is_active,
     technicianCount: Number(r.tech_count ?? 0),
     teamCount: Number(r.team_count ?? 0),
@@ -105,10 +117,29 @@ function mapTerritory(r: TerritoryRow): FsmTerritory {
   };
 }
 
+function parseIncomingPolygon(raw: unknown): ZoneLatLng[] | null {
+  if (raw === null || raw === undefined) return null;
+  const parsed = fromGeoJsonPolygon(raw);
+  if (parsed) return parsed;
+  if (Array.isArray(raw)) {
+    const pts: ZoneLatLng[] = [];
+    for (const item of raw) {
+      if (!item || typeof item !== 'object') continue;
+      const lat = Number((item as { lat?: unknown }).lat);
+      const lng = Number((item as { lng?: unknown }).lng);
+      if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+        pts.push({ lat, lng });
+      }
+    }
+    return pts.length > 0 ? pts : null;
+  }
+  return null;
+}
+
 export async function listTerritories(tx: TxClient, tenantId: string): Promise<FsmTerritory[]> {
   const rows = await tx.$queryRawUnsafe<TerritoryRow[]>(
     `SELECT t.id::text, t.tenant_id, t.code, t.name, t.city,
-            t.center_lat, t.center_lng, t.radius_km, t.is_active,
+            t.center_lat, t.center_lng, t.radius_km, t.polygon_geojson, t.is_active,
             t.created_at::text, t.updated_at::text,
             (SELECT COUNT(*) FROM fsm_technician_territories tt
                JOIN fsm_technicians ft ON ft.id = tt.technician_id AND ft.deleted_at IS NULL
@@ -129,31 +160,55 @@ export async function createTerritory(
   input: Record<string, unknown>,
 ): Promise<FsmTerritory> {
   const name = optText(input.name, 120);
-  if (!name) throw new WorkforceError('Territory name is required.');
+  if (!name) throw new WorkforceError('Zone name is required.');
   const code = normalizeCode(String(input.code ?? name), 40);
-  if (!code) throw new WorkforceError('Territory code is required.');
+  if (!code) throw new WorkforceError('Zone code is required.');
   const city = optText(input.city, 80);
-  const centerLat = optCoord(input.centerLat, 90);
-  const centerLng = optCoord(input.centerLng, 180);
-  const radiusKm = input.radiusKm !== undefined && input.radiusKm !== '' && input.radiusKm !== null
-    ? Math.max(0, Number(input.radiusKm))
-    : null;
-  if (radiusKm !== null && !Number.isFinite(radiusKm)) {
-    throw new WorkforceError('Radius must be a valid number.');
+
+  const requestedShape: ZoneShape =
+    String(input.shape ?? '').toUpperCase() === 'POLYGON' ? 'POLYGON' : 'CIRCLE';
+
+  let centerLat = optCoord(input.centerLat, 90);
+  let centerLng = optCoord(input.centerLng, 180);
+  let radiusKm: number | null = null;
+  let polygonJson: string | null = null;
+
+  if (requestedShape === 'POLYGON') {
+    const pts = parseIncomingPolygon(input.polygon ?? input.polygonGeojson);
+    const geo = toGeoJsonPolygon(pts);
+    if (!geo) {
+      throw new WorkforceError('Polygon zone requires at least 3 valid plotted boundary points.');
+    }
+    polygonJson = JSON.stringify(geo);
+    const centroid = computePolygonCentroid(pts);
+    if (centroid) {
+      centerLat = centerLat ?? centroid.lat;
+      centerLng = centerLng ?? centroid.lng;
+    }
+    radiusKm = null;
+  } else {
+    radiusKm =
+      input.radiusKm !== undefined && input.radiusKm !== '' && input.radiusKm !== null
+        ? Math.max(0, Number(input.radiusKm))
+        : null;
+    if (radiusKm !== null && !Number.isFinite(radiusKm)) {
+      throw new WorkforceError('Radius must be a valid number.');
+    }
+    polygonJson = null;
   }
 
   try {
     const [row] = await tx.$queryRawUnsafe<TerritoryRow[]>(
-      `INSERT INTO fsm_territories (tenant_id, code, name, city, center_lat, center_lng, radius_km)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
-       RETURNING id::text, tenant_id, code, name, city, center_lat, center_lng, radius_km,
+      `INSERT INTO fsm_territories (tenant_id, code, name, city, center_lat, center_lng, radius_km, polygon_geojson)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
+       RETURNING id::text, tenant_id, code, name, city, center_lat, center_lng, radius_km, polygon_geojson,
                  is_active, 0 AS tech_count, 0 AS team_count, created_at::text, updated_at::text`,
-      tenantId, code, name, city, centerLat, centerLng, radiusKm,
+      tenantId, code, name, city, centerLat, centerLng, radiusKm, polygonJson,
     );
     return mapTerritory(row);
   } catch (err) {
     if (err instanceof Error && /unique/i.test(err.message)) {
-      throw new WorkforceError(`Territory code "${code}" already exists.`, 409);
+      throw new WorkforceError(`Zone code "${code}" already exists.`, 409);
     }
     throw err;
   }
@@ -165,28 +220,60 @@ export async function updateTerritory(
   id: string,
   input: Record<string, unknown>,
 ): Promise<FsmTerritory> {
-  const terrId = assertUuid(id, 'territory');
+  const terrId = assertUuid(id, 'zone');
   const sets: string[] = [];
   const args: unknown[] = [];
   let p = 1;
-  const setIf = (col: string, val: unknown) => {
-    sets.push(`${col} = $${p++}`);
+  const setIf = (col: string, val: unknown, cast = '') => {
+    sets.push(`${col} = $${p++}${cast}`);
     args.push(val);
   };
 
   if (input.name !== undefined) {
     const name = optText(input.name, 120);
-    if (!name) throw new WorkforceError('Territory name cannot be empty.');
+    if (!name) throw new WorkforceError('Zone name cannot be empty.');
     setIf('name', name);
   }
   if (input.city !== undefined) setIf('city', optText(input.city, 80));
-  if (input.centerLat !== undefined) setIf('center_lat', optCoord(input.centerLat, 90));
-  if (input.centerLng !== undefined) setIf('center_lng', optCoord(input.centerLng, 180));
-  if (input.radiusKm !== undefined) {
-    const r = input.radiusKm === null || input.radiusKm === '' ? null : Number(input.radiusKm);
-    if (r !== null && (!Number.isFinite(r) || r < 0)) throw new WorkforceError('Radius must be non-negative.');
-    setIf('radius_km', r);
+
+  const requestedShapeRaw = input.shape !== undefined ? String(input.shape).toUpperCase() : null;
+  if (requestedShapeRaw === 'POLYGON') {
+    const pts = parseIncomingPolygon(input.polygon ?? input.polygonGeojson);
+    const geo = toGeoJsonPolygon(pts);
+    if (!geo) {
+      throw new WorkforceError('Polygon zone requires at least 3 valid plotted boundary points.');
+    }
+    setIf('polygon_geojson', JSON.stringify(geo), '::jsonb');
+    const centroid = computePolygonCentroid(pts);
+    const cLat = optCoord(input.centerLat, 90) ?? centroid?.lat ?? null;
+    const cLng = optCoord(input.centerLng, 180) ?? centroid?.lng ?? null;
+    setIf('center_lat', cLat);
+    setIf('center_lng', cLng);
+    setIf('radius_km', null);
+  } else if (requestedShapeRaw === 'CIRCLE') {
+    setIf('polygon_geojson', null, '::jsonb');
+    if (input.centerLat !== undefined) setIf('center_lat', optCoord(input.centerLat, 90));
+    if (input.centerLng !== undefined) setIf('center_lng', optCoord(input.centerLng, 180));
+    if (input.radiusKm !== undefined) {
+      const r = input.radiusKm === null || input.radiusKm === '' ? null : Number(input.radiusKm);
+      if (r !== null && (!Number.isFinite(r) || r < 0)) throw new WorkforceError('Radius must be non-negative.');
+      setIf('radius_km', r);
+    }
+  } else {
+    if (input.centerLat !== undefined) setIf('center_lat', optCoord(input.centerLat, 90));
+    if (input.centerLng !== undefined) setIf('center_lng', optCoord(input.centerLng, 180));
+    if (input.radiusKm !== undefined) {
+      const r = input.radiusKm === null || input.radiusKm === '' ? null : Number(input.radiusKm);
+      if (r !== null && (!Number.isFinite(r) || r < 0)) throw new WorkforceError('Radius must be non-negative.');
+      setIf('radius_km', r);
+    }
+    if (input.polygon !== undefined || input.polygonGeojson !== undefined) {
+      const pts = parseIncomingPolygon(input.polygon ?? input.polygonGeojson);
+      const geo = toGeoJsonPolygon(pts);
+      setIf('polygon_geojson', geo ? JSON.stringify(geo) : null, '::jsonb');
+    }
   }
+
   if (typeof input.isActive === 'boolean') setIf('is_active', input.isActive);
   if (sets.length === 0) throw new WorkforceError('No updatable fields provided.');
 
@@ -197,22 +284,22 @@ export async function updateTerritory(
     `UPDATE fsm_territories
         SET ${sets.join(', ')}
       WHERE id = $${p}::uuid AND tenant_id = $${p + 1} AND deleted_at IS NULL
-      RETURNING id::text, tenant_id, code, name, city, center_lat, center_lng, radius_km,
+      RETURNING id::text, tenant_id, code, name, city, center_lat, center_lng, radius_km, polygon_geojson,
                 is_active, 0 AS tech_count, 0 AS team_count, created_at::text, updated_at::text`,
     ...args,
   );
-  if (!row) throw new WorkforceError('Territory not found.', 404);
+  if (!row) throw new WorkforceError('Zone not found.', 404);
   return mapTerritory(row);
 }
 
 export async function softDeleteTerritory(tx: TxClient, tenantId: string, id: string): Promise<void> {
-  const terrId = assertUuid(id, 'territory');
+  const terrId = assertUuid(id, 'zone');
   const count = await tx.$executeRawUnsafe(
     `UPDATE fsm_territories SET deleted_at = NOW(), updated_at = NOW()
       WHERE id = $1::uuid AND tenant_id = $2 AND deleted_at IS NULL`,
     terrId, tenantId,
   );
-  if (!count) throw new WorkforceError('Territory not found.', 404);
+  if (!count) throw new WorkforceError('Zone not found.', 404);
 }
 
 // ── Technicians ──────────────────────────────────────────────────────────────

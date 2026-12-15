@@ -73,7 +73,7 @@ const REPORT_CATALOG: ReportMeta[] = [
   },
   {
     key: 'territory_team',
-    title: 'Territory, Team & Service Types',
+    title: 'Zone, Team & Service Types',
     description: 'Regional zone bottlenecks, squad workload & service category unit cost breakdown.',
     icon: MapPin,
     badge: 'Regional',
@@ -328,10 +328,10 @@ export default function FsmReportsSuitePage() {
           <select
             value={territoryId}
             onChange={(e) => setTerritoryId(e.target.value)}
-            aria-label="Territory filter"
+            aria-label="Zone filter"
             className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
           >
-            <option value="">All territories</option>
+            <option value="">All zones</option>
             {(dashboard?.filterOptions.territories ?? []).map((t) => (
               <option key={t.id} value={t.id}>{t.label}</option>
             ))}

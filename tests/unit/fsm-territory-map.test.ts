@@ -4,14 +4,19 @@ import {
   MAX_TERRITORY_RADIUS_KM,
   MIN_TERRITORY_RADIUS_KM,
   clampTerritoryRadiusKm,
+  computePolygonAreaKm2,
+  computePolygonCentroid,
   extractAreaNameFromGeocode,
   extractCityFromGeocode,
+  fromGeoJsonPolygon,
   metersToTerritoryKm,
   roundCoord,
   territoryColorAt,
   territoryKmToMeters,
+  toGeoJsonPolygon,
   zoomForRadiusKm,
 } from '@/lib/service-tickets/territory-map';
+import { isPointInPolygon, matchTerritoryForSite, type FsmTerritory } from '@/lib/service-tickets/workforce';
 
 describe('FSM territory Google Maps plotting helpers', () => {
   it('clamps and converts territory radius between kilometers and meters', () => {
@@ -75,5 +80,74 @@ describe('FSM territory Google Maps plotting helpers', () => {
     expect(territoryColorAt(0)).toMatch(/^#[0-9a-f]{6}$/i);
     expect(territoryColorAt(0)).toBe(territoryColorAt(8));
     expect(territoryColorAt(-3)).toMatch(/^#[0-9a-f]{6}$/i);
+  });
+
+  it('converts Polygon Zone vertices to/from RFC 7946 GeoJSON and computes centroid & area', () => {
+    const square = [
+      { lat: 25.05, lng: 55.1 },
+      { lat: 25.05, lng: 55.2 },
+      { lat: 25.15, lng: 55.2 },
+      { lat: 25.15, lng: 55.1 },
+    ];
+    const geo = toGeoJsonPolygon(square);
+    expect(geo).not.toBeNull();
+    expect(geo?.type).toBe('Polygon');
+    // Closed ring has 5 pairs ([lng, lat])
+    expect(geo?.coordinates[0]).toHaveLength(5);
+    expect(geo?.coordinates[0][0]).toEqual([55.1, 25.05]);
+    expect(geo?.coordinates[0][4]).toEqual([55.1, 25.05]);
+
+    // Round-trip strips duplicate closing vertex
+    const restored = fromGeoJsonPolygon(geo);
+    expect(restored).toEqual(square);
+
+    // Rejects polygons with fewer than 3 vertices
+    expect(toGeoJsonPolygon(square.slice(0, 2))).toBeNull();
+
+    const centroid = computePolygonCentroid(square);
+    expect(centroid).toEqual({ lat: 25.1, lng: 55.15 });
+
+    // 0.1 deg lat (~11.06 km) x 0.1 deg lng (~10.08 km at 25.1N) ~= 111.5 km²
+    const areaKm2 = computePolygonAreaKm2(square);
+    expect(areaKm2).toBeGreaterThan(105);
+    expect(areaKm2).toBeLessThan(120);
+  });
+
+  it('performs accurate Point-in-Polygon matching for Polygon Zones', () => {
+    const poly = [
+      { lat: 25.05, lng: 55.1 },
+      { lat: 25.05, lng: 55.2 },
+      { lat: 25.15, lng: 55.2 },
+      { lat: 25.15, lng: 55.1 },
+    ];
+    expect(isPointInPolygon(25.1, 55.15, poly)).toBe(true);
+    expect(isPointInPolygon(25.25, 55.15, poly)).toBe(false);
+
+    const zones: FsmTerritory[] = [
+      {
+        id: 'zone-poly',
+        tenantId: 't-1',
+        code: 'DXB_POLY',
+        name: 'Dubai Marina Polygon',
+        city: 'Dubai',
+        shape: 'POLYGON',
+        centerLat: 25.1,
+        centerLng: 55.15,
+        radiusKm: null,
+        polygon: poly,
+        isActive: true,
+        technicianCount: 1,
+        teamCount: 0,
+        createdAt: '2026-12-15T00:00:00Z',
+        updatedAt: '2026-12-15T00:00:00Z',
+      },
+    ];
+    const inside = matchTerritoryForSite(25.08, 55.14, zones);
+    expect(inside?.territory.id).toBe('zone-poly');
+    expect(inside?.withinRadius).toBe(true);
+
+    const outside = matchTerritoryForSite(25.22, 55.15, zones);
+    expect(outside?.territory.id).toBe('zone-poly');
+    expect(outside?.withinRadius).toBe(false);
   });
 });

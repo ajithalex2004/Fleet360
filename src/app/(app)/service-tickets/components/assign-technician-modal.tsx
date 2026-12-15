@@ -366,7 +366,7 @@ export function AssignTechnicianModal({
               {mode === 'Escalated' ? 'Escalate' : 'Smart Assign'} · {ticketLabel}
             </h3>
             <p className="text-xs text-[var(--text-muted)] mt-0.5">
-              Ranked by skills &amp; certs, live GPS proximity, territory match, shift availability, and today&apos;s workload.
+              Ranked by skills &amp; certs, live GPS proximity, zone match, shift availability, and today&apos;s workload.
             </p>
           </div>
           <button
@@ -430,8 +430,8 @@ export function AssignTechnicianModal({
             </div>
           )}
 
-          {/* Smart Context Strip (Site + Auto-Matched Territory + Detected/Editable Skills) */}
-          {!loading && tab === 'technicians' && (
+          {/* Smart Context Strip (Site + Auto-Matched Zone + Detected/Editable Skills) */}
+          {!loading && tab !== 'email' && (
             <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3.5 py-2.5 space-y-2 text-xs">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2 flex-wrap text-[11px] text-[var(--text-muted)]">
@@ -444,15 +444,17 @@ export function AssignTechnicianModal({
                   {context?.matchedTerritory && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/25 font-semibold">
                       <Navigation className="w-3 h-3" />
-                      {context.matchedTerritory.name}
+                      Zone: {context.matchedTerritory.name}
                       {context.matchedTerritory.source === 'GPS_MATCH' && context.matchedTerritory.distanceKm !== null
-                        ? ` (auto-matched · ${context.matchedTerritory.distanceKm} km from center)`
+                        ? context.matchedTerritory.withinRadius
+                          ? ' (inside zone boundary)'
+                          : ` (nearest · ${context.matchedTerritory.distanceKm} km)`
                         : ''}
                     </span>
                   )}
                   {!context?.siteName && !context?.matchedTerritory && (
                     <span className="text-[var(--text-faint)]">
-                      Tip: Pin site coordinates &amp; territories on Google Maps for automatic distance and zone matching.
+                      Tip: Pin site coordinates &amp; zones on Google Maps for automatic distance and zone matching.
                     </span>
                   )}
                 </div>
@@ -573,7 +575,7 @@ export function AssignTechnicianModal({
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder={tab === 'technicians' ? 'Search by name, code, skill, territory, or department…' : 'Search teams or territories…'}
+                placeholder={tab === 'technicians' ? 'Search by name, code, skill, zone, or department…' : 'Search teams or zones…'}
                 className="w-full bg-[var(--bg-main)] border border-[var(--border-subtle)] rounded-lg pl-9 pr-3 py-2 text-xs text-[var(--text-main)] focus:outline-none focus:ring-2 focus:ring-violet-500"
               />
             </div>

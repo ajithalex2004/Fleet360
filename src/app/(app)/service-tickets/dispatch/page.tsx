@@ -417,7 +417,7 @@ export default function FsmDispatchBoardPage() {
           onChange={(e) => setTerritoryId(e.target.value)}
           className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-1.5 text-xs text-[var(--text-main)]"
         >
-          <option value="">All Territories</option>
+          <option value="">All Zones</option>
           {(board?.territories ?? []).map((tr) => (
             <option key={tr.id} value={tr.id}>
               {tr.name} ({tr.code})
@@ -564,7 +564,7 @@ export default function FsmDispatchBoardPage() {
                     href="/service-tickets/technicians"
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-violet-600 text-white font-semibold"
                   >
-                    + Add Technicians &amp; Territories
+                    + Add Technicians &amp; Zones
                   </Link>
                 </div>
               ) : (

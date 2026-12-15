@@ -140,15 +140,24 @@ export interface FsmTechnician {
   updatedAt: string;
 }
 
+export type ZoneShape = 'CIRCLE' | 'POLYGON';
+
+export interface ZoneLatLng {
+  lat: number;
+  lng: number;
+}
+
 export interface FsmTerritory {
   id: string;
   tenantId: string;
   code: string;
   name: string;
   city: string | null;
+  shape?: ZoneShape;
   centerLat: number | null;
   centerLng: number | null;
   radiusKm: number | null;
+  polygon?: ZoneLatLng[] | null;
   isActive: boolean;
   technicianCount: number;
   teamCount: number;
@@ -442,10 +451,34 @@ export interface MatchedTerritoryResult {
 }
 
 /**
+ * Ray-casting point-in-polygon test for custom Google Maps Polygon Zones.
+ * Expects at least 3 vertices `{ lat, lng }`.
+ */
+export function isPointInPolygon(
+  lat: number,
+  lng: number,
+  polygon: readonly ZoneLatLng[],
+): boolean {
+  if (!Array.isArray(polygon) || polygon.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const yi = polygon[i].lat;
+    const xi = polygon[i].lng;
+    const yj = polygon[j].lat;
+    const xj = polygon[j].lng;
+    const intersect =
+      yi > lat !== yj > lat &&
+      lng < ((xj - xi) * (lat - yi)) / (yj - yi || 1e-12) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+/**
  * Automatically match a customer site's GPS pin `(siteLat, siteLng)` to the
- * best active service territory plotted on Google Maps (center + radiusKm).
- * Prefers the closest enclosing territory (`distanceKm <= radiusKm`), falling
- * back to the nearest territory within 50 km if outside all circles.
+ * best active service zone plotted on Google Maps (supports BOTH Circle zones
+ * via `center + radiusKm` AND custom Polygon zones via exact point-in-polygon).
+ * Prefers the closest enclosing zone, falling back to the nearest zone within 50 km.
  */
 export function matchTerritoryForSite(
   siteLat: number | null | undefined,
@@ -466,6 +499,32 @@ export function matchTerritoryForSite(
 
   for (const tr of territories) {
     if (!tr.isActive) continue;
+
+    // Polygon zone: check exact point-in-polygon first
+    if (Array.isArray(tr.polygon) && tr.polygon.length >= 3) {
+      const refLat =
+        typeof tr.centerLat === 'number'
+          ? tr.centerLat
+          : tr.polygon.reduce((s, p) => s + p.lat, 0) / tr.polygon.length;
+      const refLng =
+        typeof tr.centerLng === 'number'
+          ? tr.centerLng
+          : tr.polygon.reduce((s, p) => s + p.lng, 0) / tr.polygon.length;
+      const dist = Math.round(haversineKm(siteLat, siteLng, refLat, refLng) * 10) / 10;
+
+      if (isPointInPolygon(siteLat, siteLng, tr.polygon)) {
+        if (!bestInside || dist < bestInside.distanceKm) {
+          bestInside = { territory: tr, distanceKm: dist, withinRadius: true };
+        }
+      } else if (dist <= 50) {
+        if (!bestNearby || dist < bestNearby.distanceKm) {
+          bestNearby = { territory: tr, distanceKm: dist, withinRadius: false };
+        }
+      }
+      continue;
+    }
+
+    // Circle zone: check center + radiusKm
     if (typeof tr.centerLat !== 'number' || typeof tr.centerLng !== 'number') continue;
     const dist = Math.round(haversineKm(siteLat, siteLng, tr.centerLat, tr.centerLng) * 10) / 10;
     const radius = typeof tr.radiusKm === 'number' && tr.radiusKm > 0 ? tr.radiusKm : 15;
@@ -670,9 +729,9 @@ export function buildDeterministicAssignmentRationale(
   }
 
   if (rec.badges.includes('Primary territory') && context?.territoryName) {
-    highlights.push(`covers ${context.territoryName} as Primary territory`);
+    highlights.push(`covers ${context.territoryName} as Primary zone`);
   } else if (rec.badges.includes('Secondary territory') && context?.territoryName) {
-    highlights.push(`covers ${context.territoryName}`);
+    highlights.push(`covers ${context.territoryName} zone`);
   }
 
   if (typeof rec.todayJobCount === 'number' && typeof rec.maxDailyJobs === 'number') {

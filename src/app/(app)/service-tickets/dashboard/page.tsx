@@ -286,14 +286,14 @@ export default function FsmExecutiveDashboardPage() {
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
           <div className="flex flex-col gap-1">
             <label className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1">
-              <Filter className="w-3 h-3" /> Territory
+              <Filter className="w-3 h-3" /> Zone
             </label>
             <select
               value={territoryId}
               onChange={(e) => setTerritoryId(e.target.value)}
               className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs"
             >
-              <option value="">All territories</option>
+              <option value="">All zones</option>
               {(data?.filterOptions.territories ?? []).map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.label}
@@ -752,7 +752,7 @@ export default function FsmExecutiveDashboardPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-              Operational Breakdown by Territory, Team & Service Type
+              Operational Breakdown by Zone, Team & Service Type
             </h2>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
               Drill into regional bottlenecks, squad throughput, and category unit economics
@@ -760,7 +760,7 @@ export default function FsmExecutiveDashboardPage() {
           </div>
           <div className="flex items-center gap-1.5 print:hidden">
             {([
-              { id: 'territories', label: `Territories (${data?.territoryBreakdown.length ?? 0})` },
+              { id: 'territories', label: `Zones (${data?.territoryBreakdown.length ?? 0})` },
               { id: 'teams', label: `Teams (${data?.teamBreakdown.length ?? 0})` },
               { id: 'types', label: `Service Types (${data?.serviceTypeBreakdown.length ?? 0})` },
             ] as const).map((tab) => (
@@ -820,7 +820,7 @@ export default function FsmExecutiveDashboardPage() {
             <table className="w-full text-xs">
               <thead>
                 <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  <th className="py-2 pr-3">{groupTab === 'territories' ? 'Territory' : 'Team / Squad'}</th>
+                  <th className="py-2 pr-3">{groupTab === 'territories' ? 'Zone' : 'Team / Squad'}</th>
                   <th className="py-2 px-3 text-right">Requests</th>
                   <th className="py-2 px-3 text-right">Open</th>
                   <th className="py-2 px-3 text-right">Backlog &gt;72h</th>
@@ -834,7 +834,7 @@ export default function FsmExecutiveDashboardPage() {
                 {((groupTab === 'territories' ? data?.territoryBreakdown : data?.teamBreakdown) ?? []).length === 0 ? (
                   <tr>
                     <td colSpan={8} className="py-6 text-center text-slate-500">
-                      No {groupTab === 'territories' ? 'territories' : 'teams'} configured yet.
+                      No {groupTab === 'territories' ? 'zones' : 'teams'} configured yet.
                     </td>
                   </tr>
                 ) : (
