@@ -12,12 +12,14 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { KeyRound, Users, Mail, Copy, X, UserPlus, Check, Truck, Save, Wrench, Search } from 'lucide-react';
+import { KeyRound, Users, Mail, Copy, X, UserPlus, Check, Truck, Save, Wrench, Search, Palette } from 'lucide-react';
 import { PageHeader } from '@/components/ui/page-theme';
 import SmartDataGrid, { type SmartDataGridColumn } from '@/components/ui/SmartDataGrid';
 import {
   FormPanel, FormSection, FormField, FormAlert, FormFooter, TextInput, SelectInput, PrimaryButton, SecondaryButton,
 } from '@/components/ui/form-kit';
+import { usePermissions } from '@/contexts/PermissionContext';
+import WhiteLabelBrandingDialog from './components/WhiteLabelBrandingDialog';
 import {
   PORTAL_LABEL, PORTAL_ROLES, ROLE_LABEL, TRANSPORT_CATEGORIES, categoryLabel,
   type CustomerPortal, type PortalRole, type TransportCategoryCode,
@@ -48,12 +50,14 @@ async function send(url: string, method: string, body: unknown): Promise<{ ok: b
 }
 
 export default function CustomerPortalAccessPage() {
+  const { tenant } = usePermissions();
   const [rows, setRows] = useState<CustomerRow[] | null>(null);
   const [canEdit, setCanEdit] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [managing, setManaging] = useState<CustomerRow | null>(null);
   const [pickingCategories, setPickingCategories] = useState<CustomerRow | null>(null);
   const [pickingFsmTypes, setPickingFsmTypes] = useState<CustomerRow | null>(null);
+  const [brandingModal, setBrandingModal] = useState<{ presetCustomerName?: string | null } | null>(null);
   const [offered, setOffered] = useState<TransportCategoryCode[]>([]);
   const [categoryLabels, setCategoryLabels] = useState<Record<string, string>>({});
   const [availableFsmTypes, setAvailableFsmTypes] = useState<FsmPortalTypeOption[]>([]);
@@ -186,16 +190,44 @@ export default function CustomerPortalAccessPage() {
       { key: 'users', header: 'Portal users', align: 'center', filter: false, accessor: (c) => c.activeUsers, render: (c) => <span className="text-xs">{c.activeUsers} active{c.invitedUsers ? ` · ${c.invitedUsers} invited` : ''}</span> },
       {
         key: 'actions', header: '', filter: false, sortable: false,
-        render: (c) => <SecondaryButton icon={Users} onClick={(e) => { e.stopPropagation(); setManaging(c); }}>Manage users</SecondaryButton>,
+        render: (c) => (
+          <div className="flex items-center justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
+            <SecondaryButton icon={Users} onClick={() => setManaging(c)}>Manage users</SecondaryButton>
+            {tenant?.id && (
+              <SecondaryButton
+                icon={Palette}
+                title={`White-label branding & APK command for ${c.name}`}
+                onClick={() => setBrandingModal({ presetCustomerName: c.name })}
+              >
+                Brand / APK
+              </SecondaryButton>
+            )}
+          </div>
+        ),
       },
     );
     return cols;
-  }, [availableFsmTypes.length, canEdit, categoryLabels, enabledPortals, fsmLabelByKey, showFsmCol, showTransportCol, toggle]);
+  }, [availableFsmTypes.length, canEdit, categoryLabels, enabledPortals, fsmLabelByKey, showFsmCol, showTransportCol, tenant?.id, toggle]);
 
   return (
     <div className="space-y-5 max-w-7xl">
-      <PageHeader title="Customer Portal access" icon={KeyRound} accent="blue"
-        subtitle="Choose the portals, Field Service request types, and Transport categories each customer gets, and invite their users. Customers sign in at /customer-portal." />
+      <PageHeader
+        title="Customer Portal access"
+        icon={KeyRound}
+        accent="blue"
+        subtitle="Choose the portals, Field Service request types, and Transport categories each customer gets, configure white-label branding, and invite their users."
+        actions={
+          tenant?.id ? (
+            <button
+              type="button"
+              onClick={() => setBrandingModal({})}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-pink-500/35 bg-[var(--bg-surface)] px-3.5 py-2 text-xs font-semibold text-pink-600 dark:text-pink-300 hover:bg-pink-500/10 transition-colors shadow-sm cursor-pointer"
+            >
+              <Palette className="w-4 h-4" /> White-Label Branding
+            </button>
+          ) : undefined
+        }
+      />
       {err && <FormAlert>{err}</FormAlert>}
       {rows && enabledPortals.length === 0 && (
         <FormAlert tone="warning">
@@ -230,6 +262,16 @@ export default function CustomerPortalAccessPage() {
           availableTypes={availableFsmTypes}
           onClose={() => setPickingFsmTypes(null)}
           onSaved={() => { setPickingFsmTypes(null); void load(); }}
+        />
+      )}
+      {brandingModal && tenant?.id && (
+        <WhiteLabelBrandingDialog
+          tenantId={tenant.id}
+          tenantName={tenant.name}
+          tenantCode={tenant.code}
+          canEdit={canEdit}
+          presetCustomerName={brandingModal.presetCustomerName}
+          onClose={() => setBrandingModal(null)}
         />
       )}
     </div>
