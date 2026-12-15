@@ -8,12 +8,33 @@
   [string]$AppName = "Fleet360 Customer Portal",
   [string]$ShortName = "Customer Portal",
   [string]$OutputSlug = "Fleet360-CustomerPortal",
+  [string]$IconPath = "",
+  [string]$SplashPath = "",
+  [string]$ThemeColor = "#2563EB",
+  [string]$IconBgColor = "",
+  [string]$BackgroundColor = "#0F172A",
+  [string]$BrandLogoUrl = "",
   [switch]$Bundle
 )
 
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+
+function Assert-HexColor([string]$Value, [string]$ParamName) {
+  if ($Value -notmatch '^#[0-9a-fA-F]{6}$') {
+    throw "Invalid -$ParamName '$Value'. Expected a 6-digit hex color like '#0F766E'."
+  }
+}
+
+Assert-HexColor $ThemeColor "ThemeColor"
+Assert-HexColor $BackgroundColor "BackgroundColor"
+if ($IconBgColor) {
+  Assert-HexColor $IconBgColor "IconBgColor"
+}
+
+$resolvedIconPath = if ($IconPath) { (Resolve-Path $IconPath).Path } else { "" }
+$resolvedSplashPath = if ($SplashPath) { (Resolve-Path $SplashPath).Path } else { "" }
 
 # Detect Java 17+ Home (prefer Android Studio JBR 21 over legacy JDK 11)
 if (Test-Path "C:\Program Files\Android\Android Studio\jbr") {
@@ -25,7 +46,8 @@ if ($env:JAVA_HOME) {
   $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
 }
 
-$stringsPath = "$root\android\app\src\main\res\values\strings.xml"
+$resDir = "$root\android\app\src\main\res"
+$stringsPath = "$resDir\values\strings.xml"
 $gradlePath = "$root\android\app\build.gradle"
 $capJsonPath = "$root\android\app\src\main\assets\capacitor.config.json"
 
@@ -33,8 +55,55 @@ $origStrings = [System.IO.File]::ReadAllText($stringsPath)
 $origGradle = [System.IO.File]::ReadAllText($gradlePath)
 $origCapJson = if (Test-Path $capJsonPath) { [System.IO.File]::ReadAllText($capJsonPath) } else { $null }
 
+$needsBrandAssets = ($resolvedIconPath -ne "") -or ($resolvedSplashPath -ne "") -or ($ThemeColor -ne "#2563EB") -or ($IconBgColor -ne "") -or ($BackgroundColor -ne "#0F172A")
+$resBackupDir = $null
+
+# Build effective live URL with white-label query parameters so login & header match the APK brand.
+$effectiveAppUrl = $AppUrl
+$brandParams = New-Object System.Collections.Generic.List[string]
+if ($AppName -and $AppName -ne "Fleet360 Customer Portal") {
+  $brandParams.Add("brandName=$([System.Uri]::EscapeDataString($AppName))")
+}
+if ($ThemeColor -and $ThemeColor.ToUpper() -ne "#2563EB") {
+  $brandParams.Add("brandColor=$([System.Uri]::EscapeDataString($ThemeColor.ToUpper()))")
+}
+if ($BrandLogoUrl) {
+  $brandParams.Add("brandLogo=$([System.Uri]::EscapeDataString($BrandLogoUrl))")
+}
+if ($brandParams.Count -gt 0) {
+  $sep = if ($effectiveAppUrl.Contains("?")) { "&" } else { "?" }
+  $effectiveAppUrl = "$effectiveAppUrl$sep$($brandParams -join '&')"
+}
+
 try {
   Write-Host "=== 1. Configuring Android project for $AppName v$VersionName (code $VersionCode, $BuildType) ===" -ForegroundColor Cyan
+
+  if ($needsBrandAssets) {
+    $resBackupDir = Join-Path ([System.IO.Path]::GetTempPath()) ("fleet360-res-backup-" + [System.Guid]::NewGuid().ToString("N"))
+    Write-Host "  Snapshotting original Android resources and generating white-label icons/splash..." -ForegroundColor Cyan
+    Copy-Item -Path $resDir -Destination $resBackupDir -Recurse -Force
+
+    $genArgs = @(
+      "$root\scripts\generate-android-brand-assets.mjs",
+      "--res-dir", $resDir,
+      "--theme-color", $ThemeColor,
+      "--bg-color", $BackgroundColor
+    )
+    if ($resolvedIconPath) {
+      $genArgs += @("--icon", $resolvedIconPath)
+    }
+    if ($resolvedSplashPath) {
+      $genArgs += @("--splash", $resolvedSplashPath)
+    }
+    if ($IconBgColor) {
+      $genArgs += @("--icon-bg-color", $IconBgColor)
+    }
+
+    & node @genArgs
+    if ($LASTEXITCODE -ne 0) {
+      throw "Failed to generate Android brand assets (exit code $LASTEXITCODE)"
+    }
+  }
 
   $portalStrings = @"
 <?xml version="1.0" encoding="utf-8"?>
@@ -71,9 +140,9 @@ try {
   "appId": "$AppId",
   "appName": "$AppName",
   "webDir": "out/driver",
-  "backgroundColor": "#0F172A",
+  "backgroundColor": "$BackgroundColor",
   "server": {
-    "url": "$AppUrl",
+    "url": "$effectiveAppUrl",
     "androidScheme": "https",
     "cleartext": false,
     "allowNavigation": [
@@ -86,13 +155,13 @@ try {
     "Camera": {},
     "SplashScreen": {
       "launchShowDuration": 600,
-      "backgroundColor": "#0F172A",
+      "backgroundColor": "$BackgroundColor",
       "androidSplashResourceName": "splash",
       "showSpinner": true
     },
     "StatusBar": {
       "style": "DARK",
-      "backgroundColor": "#2563EB"
+      "backgroundColor": "$ThemeColor"
     },
     "Keyboard": {
       "resize": "body",
@@ -140,7 +209,11 @@ try {
   Get-Item "$root\$OutputSlug.apk" | Select-Object Name, Length, LastWriteTime
   (Get-FileHash "$root\$OutputSlug.apk" -Algorithm SHA256).Hash
 } finally {
-  # Always restore Android project defaults (com.fleet360.driver) so workspace stays clean
+  # Always restore Android project defaults (com.fleet360.driver + default icons/splash) so workspace stays clean
+  if ($resBackupDir -and (Test-Path $resBackupDir)) {
+    Copy-Item -Path "$resBackupDir\*" -Destination $resDir -Recurse -Force
+    Remove-Item -Path $resBackupDir -Recurse -Force -ErrorAction SilentlyContinue
+  }
   [System.IO.File]::WriteAllText($stringsPath, $origStrings, $utf8NoBom)
   [System.IO.File]::WriteAllText($gradlePath, $origGradle, $utf8NoBom)
   if ($null -ne $origCapJson) {
