@@ -1119,6 +1119,8 @@ export const arabicLabels: Record<string, string> = {
   'Vendors':                'الموردون',
   'Incident & Ambulance':   'الحوادث والإسعاف',
   'Compliance & Regulatory':'الامتثال والتنظيم',
+  'Open menu':              'فتح القائمة',
+  'Close menu':             'إغلاق القائمة',
 };
 
 // Normalized lowercase map for case-insensitive lookup

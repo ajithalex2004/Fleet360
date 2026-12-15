@@ -35,9 +35,17 @@ const CAT_COLLAPSED_KEY = 'fleet360-sidebar-cat-collapsed-v1';
 interface Props {
   /** Notify the AppShell when a tab open fails because the cap is reached. */
   onTabsFull?: (message: string) => void;
+  /**
+   * Phone/narrow layout: AppShell shows the sidebar as a slide-in drawer.
+   * It is always drawn expanded there, and the pin/collapse controls are
+   * replaced by a close button.
+   */
+  mobile?: boolean;
+  /** Close the mobile drawer (only used when `mobile` is true). */
+  onClose?: () => void;
 }
 
-export default function Sidebar({ onTabsFull }: Props) {
+export default function Sidebar({ onTabsFull, mobile = false, onClose }: Props) {
   const pathname = usePathname() ?? '';
   const router = useRouter();
   const activeModule = useMemo(() => moduleFromPathname(pathname), [pathname]);
@@ -242,8 +250,10 @@ export default function Sidebar({ onTabsFull }: Props) {
     }
   };
 
-  const isEffectivelyCollapsed = collapsed && !pinned;
-  const widthClass = isEffectivelyCollapsed ? 'w-[68px]' : wide ? 'w-76' : 'w-60';
+  const isEffectivelyCollapsed = collapsed && !pinned && !mobile;
+  const widthClass = mobile
+    ? 'w-72 max-w-[85vw]'
+    : isEffectivelyCollapsed ? 'w-[68px]' : wide ? 'w-76' : 'w-60';
 
   const normalizedMenuQuery = menuSearch.trim().toLowerCase();
   const isSearchingMenu = !isEffectivelyCollapsed && normalizedMenuQuery.length > 0;
@@ -305,7 +315,7 @@ export default function Sidebar({ onTabsFull }: Props) {
 
   return (
     <aside
-      className={`sticky top-0 h-screen max-h-screen relative flex flex-col flex-shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] transition-[width] duration-150 ${widthClass}`}
+      className={`${mobile ? 'h-full shadow-2xl' : 'sticky top-0 h-screen max-h-screen'} relative flex flex-col flex-shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)] transition-[width] duration-150 ${widthClass}`}
       onMouseLeave={() => setFlyoutFor(null)}
     >
       <div className={`border-b border-[var(--border-subtle)] px-2.5 py-2.5 ${isEffectivelyCollapsed ? 'flex flex-col items-center gap-1.5' : 'flex items-center gap-2'}`}>
@@ -317,6 +327,17 @@ export default function Sidebar({ onTabsFull }: Props) {
             <div className="text-[10px] uppercase tracking-wider text-[var(--text-faint)] truncate">{tLabel('Mobility platform')}</div>
           </div>
         )}
+        {mobile ? (
+          <button
+            type="button"
+            onClick={onClose}
+            title={tLabel('Close menu')}
+            aria-label={tLabel('Close menu')}
+            className="ml-auto flex-shrink-0 rounded-md p-1.5 text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-main)] transition-colors"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        ) : (
         <div className={`flex items-center gap-1 ${isEffectivelyCollapsed ? 'justify-center' : 'ml-auto flex-shrink-0'}`}>
           <button
             type="button"
@@ -354,6 +375,7 @@ export default function Sidebar({ onTabsFull }: Props) {
             </button>
           )}
         </div>
+        )}
       </div>
 
       {/* Menu Items Search Button / Inline Filter */}
