@@ -569,13 +569,13 @@ export default function FsmRoutesAndIntegrationsPage() {
                 </select>
               </div>
               <div>
-                <label className="mb-1 block font-medium">Territory Filter</label>
+                <label className="mb-1 block font-medium">Zone Filter</label>
                 <select
                   value={territoryId}
                   onChange={(e) => setTerritoryId(e.target.value)}
                   className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5"
                 >
-                  <option value="">All Territories</option>
+                  <option value="">All Zones</option>
                   {territories.map((tr) => (
                     <option key={tr.id} value={tr.id}>{tr.name}</option>
                   ))}

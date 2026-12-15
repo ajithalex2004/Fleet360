@@ -20,6 +20,9 @@ import {
   UserCheck,
   MapPin,
   Map as MapIcon,
+  Circle as CircleIcon,
+  Hexagon,
+  Undo2,
   ShieldCheck,
   Plus,
   Search,
@@ -39,6 +42,8 @@ import {
   DEFAULT_TERRITORY_RADIUS_KM,
   RADIUS_PRESET_KM,
   clampTerritoryRadiusKm,
+  computePolygonAreaKm2,
+  computePolygonCentroid,
 } from '@/lib/service-tickets/territory-map';
 
 const TerritoryPlotterMap = dynamic(
@@ -67,6 +72,8 @@ import {
   type FsmTerritory,
   type FsmUserScope,
   type ShiftEntryType,
+  type ZoneLatLng,
+  type ZoneShape,
 } from '@/lib/service-tickets/workforce';
 import type { TicketDepartmentDef } from '@/types/service-tickets';
 
@@ -247,14 +254,14 @@ export default function FsmWorkforcePage() {
   };
 
   const deleteTerritory = async (tr: FsmTerritory) => {
-    if (!window.confirm(`Delete territory "${tr.name}"?`)) return;
+    if (!window.confirm(`Delete zone "${tr.name}"?`)) return;
     const res = await fetch(`/api/service-tickets/territories?id=${encodeURIComponent(tr.id)}`, { method: 'DELETE' });
     const d = await res.json().catch(() => ({}));
     if (!res.ok) {
-      setBanner({ kind: 'error', text: d?.error ?? 'Failed to delete territory.' });
+      setBanner({ kind: 'error', text: d?.error ?? 'Failed to delete zone.' });
       return;
     }
-    setBanner({ kind: 'success', text: `Deleted territory "${tr.name}".` });
+    setBanner({ kind: 'success', text: `Deleted zone "${tr.name}".` });
     void loadAll();
   };
 
@@ -274,7 +281,7 @@ export default function FsmWorkforcePage() {
     <div className="space-y-5 max-w-[1600px]">
       <PageHeader
         title="Technicians, Teams & FSM Access"
-        subtitle="Manage field technicians, trades & expiring certifications, shifts, named squads, territories, and scoped FSM roles"
+        subtitle="Manage field technicians, trades & expiring certifications, shifts, named squads, zones, and scoped FSM roles"
         icon={Users}
         accent="violet"
         actions={
@@ -322,7 +329,7 @@ export default function FsmWorkforcePage() {
           icon={Award}
           accent={kpis.certWarnings > 0 ? 'rose' : 'slate'}
         />
-        <KpiCard label="Teams & Territories" value={teams.length + territories.length} sub={kpis.teamsAndZones} icon={MapPin} accent="blue" />
+        <KpiCard label="Teams & Zones" value={teams.length + territories.length} sub={kpis.teamsAndZones} icon={MapPin} accent="blue" />
       </StatGrid>
 
       {/* Tabs */}
@@ -331,7 +338,7 @@ export default function FsmWorkforcePage() {
           [
             { key: 'technicians', label: `Technicians (${technicians.length})`, icon: UserCheck },
             { key: 'teams', label: `Teams & Squads (${teams.length})`, icon: Users },
-            { key: 'territories', label: `Territories (${territories.length})`, icon: MapPin },
+            { key: 'territories', label: `Zones (${territories.length})`, icon: MapPin },
             { key: 'rbac', label: `FSM Roles & Access (${scopes.length})`, icon: ShieldCheck },
           ] as const
         ).map((t) => {
@@ -363,7 +370,7 @@ export default function FsmWorkforcePage() {
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search by name, code, email, skill, or territory…"
+                placeholder="Search by name, code, email, skill, or zone…"
                 className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-xl pl-9 pr-3 py-2 text-sm text-[var(--text-main)] focus:outline-none focus:ring-2 focus:ring-violet-500"
               />
             </div>
@@ -400,7 +407,7 @@ export default function FsmWorkforcePage() {
             <div className="rounded-2xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)] p-12 text-center space-y-2">
               <UserCheck className="w-8 h-8 mx-auto text-[var(--text-faint)]" />
               <p className="text-sm font-semibold text-[var(--text-main)]">No technicians found</p>
-              <p className="text-xs text-[var(--text-muted)]">Add your field technicians with their trade skills, certifications, and territories to enable smart dispatch.</p>
+              <p className="text-xs text-[var(--text-muted)]">Add your field technicians with their trade skills, certifications, and zones to enable smart dispatch.</p>
             </div>
           ) : (
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
@@ -508,7 +515,7 @@ export default function FsmWorkforcePage() {
                             </span>
                           ))
                         ) : (
-                          <span className="text-[var(--text-faint)]">All territories</span>
+                          <span className="text-[var(--text-faint)]">All zones</span>
                         )}
                       </div>
                       <div className="flex items-center gap-3 tabular-nums">
@@ -614,12 +621,12 @@ export default function FsmWorkforcePage() {
         </div>
       )}
 
-      {/* ── Tab 3: Territories ── */}
+      {/* ── Tab 3: Zones ── */}
       {activeTab === 'territories' && (
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <p className="text-xs text-[var(--text-muted)]">
-              Define geographic service zones on Google Maps for proximity matching, team coverage, and territory-scoped FSM RBAC.
+              Define geographic service zones (Circle or Polygon) on Google Maps for proximity matching, team coverage, and zone-scoped FSM RBAC.
             </p>
             <div className="flex items-center gap-2 shrink-0">
               <button
@@ -638,7 +645,7 @@ export default function FsmWorkforcePage() {
                 }}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold"
               >
-                <Plus className="w-4 h-4" /> Add / Plot Territory
+                <Plus className="w-4 h-4" /> Add / Plot Zone
               </button>
             </div>
           </div>
@@ -659,52 +666,74 @@ export default function FsmWorkforcePage() {
 
           {territories.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)] p-12 text-center text-xs text-[var(--text-muted)]">
-              No service territories configured yet. Add zones like &ldquo;Dubai Marina&rdquo;, &ldquo;Abu Dhabi Industrial&rdquo;, or &ldquo;Sharjah North&rdquo;.
+              No service zones configured yet. Plot Circle or Polygon zones like &ldquo;Dubai Marina&rdquo;, &ldquo;Abu Dhabi Industrial&rdquo;, or &ldquo;Sharjah North&rdquo;.
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-              {territories.map((tr) => (
-                <div key={tr.id} className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-2.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <MapPin className="w-4 h-4 text-blue-500 shrink-0" />
-                        <h3 className="text-sm font-bold text-[var(--text-main)]">{tr.name}</h3>
-                        <span className="text-[10px] font-mono text-[var(--text-faint)]">{tr.code}</span>
+              {territories.map((tr) => {
+                const isPolygon = tr.shape === 'POLYGON' || (Array.isArray(tr.polygon) && tr.polygon.length >= 3);
+                const polyPts = tr.polygon?.length ?? 0;
+                const polyArea = isPolygon ? computePolygonAreaKm2(tr.polygon) : 0;
+                return (
+                  <div key={tr.id} className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {isPolygon ? (
+                            <Hexagon className="w-4 h-4 text-violet-500 shrink-0" />
+                          ) : (
+                            <CircleIcon className="w-4 h-4 text-blue-500 shrink-0" />
+                          )}
+                          <h3 className="text-sm font-bold text-[var(--text-main)]">{tr.name}</h3>
+                          <span className="text-[10px] font-mono text-[var(--text-faint)]">{tr.code}</span>
+                          <span
+                            className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full border ${
+                              isPolygon
+                                ? 'bg-violet-500/10 text-violet-700 dark:text-violet-300 border-violet-500/25'
+                                : 'bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/25'
+                            }`}
+                          >
+                            {isPolygon ? 'Polygon' : 'Circle'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[var(--text-muted)] mt-0.5">
+                          {tr.city || 'City not set'}
+                          {isPolygon
+                            ? ` · ${polyPts} vertices · ~${polyArea} km²`
+                            : tr.radiusKm
+                              ? ` · ${tr.radiusKm} km radius`
+                              : ''}
+                        </p>
                       </div>
-                      <p className="text-xs text-[var(--text-muted)] mt-0.5">
-                        {tr.city || 'City not set'}
-                        {tr.radiusKm ? ` · ${tr.radiusKm} km radius` : ''}
-                      </p>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setEditingTerritory(tr)}
+                          className="p-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] hover:bg-[var(--bg-surface-hover)] text-[var(--text-muted)]"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void deleteTerritory(tr)}
+                          className="p-1.5 rounded-lg border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => setEditingTerritory(tr)}
-                        className="p-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] hover:bg-[var(--bg-surface-hover)] text-[var(--text-muted)]"
-                      >
-                        <Pencil className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void deleteTerritory(tr)}
-                        className="p-1.5 rounded-lg border border-rose-200 dark:border-rose-500/30 bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-300"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                    <div className="flex items-center gap-3 text-xs text-[var(--text-muted)] pt-2 border-t border-[var(--border-subtle)]">
+                      <span>{tr.technicianCount} technician(s)</span>
+                      <span>· {tr.teamCount} team(s)</span>
+                      {tr.centerLat !== null && tr.centerLng !== null && (
+                        <span className="font-mono text-[10px] ml-auto">
+                          {tr.centerLat.toFixed(3)}, {tr.centerLng.toFixed(3)}
+                        </span>
+                      )}
                     </div>
                   </div>
-                  <div className="flex items-center gap-3 text-xs text-[var(--text-muted)] pt-2 border-t border-[var(--border-subtle)]">
-                    <span>{tr.technicianCount} technician(s)</span>
-                    <span>· {tr.teamCount} team(s)</span>
-                    {tr.centerLat !== null && tr.centerLng !== null && (
-                      <span className="font-mono text-[10px] ml-auto">
-                        {tr.centerLat.toFixed(3)}, {tr.centerLng.toFixed(3)}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
@@ -735,7 +764,7 @@ export default function FsmWorkforcePage() {
           tenantUsers={tenantUsers}
           onTerritoryCreated={(tr) => {
             setTerritories((prev) => (prev.some((t) => t.id === tr.id) ? prev : [...prev, tr]));
-            setBanner({ kind: 'success', text: `Created territory "${tr.name}".` });
+            setBanner({ kind: 'success', text: `Created zone "${tr.name}".` });
           }}
           onClose={() => setEditingTech(null)}
           onSaved={(msg) => {
@@ -1007,23 +1036,23 @@ function TechnicianEditorModal({
           </div>
         </div>
 
-        {/* Territories */}
+        {/* Zones */}
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <span className="text-xs font-semibold uppercase text-[var(--text-muted)]">
-              Assigned Territories (first selected = Primary)
+              Assigned Zones (first selected = Primary)
             </span>
             <button
               type="button"
               onClick={() => setShowPlotTerritory(true)}
               className="inline-flex items-center gap-1 text-[11px] font-semibold text-violet-600 dark:text-violet-300 hover:underline"
             >
-              <MapPin className="w-3 h-3" /> + Plot New Territory on Map
+              <MapPin className="w-3 h-3" /> + Plot New Zone on Map
             </button>
           </div>
           {territories.length === 0 ? (
             <p className="text-xs text-[var(--text-faint)]">
-              No territories configured yet — click &ldquo;+ Plot New Territory on Map&rdquo; to add one.
+              No zones configured yet — click &ldquo;+ Plot New Zone on Map&rdquo; to add one.
             </p>
           ) : (
             <div className="flex flex-wrap gap-1.5">
@@ -1373,10 +1402,10 @@ function TeamEditorModal({
             </select>
           </label>
           <label className="space-y-1">
-            <span className="font-semibold uppercase text-[var(--text-muted)]">Territory</span>
+            <span className="font-semibold uppercase text-[var(--text-muted)]">Zone</span>
             <select value={territoryId} onChange={(e) => setTerritoryId(e.target.value)}
               className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-sm text-[var(--text-main)]">
-              <option value="">All territories</option>
+              <option value="">All zones</option>
               {territories.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
           </label>
@@ -1418,7 +1447,7 @@ function TeamEditorModal({
   );
 }
 
-// ── Territory Create / Edit Modal (with Interactive Google Maps Plotter) ────
+// ── Zone Create / Edit Modal (Circle or Polygon on Google Maps) ─────────────
 
 function TerritoryEditorModal({
   initial,
@@ -1435,6 +1464,10 @@ function TerritoryEditorModal({
   onClose: () => void;
   onSaved: (msg: string, created?: FsmTerritory) => void;
 }) {
+  const initialIsPolygon =
+    initial?.shape === 'POLYGON' || (Array.isArray(initial?.polygon) && initial.polygon.length >= 3);
+
+  const [shape, setShape] = useState<ZoneShape>(initialIsPolygon ? 'POLYGON' : 'CIRCLE');
   const [name, setName] = useState(initial?.name ?? '');
   const [code, setCode] = useState(initial?.code ?? '');
   const [city, setCity] = useState(initial?.city ?? '');
@@ -1455,29 +1488,58 @@ function TerritoryEditorModal({
   const [radiusKm, setRadiusKm] = useState(
     initial?.radiusKm != null ? String(initial.radiusKm) : String(DEFAULT_TERRITORY_RADIUS_KM),
   );
+  const [polygon, setPolygon] = useState<ZoneLatLng[]>(
+    Array.isArray(initial?.polygon) ? initial.polygon : [],
+  );
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   const parsedLat = centerLat.trim() === '' ? null : Number(centerLat);
   const parsedLng = centerLng.trim() === '' ? null : Number(centerLng);
-  const parsedRadiusKm = clampTerritoryRadiusKm(radiusKm.trim() === '' ? DEFAULT_TERRITORY_RADIUS_KM : Number(radiusKm));
+  const parsedRadiusKm = clampTerritoryRadiusKm(
+    radiusKm.trim() === '' ? DEFAULT_TERRITORY_RADIUS_KM : Number(radiusKm),
+  );
+  const polyCentroid = useMemo(() => computePolygonCentroid(polygon), [polygon]);
+  const polyAreaKm2 = useMemo(() => computePolygonAreaKm2(polygon), [polygon]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSaving(true);
     setErr(null);
+
+    if (shape === 'POLYGON' && polygon.length < 3) {
+      setErr('Plot at least 3 boundary points on Google Maps to save a Polygon zone.');
+      return;
+    }
+
+    setSaving(true);
     try {
+      const payload =
+        shape === 'POLYGON'
+          ? {
+              ...(initial ? { id: initial.id } : { code: code || name }),
+              name,
+              city: city || null,
+              shape: 'POLYGON' as const,
+              polygon,
+              centerLat: polyCentroid?.lat ?? null,
+              centerLng: polyCentroid?.lng ?? null,
+              radiusKm: null,
+            }
+          : {
+              ...(initial ? { id: initial.id } : { code: code || name }),
+              name,
+              city: city || null,
+              shape: 'CIRCLE' as const,
+              centerLat: centerLat === '' ? null : Number(centerLat),
+              centerLng: centerLng === '' ? null : Number(centerLng),
+              radiusKm: radiusKm === '' ? null : Number(radiusKm),
+              polygon: null,
+            };
+
       const res = await fetch('/api/service-tickets/territories', {
         method: initial ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          ...(initial ? { id: initial.id } : { code: code || name }),
-          name,
-          city: city || null,
-          centerLat: centerLat === '' ? null : Number(centerLat),
-          centerLng: centerLng === '' ? null : Number(centerLng),
-          radiusKm: radiusKm === '' ? null : Number(radiusKm),
-        }),
+        body: JSON.stringify(payload),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -1485,7 +1547,7 @@ function TerritoryEditorModal({
         return;
       }
       const saved: FsmTerritory | undefined = d?.territory;
-      onSaved(initial ? `Updated territory "${name}".` : `Created territory "${name}".`, saved);
+      onSaved(initial ? `Updated zone "${name}".` : `Created zone "${name}".`, saved);
     } finally {
       setSaving(false);
     }
@@ -1501,10 +1563,12 @@ function TerritoryEditorModal({
           <div>
             <h3 className="text-base font-bold text-[var(--text-main)] flex items-center gap-2">
               <MapPin className="w-4 h-4 text-violet-500" />
-              {initial ? `Edit Territory · ${initial.name}` : 'Plot Service Territory on Google Maps'}
+              {initial ? `Edit Zone · ${initial.name}` : 'Plot Service Zone on Google Maps'}
             </h3>
             <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-              Search an area or click Google Maps to pin the center, then drag the circle edge to adjust the service radius.
+              {shape === 'CIRCLE'
+                ? 'Search an area or click Google Maps to pin the center, then drag the circle edge to adjust the coverage radius.'
+                : 'Search an area, then click corners on Google Maps (min. 3 points) to draw a custom Polygon zone boundary.'}
             </p>
           </div>
           <button type="button" onClick={onClose} className="p-1 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-main)]">
@@ -1512,16 +1576,66 @@ function TerritoryEditorModal({
           </button>
         </div>
 
+        {/* Zone Shape Selector (Circle vs Polygon) */}
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setShape('CIRCLE');
+              setErr(null);
+            }}
+            className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-left transition-all ${
+              shape === 'CIRCLE'
+                ? 'border-violet-600 bg-violet-600/10 ring-1 ring-violet-500/30'
+                : 'border-[var(--border-subtle)] bg-[var(--bg-main)] hover:bg-[var(--bg-surface-hover)]'
+            }`}
+          >
+            <CircleIcon
+              className={`w-4 h-4 shrink-0 ${
+                shape === 'CIRCLE' ? 'text-violet-600 dark:text-violet-300' : 'text-[var(--text-muted)]'
+              }`}
+            />
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-[var(--text-main)]">Circle Zone</div>
+              <div className="text-[10px] text-[var(--text-muted)] truncate">Center Lat/Lng + Radius (km)</div>
+            </div>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setShape('POLYGON');
+              setErr(null);
+            }}
+            className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-left transition-all ${
+              shape === 'POLYGON'
+                ? 'border-violet-600 bg-violet-600/10 ring-1 ring-violet-500/30'
+                : 'border-[var(--border-subtle)] bg-[var(--bg-main)] hover:bg-[var(--bg-surface-hover)]'
+            }`}
+          >
+            <Hexagon
+              className={`w-4 h-4 shrink-0 ${
+                shape === 'POLYGON' ? 'text-violet-600 dark:text-violet-300' : 'text-[var(--text-muted)]'
+              }`}
+            />
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-[var(--text-main)]">Polygon Zone</div>
+              <div className="text-[10px] text-[var(--text-muted)] truncate">Custom multi-point map boundary</div>
+            </div>
+          </button>
+        </div>
+
         {err && <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">{err}</div>}
 
-        {/* Interactive Google Maps Territory Plotter */}
+        {/* Interactive Google Maps Zone Plotter */}
         <TerritoryPlotterMap
+          shape={shape}
           centerLat={parsedLat !== null && Number.isFinite(parsedLat) ? parsedLat : null}
           centerLng={parsedLng !== null && Number.isFinite(parsedLng) ? parsedLng : null}
           radiusKm={parsedRadiusKm}
+          polygon={polygon}
           existingTerritories={existingTerritories}
           editingTerritoryId={initial?.id ?? null}
-          onChange={(upd) => {
+          onCircleChange={(upd) => {
             setCenterLat(String(upd.centerLat));
             setCenterLng(String(upd.centerLng));
             setRadiusKm(String(upd.radiusKm));
@@ -1532,66 +1646,163 @@ function TerritoryEditorModal({
               setName((prev) => (prev.trim() === '' ? upd.suggestedName ?? '' : prev));
             }
           }}
+          onPolygonChange={(pts, meta) => {
+            setPolygon(pts);
+            if (meta?.city) {
+              setCity(meta.city);
+            }
+            if (meta?.suggestedName) {
+              setName((prev) => (prev.trim() === '' ? meta.suggestedName ?? '' : prev));
+            }
+          }}
         />
 
-        {/* Metadata & synchronized numeric fields */}
+        {/* Metadata & shape-specific form fields */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs pt-1 border-t border-[var(--border-subtle)]">
           <label className="space-y-1">
-            <span className="font-semibold uppercase text-[var(--text-muted)]">Territory Name *</span>
+            <span className="font-semibold uppercase text-[var(--text-muted)]">Zone Name *</span>
             <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Dubai Marina"
               className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-sm text-[var(--text-main)]" />
           </label>
           <label className="space-y-1">
-            <span className="font-semibold uppercase text-[var(--text-muted)]">Code</span>
+            <span className="font-semibold uppercase text-[var(--text-muted)]">Zone Code</span>
             <input value={code} onChange={(e) => setCode(e.target.value)} disabled={!!initial} placeholder="Auto (e.g. DXB_MARINA)"
               className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-sm font-mono uppercase text-[var(--text-main)] disabled:opacity-60" />
           </label>
-          <label className="space-y-1">
+          <label className={`space-y-1 ${shape === 'POLYGON' ? 'md:col-span-2' : ''}`}>
             <span className="font-semibold uppercase text-[var(--text-muted)]">City / Emirate</span>
             <input value={city} onChange={(e) => setCity(e.target.value)} placeholder="Auto-filled from map (e.g. Dubai)"
               className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-sm text-[var(--text-main)]" />
           </label>
-          <div className="space-y-1">
-            <label className="block space-y-1">
-              <span className="font-semibold uppercase text-[var(--text-muted)]">Coverage Radius (km)</span>
-              <input type="number" min={0.5} max={250} step="0.5" value={radiusKm} onChange={(e) => setRadiusKm(e.target.value)} placeholder="15"
-                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-sm text-[var(--text-main)]" />
-            </label>
-            <div className="flex items-center gap-1 flex-wrap pt-0.5">
-              {RADIUS_PRESET_KM.map((preset) => {
-                const active = Math.abs(parsedRadiusKm - preset) < 0.05;
-                return (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => setRadiusKm(String(preset))}
-                    className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border transition-colors ${
-                      active
-                        ? 'bg-violet-600 text-white border-violet-600'
-                        : 'bg-[var(--bg-main)] text-[var(--text-muted)] border-[var(--border-subtle)] hover:text-[var(--text-main)]'
+
+          {/* Circle-only fields */}
+          {shape === 'CIRCLE' && (
+            <>
+              <div className="space-y-1">
+                <label className="block space-y-1">
+                  <span className="font-semibold uppercase text-[var(--text-muted)]">Coverage Radius (km)</span>
+                  <input type="number" min={0.5} max={250} step="0.5" value={radiusKm} onChange={(e) => setRadiusKm(e.target.value)} placeholder="15"
+                    className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-sm text-[var(--text-main)]" />
+                </label>
+                <div className="flex items-center gap-1 flex-wrap pt-0.5">
+                  {RADIUS_PRESET_KM.map((preset) => {
+                    const active = Math.abs(parsedRadiusKm - preset) < 0.05;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setRadiusKm(String(preset))}
+                        className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border transition-colors ${
+                          active
+                            ? 'bg-violet-600 text-white border-violet-600'
+                            : 'bg-[var(--bg-main)] text-[var(--text-muted)] border-[var(--border-subtle)] hover:text-[var(--text-main)]'
+                        }`}
+                      >
+                        {preset} km
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <label className="space-y-1">
+                <span className="font-semibold uppercase text-[var(--text-muted)]">Center Latitude</span>
+                <input type="number" step="0.00001" value={centerLat} onChange={(e) => setCenterLat(e.target.value)} placeholder="Click map or enter (e.g. 25.0805)"
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-sm font-mono text-[var(--text-main)]" />
+              </label>
+              <label className="space-y-1">
+                <span className="font-semibold uppercase text-[var(--text-muted)]">Center Longitude</span>
+                <input type="number" step="0.00001" value={centerLng} onChange={(e) => setCenterLng(e.target.value)} placeholder="Click map or enter (e.g. 55.1403)"
+                  className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-sm font-mono text-[var(--text-main)]" />
+              </label>
+            </>
+          )}
+
+          {/* Polygon-only fields */}
+          {shape === 'POLYGON' && (
+            <div className="md:col-span-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-main)] p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="font-semibold uppercase text-[var(--text-muted)]">Polygon Boundary</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
+                      polygon.length >= 3
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                        : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
                     }`}
                   >
-                    {preset} km
+                    {polygon.length} {polygon.length === 1 ? 'vertex' : 'vertices'}
+                    {polygon.length < 3 ? ' (min. 3)' : ''}
+                  </span>
+                  {polygon.length >= 3 && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-violet-500/10 text-violet-700 dark:text-violet-300 border border-violet-500/25">
+                      Area ~{polyAreaKm2} km²
+                    </span>
+                  )}
+                  {polyCentroid && (
+                    <span className="font-mono text-[10px] text-[var(--text-faint)]">
+                      Centroid: {polyCentroid.lat.toFixed(4)}, {polyCentroid.lng.toFixed(4)}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={polygon.length === 0}
+                    onClick={() => setPolygon((prev) => prev.slice(0, -1))}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] text-[11px] font-semibold text-[var(--text-main)] disabled:opacity-40"
+                  >
+                    <Undo2 className="w-3 h-3" /> Undo Point
                   </button>
-                );
-              })}
+                  <button
+                    type="button"
+                    disabled={polygon.length === 0}
+                    onClick={() => setPolygon([])}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300 text-[11px] font-semibold disabled:opacity-40"
+                  >
+                    <Trash2 className="w-3 h-3" /> Clear
+                  </button>
+                </div>
+              </div>
+
+              {polygon.length === 0 ? (
+                <p className="text-[11px] text-[var(--text-faint)]">
+                  Click corners on the Google Map above to plot your Polygon zone boundary (at least 3 points).
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-1.5 max-h-28 overflow-y-auto pr-1">
+                  {polygon.map((pt, idx) => (
+                    <div
+                      key={`${idx}-${pt.lat}-${pt.lng}`}
+                      className="flex items-center justify-between gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1 text-[11px] font-mono"
+                    >
+                      <span className="text-[var(--text-muted)] truncate">
+                        <strong className="text-violet-600 dark:text-violet-300">P{idx + 1}</strong>{' '}
+                        {pt.lat.toFixed(4)}, {pt.lng.toFixed(4)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setPolygon((prev) => prev.filter((_, i) => i !== idx))}
+                        aria-label={`Remove point ${idx + 1}`}
+                        className="text-[var(--text-faint)] hover:text-rose-500 shrink-0"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
-          </div>
-          <label className="space-y-1">
-            <span className="font-semibold uppercase text-[var(--text-muted)]">Center Latitude</span>
-            <input type="number" step="0.00001" value={centerLat} onChange={(e) => setCenterLat(e.target.value)} placeholder="Click map or enter (e.g. 25.0805)"
-              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-sm font-mono text-[var(--text-main)]" />
-          </label>
-          <label className="space-y-1">
-            <span className="font-semibold uppercase text-[var(--text-muted)]">Center Longitude</span>
-            <input type="number" step="0.00001" value={centerLng} onChange={(e) => setCenterLng(e.target.value)} placeholder="Click map or enter (e.g. 55.1403)"
-              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-sm font-mono text-[var(--text-main)]" />
-          </label>
+          )}
         </div>
+
         <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
           <button type="button" onClick={onClose} className="px-3 py-2 rounded-xl text-xs font-semibold text-[var(--text-muted)]">Cancel</button>
-          <button type="submit" disabled={saving} className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold disabled:opacity-50">
-            <Save className="w-3.5 h-3.5" /> {saving ? 'Saving…' : 'Save Territory'}
+          <button
+            type="submit"
+            disabled={saving || (shape === 'POLYGON' && polygon.length < 3)}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold disabled:opacity-50"
+          >
+            <Save className="w-3.5 h-3.5" /> {saving ? 'Saving…' : 'Save Zone'}
           </button>
         </div>
       </form>
@@ -1666,7 +1877,7 @@ function RbacPanel({
     <div className="space-y-4">
       {/* Grant form */}
       <form onSubmit={(e) => void grant(e)} className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4 space-y-3">
-        <h3 className="text-sm font-bold text-[var(--text-main)]">Grant Granular FSM Role &amp; Territory/Team Scope</h3>
+        <h3 className="text-sm font-bold text-[var(--text-main)]">Grant Granular FSM Role &amp; Zone/Team Scope</h3>
         <div className="grid grid-cols-1 md:grid-cols-4 gap-2.5 text-xs">
           {tenantUsers.length > 0 ? (
             <label className="space-y-1">
@@ -1698,10 +1909,10 @@ function RbacPanel({
             </select>
           </label>
           <label className="space-y-1">
-            <span className="font-semibold uppercase text-[var(--text-muted)]">Territory Scope</span>
+            <span className="font-semibold uppercase text-[var(--text-muted)]">Zone Scope</span>
             <select value={territoryId} onChange={(e) => setTerritoryId(e.target.value)}
               className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] px-2.5 py-2 text-xs text-[var(--text-main)]">
-              <option value="">All territories</option>
+              <option value="">All zones</option>
               {territories.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
           </label>
@@ -1744,7 +1955,7 @@ function RbacPanel({
                     </span>
                   </div>
                   <p className="text-[11px] text-[var(--text-muted)]">
-                    Territory: <strong>{s.territoryName ?? 'All territories'}</strong> · Team: <strong>{s.teamName ?? 'All teams'}</strong>
+                    Zone: <strong>{s.territoryName ?? 'All zones'}</strong> · Team: <strong>{s.teamName ?? 'All teams'}</strong>
                   </p>
                 </div>
                 <button

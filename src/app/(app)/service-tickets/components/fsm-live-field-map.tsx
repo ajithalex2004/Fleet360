@@ -21,6 +21,7 @@ import {
   type GMapsInfoWindow,
   type GMapsMap,
   type GMapsMarker,
+  type GMapsPolygon,
   type GMapsPolyline,
   type GoogleCtors,
 } from '@/lib/google-maps-loader';
@@ -85,7 +86,7 @@ export function FsmLiveFieldMap({
   const ctorsRef = useRef<GoogleCtors | null>(null);
   const infoWindowRef = useRef<GMapsInfoWindow | null>(null);
   const markersRef = useRef<GMapsMarker[]>([]);
-  const circlesRef = useRef<GMapsCircle[]>([]);
+  const circlesRef = useRef<Array<GMapsCircle | GMapsPolygon>>([]);
   const polylinesRef = useRef<GMapsPolyline[]>([]);
 
   const [googleReady, setGoogleReady] = useState(false);
@@ -195,25 +196,46 @@ export function FsmLiveFieldMap({
     const bounds = new ctors.LatLngBounds();
     let pointCount = 0;
 
-    // 1. Service territories (radius circles)
+    // 1. Service zones (Circle or Polygon)
     for (const tp of territoryPins) {
-      const circle = new ctors.Circle({
-        map,
-        center: { lat: tp.lat, lng: tp.lng },
-        radius: tp.radiusKm * 1000,
-        fillColor: '#8b5cf6',
-        fillOpacity: 0.09,
-        strokeColor: '#8b5cf6',
-        strokeOpacity: 0.45,
-        strokeWeight: 1.5,
-        clickable: true,
-      });
-      circle.addListener('click', () => {
-        setFocused({ kind: 'territory', territory: tp.territory });
-      });
-      circlesRef.current.push(circle);
-      bounds.extend({ lat: tp.lat, lng: tp.lng });
-      pointCount++;
+      if (Array.isArray(tp.territory.polygon) && tp.territory.polygon.length >= 3) {
+        const poly = new ctors.Polygon({
+          map,
+          paths: tp.territory.polygon,
+          fillColor: '#8b5cf6',
+          fillOpacity: 0.1,
+          strokeColor: '#8b5cf6',
+          strokeOpacity: 0.55,
+          strokeWeight: 1.5,
+          clickable: true,
+        });
+        poly.addListener('click', () => {
+          setFocused({ kind: 'territory', territory: tp.territory });
+        });
+        circlesRef.current.push(poly);
+        tp.territory.polygon.forEach((pt) => {
+          bounds.extend(pt);
+          pointCount++;
+        });
+      } else {
+        const circle = new ctors.Circle({
+          map,
+          center: { lat: tp.lat, lng: tp.lng },
+          radius: tp.radiusKm * 1000,
+          fillColor: '#8b5cf6',
+          fillOpacity: 0.09,
+          strokeColor: '#8b5cf6',
+          strokeOpacity: 0.45,
+          strokeWeight: 1.5,
+          clickable: true,
+        });
+        circle.addListener('click', () => {
+          setFocused({ kind: 'territory', territory: tp.territory });
+        });
+        circlesRef.current.push(circle);
+        bounds.extend({ lat: tp.lat, lng: tp.lng });
+        pointCount++;
+      }
     }
 
     // 2. Unscheduled work order sites
@@ -557,7 +579,7 @@ export function FsmLiveFieldMap({
 
             {!projection.hasPoints && (
               <text x="300" y="190" textAnchor="middle" className="fill-slate-500 dark:fill-slate-400 text-[12px]">
-                Add territory coordinates, technician home bases, or send a live GPS ping to plot pins here.
+                Add zone boundaries, technician home bases, or send a live GPS ping to plot pins here.
               </text>
             )}
           </svg>
@@ -648,8 +670,11 @@ export function FsmLiveFieldMap({
                   </button>
                 </div>
                 <div className="text-[11px] text-[var(--text-muted)]">
-                  {focused.territory.city || 'Zone'} · {focused.territory.radiusKm ?? 10} km radius ·{' '}
-                  {focused.territory.technicianCount} technicians · {focused.territory.teamCount} teams
+                  {focused.territory.city || 'Zone'} ·{' '}
+                  {Array.isArray(focused.territory.polygon) && focused.territory.polygon.length >= 3
+                    ? `Polygon (${focused.territory.polygon.length} pts)`
+                    : `${focused.territory.radiusKm ?? 10} km radius`}{' '}
+                  · {focused.territory.technicianCount} technicians · {focused.territory.teamCount} teams
                 </div>
               </>
             )}
