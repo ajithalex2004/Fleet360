@@ -1105,6 +1105,22 @@ export const arabicLabels: Record<string, string> = {
   'Download CSV':           'تحميل CSV',
   'Export CSV':             'تصدير CSV',
   'Export PDF':             'تصدير PDF',
+  // ── Module names shown in the shared top bar (src/lib/nav/module-chrome.ts) ──
+  'Assets & Inventory':     'الأصول والمخزون',
+  'Booking Portal':         'بوابة الحجز',
+  'Customer Management':    'إدارة العملاء',
+  'Dispatch Control':       'التحكم في الإرسال',
+  'Driver Feedback':        'ملاحظات السائقين',
+  'Driver Management':      'إدارة السائقين',
+  'Finance & Billing':      'المالية والفوترة',
+  'Outsourcing Partners':   'شركاء الإسناد الخارجي',
+  'Rent-a-Car':             'تأجير السيارات',
+  'Reports & Analytics':    'التقارير والتحليلات',
+  'Vendors':                'الموردون',
+  'Incident & Ambulance':   'الحوادث والإسعاف',
+  'Compliance & Regulatory':'الامتثال والتنظيم',
+  'Open menu':              'فتح القائمة',
+  'Close menu':             'إغلاق القائمة',
 };
 
 // Normalized lowercase map for case-insensitive lookup

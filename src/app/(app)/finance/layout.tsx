@@ -3,7 +3,6 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import PlatformHomeBar from '@/components/PlatformHomeBar';
 import ModuleGuard from '@/components/ModuleGuard';
 
 const FINANCE_TABS = [
@@ -50,7 +49,6 @@ export default function FinanceLayout({ children }: { children: React.ReactNode 
   return (
     <ModuleGuard moduleId="finance" moduleName="Finance & Billing" moduleIcon="💰">
       <div className="flex h-full flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-main)]">
-        <PlatformHomeBar moduleName="Finance & Billing" moduleIcon="FN" accentColor="from-green-500 to-emerald-600" />
         <nav className="flex items-center gap-1 overflow-x-auto border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 px-4 py-1.5 flex-shrink-0">
           {FINANCE_TABS.map(tab => (
             <Link
