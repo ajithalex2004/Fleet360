@@ -823,6 +823,12 @@ export default function ServiceTicketsHome() {
               : `${assignModal.tickets.length} requests`
             : ''
         }
+        ticketId={assignModal?.tickets.length === 1 ? assignModal.tickets[0].id : null}
+        ticketTitle={assignModal?.tickets.length === 1 ? assignModal.tickets[0].title : null}
+        ticketType={assignModal?.tickets.length === 1 ? assignModal.tickets[0].ticketType : null}
+        ticketDescription={assignModal?.tickets.length === 1 ? assignModal.tickets[0].description : null}
+        priority={assignModal?.tickets.length === 1 ? assignModal.tickets[0].priority : null}
+        territoryId={assignModal?.tickets.length === 1 ? assignModal.tickets[0].territoryId : null}
         department={assignModal?.tickets.length === 1 ? assignModal.tickets[0].assignedDepartment : null}
         currentAssignee={assignModal?.tickets.length === 1 ? assignModal.tickets[0].assignedTo : null}
         onClose={() => setAssignModal(null)}
