@@ -363,10 +363,10 @@ export default function UserSwitcher() {
             title={tLabel('Super Admin: Switch Tenant to view Tenant Pages')}
           >
             <Building2 className={`w-3.5 h-3.5 flex-shrink-0 ${impersonatedBy ? 'text-amber-400' : 'text-blue-400'}`} />
-            <span className="truncate max-w-[140px]">
+            <span className="truncate max-w-[56px] sm:max-w-[90px] xl:max-w-[140px]">
               {tenant?.name ?? tLabel('Select Tenant')}
             </span>
-            <span className="hidden md:inline text-[10px] px-1.5 py-0.2 rounded bg-blue-500/20 text-blue-400 border border-blue-500/30 font-bold uppercase tracking-wider">
+            <span className="hidden xl:inline text-[10px] px-1.5 py-0.2 rounded bg-blue-500/20 text-blue-400 border border-blue-500/30 font-bold uppercase tracking-wider">
               {tLabel('Switch Tenant')}
             </span>
             <ChevronDown className={`w-3.5 h-3.5 opacity-70 transition-transform ${tenantMenuOpen ? 'rotate-180' : ''}`} />
@@ -414,7 +414,7 @@ export default function UserSwitcher() {
           </div>
 
           {/* User details with refined typography hierarchy */}
-          <div className="text-left rtl:text-right hidden sm:flex flex-col min-w-0 pr-0.5">
+          <div className="text-left rtl:text-right hidden xl:flex flex-col min-w-0 pr-0.5">
             <div className="text-[var(--text-main)] text-xs font-semibold leading-tight truncate max-w-[130px] group-hover:text-blue-500 dark:group-hover:text-blue-400 transition-colors">
               {displayName}
             </div>

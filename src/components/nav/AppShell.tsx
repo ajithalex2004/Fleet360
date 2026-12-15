@@ -9,10 +9,17 @@
  *   │         │  Page content (children)      │
  *   └─────────────────────────────────────────┘
  *
- * Module layouts that want this shell just wrap their children with
- * <AppShell>{children}</AppShell>. They keep ownership of any top bar
- * (PlatformHomeBar etc.) and ModuleGuard above this — AppShell only owns
- * the navigation layer.
+ * AppShell also owns the top bar (PlatformHomeBar: Back, FLEET360, module
+ * breadcrumb, notifications, theme, language, tenant switcher). It is
+ * mounted here ONCE so every module page gets it; the module name/icon come
+ * from the URL via resolveModuleChrome(). Module layouts must NOT render
+ * their own PlatformHomeBar, or the page shows two bars.
+ *
+ * Scrolling: the shell is pinned to the viewport height (h-dvh) and the
+ * page area below the bar is the scroll container. <body> is a plain block,
+ * so without a fixed height here every `h-full` below collapsed to content
+ * height, the whole document scrolled, and the top bar and sidebar scrolled
+ * out of view on any long page.
  *
  * Performance:
  *  - Listens for `fleet360:prefetch` custom events dispatched by the
@@ -25,12 +32,16 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
+import PlatformHomeBar from '@/components/PlatformHomeBar';
+import { resolveModuleChrome } from '@/lib/nav/module-chrome';
 import Sidebar from './Sidebar';
 import WorkspaceTabs from './WorkspaceTabs';
 
 export default function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
+  const pathname = usePathname();
+  const chrome = resolveModuleChrome(pathname);
   const [toast, setToast] = useState<string | null>(null);
   const showToast = useCallback((msg: string) => setToast(msg), []);
 
@@ -53,11 +64,12 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   }, [router]);
 
   return (
-    <div className="flex flex-1 overflow-hidden">
+    <div className="flex h-dvh w-full overflow-hidden">
       <Sidebar onTabsFull={showToast} />
-      <div className="flex flex-1 flex-col overflow-hidden">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <PlatformHomeBar {...chrome} />
         <WorkspaceTabs onTabsFull={showToast} />
-        <div className="relative flex-1 min-h-0 overflow-hidden bg-[var(--bg-canvas)]">
+        <div className="relative flex-1 min-h-0 overflow-y-auto bg-[var(--bg-canvas)]">
           {children}
           {toast && (
             <div className="pointer-events-none absolute left-1/2 bottom-6 z-50 -translate-x-1/2">
