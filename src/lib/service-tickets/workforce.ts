@@ -268,13 +268,219 @@ export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: numb
   return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+export interface TechnicianScoreBreakdown {
+  availability: number;
+  skills: number;
+  territoryDept: number;
+  proximity: number;
+  workloadAdjustment: number;
+}
+
 export interface TechnicianMatchRecommendation {
   technicianId: string;
   score: number; // 0..100
   eligible: boolean;
   distanceKm: number | null;
+  todayJobCount?: number;
+  maxDailyJobs?: number;
+  utilizationPct?: number;
+  breakdown?: TechnicianScoreBreakdown;
   badges: string[];
   warnings: string[];
+}
+
+export interface InferredSkillMatch {
+  code: string;
+  name: string;
+  matchedKeyword: string;
+}
+
+const SKILL_INFERENCE_RULES: ReadonlyArray<{
+  code: string;
+  name: string;
+  patterns: readonly RegExp[];
+  ticketTypes?: readonly string[];
+}> = [
+  {
+    code: 'HVAC',
+    name: 'HVAC / Chiller Systems',
+    patterns: [/\bhvac\b/i, /\bchiller/i, /\bahu\b/i, /\bfcu\b/i, /\bair[\s-]*cond/i, /\ba\/c\b/i, /\bac\s+(unit|leak|not\s+cool|repair|maint|service|filter|compressor)/i, /\bthermostat/i, /\bcooling\b/i, /\bduct/i, /\brefrigerant/i, /\bventilation\b/i],
+  },
+  {
+    code: 'ELECTRICAL_LV',
+    name: 'Electrical (Low Voltage)',
+    patterns: [/\belectric/i, /\bpower\s+(outage|trip|fail|supply)/i, /\bbreaker\b/i, /\bmcb\b/i, /\bdb\s+panel/i, /\bdistribution\s+board/i, /\bwiring\b/i, /\bsocket/i, /\bswitchgear/i, /\blighting\b/i, /\blight\s+(out|flicker|bulb|fixture)/i, /\bups\b/i, /\bgenerator\b/i, /\bvoltage\b/i],
+  },
+  {
+    code: 'PLUMBING',
+    name: 'Plumbing & Water Systems',
+    patterns: [/\bplumb/i, /\bwater\s+(leak|pump|heater|pipe|line|pressure|tank)/i, /\bpipe\s*(burst|leak)/i, /\bdrain/i, /\bblock(ed|age)\s+(sink|toilet|drain)/i, /\bsanitary\b/i, /\btoilet\b/i, /\bfaucet\b/i, /\btap\s+leak/i, /\bsewage\b/i, /\bvalve\b/i],
+  },
+  {
+    code: 'FIRE_SAFETY',
+    name: 'Fire Alarm & Life Safety',
+    patterns: [/\bfire\s*(alarm|pump|panel|extinguisher|sprinkler|safety|door|fighting)/i, /\bsmoke\s+detector/i, /\bheat\s+detector/i, /\bsprinkler/i, /\bcivil\s+defen/i, /\blife\s+safety/i, /\bemergency\s+exit/i],
+  },
+  {
+    code: 'LIFT_MECH',
+    name: 'Lift & Escalator Mechanical',
+    patterns: [/\blift\b/i, /\belevator/i, /\bescalator/i, /\bhoistway/i, /\bdumbwaiter/i],
+  },
+  {
+    code: 'BUILDING_FABRIC',
+    name: 'Building Fabric / Civil',
+    patterns: [/\bcivil\b/i, /\bcarpentr/i, /\bmasonry\b/i, /\bgypsum\b/i, /\bceiling\b/i, /\bdoor\s*(lock|hinge|closer|repair|jam|glass)/i, /\bwindow\b/i, /\btile/i, /\bpaint(ing)?\b/i, /\bfabric\b/i, /\bwall\s+crack/i, /\bflooring\b/i, /\bhandyman\b/i],
+  },
+  {
+    code: 'CLEANING_OPS',
+    name: 'Soft Services / Cleaning',
+    patterns: [/\bclean(ing|er)?\b/i, /\bjanitor/i, /\bhousekeep/i, /\bsanitiz/i, /\bdisinfect/i, /\bdeep\s+clean/i, /\bwaste\s+remov/i, /\bwash(ing)?\b/i],
+    ticketTypes: ['CLEANING'],
+  },
+  {
+    code: 'PEST_CONTROL',
+    name: 'Pest Control Certified',
+    patterns: [/\bpest\b/i, /\brodent/i, /\bcockroach/i, /\bfumigat/i, /\binsect/i, /\btermite/i, /\bant\s+infest/i, /\bmosquito/i],
+  },
+  {
+    code: 'SECURITY_CCTV',
+    name: 'CCTV & Access Control',
+    patterns: [/\bcctv\b/i, /\bcamera\b/i, /\baccess\s+control/i, /\bbiometric/i, /\bintercom\b/i, /\bboom\s+barrier/i, /\bgate\s+barrier/i, /\bcard\s+reader/i, /\bturnstile\b/i, /\bsecurity\s+system/i],
+  },
+  {
+    code: 'AUTO_MECH',
+    name: 'Fleet / Automotive Mechanic',
+    patterns: [/\bmechanic\b/i, /\bengine\b/i, /\bbrake/i, /\btransmission\b/i, /\bgearbox\b/i, /\boil\s+change/i, /\bbattery\s+replace/i, /\btyre\b|\btire\b/i, /\bvehicle\s+repair/i, /\bworkshop\b/i],
+    ticketTypes: ['MAINTENANCE'],
+  },
+  {
+    code: 'RECOVERY_TOW',
+    name: 'Roadside Recovery & Towing',
+    patterns: [/\btow(ing)?\b/i, /\bflatbed\b/i, /\broadside\b/i, /\brecovery\b/i, /\bbreakdown\b/i, /\bjump[\s-]*start/i],
+    ticketTypes: ['TOWING'],
+  },
+  {
+    code: 'WORKING_AT_HEIGHT',
+    name: 'Working at Heights',
+    patterns: [/\bfacade\b/i, /\brope\s+access/i, /\bscaffold/i, /\bhigh[\s-]*level\b/i, /\brooftop\b/i, /\bworking\s+at\s+height/i, /\bcradle\b/i],
+  },
+];
+
+/**
+ * Automatically infer canonical FSM trade skill codes from a service request's
+ * type, category, title, and description (deterministic, zero-latency).
+ */
+export function inferRequiredSkillsForRequest(input: {
+  ticketType?: string | null;
+  categoryName?: string | null;
+  serviceTypeName?: string | null;
+  title?: string | null;
+  description?: string | null;
+}): InferredSkillMatch[] {
+  const typeUpper = (input.ticketType ?? '').trim().toUpperCase();
+  const haystack = [
+    input.serviceTypeName ?? '',
+    input.categoryName ?? '',
+    input.ticketType ?? '',
+    input.title ?? '',
+    input.description ?? '',
+  ]
+    .join(' ')
+    .trim();
+
+  const matches: InferredSkillMatch[] = [];
+  const seen = new Set<string>();
+
+  for (const rule of SKILL_INFERENCE_RULES) {
+    if (seen.has(rule.code)) continue;
+    let matchedKeyword: string | null = null;
+
+    if (haystack) {
+      for (const re of rule.patterns) {
+        const hit = haystack.match(re);
+        if (hit && hit[0]) {
+          matchedKeyword = hit[0].trim();
+          break;
+        }
+      }
+    }
+
+    // Only fall back to ticketType mapping if no stronger explicit text match was found
+    if (!matchedKeyword && rule.ticketTypes?.includes(typeUpper)) {
+      // Avoid mapping generic MAINTENANCE FM tickets to AUTO_MECH if an FM trade matched
+      if (rule.code === 'AUTO_MECH' && matches.length > 0) {
+        continue;
+      }
+      matchedKeyword = typeUpper;
+    }
+
+    if (matchedKeyword) {
+      seen.add(rule.code);
+      matches.push({
+        code: rule.code,
+        name: rule.name,
+        matchedKeyword,
+      });
+    }
+  }
+
+  // If FM trades matched AND AUTO_MECH only matched via generic ticketType='MAINTENANCE', drop AUTO_MECH
+  if (matches.length > 1) {
+    const autoIdx = matches.findIndex((m) => m.code === 'AUTO_MECH' && m.matchedKeyword === 'MAINTENANCE');
+    if (autoIdx >= 0) {
+      matches.splice(autoIdx, 1);
+    }
+  }
+
+  return matches.slice(0, 4);
+}
+
+export interface MatchedTerritoryResult {
+  territory: FsmTerritory;
+  distanceKm: number;
+  withinRadius: boolean;
+}
+
+/**
+ * Automatically match a customer site's GPS pin `(siteLat, siteLng)` to the
+ * best active service territory plotted on Google Maps (center + radiusKm).
+ * Prefers the closest enclosing territory (`distanceKm <= radiusKm`), falling
+ * back to the nearest territory within 50 km if outside all circles.
+ */
+export function matchTerritoryForSite(
+  siteLat: number | null | undefined,
+  siteLng: number | null | undefined,
+  territories: readonly FsmTerritory[],
+): MatchedTerritoryResult | null {
+  if (
+    typeof siteLat !== 'number' ||
+    typeof siteLng !== 'number' ||
+    !Number.isFinite(siteLat) ||
+    !Number.isFinite(siteLng)
+  ) {
+    return null;
+  }
+
+  let bestInside: MatchedTerritoryResult | null = null;
+  let bestNearby: MatchedTerritoryResult | null = null;
+
+  for (const tr of territories) {
+    if (!tr.isActive) continue;
+    if (typeof tr.centerLat !== 'number' || typeof tr.centerLng !== 'number') continue;
+    const dist = Math.round(haversineKm(siteLat, siteLng, tr.centerLat, tr.centerLng) * 10) / 10;
+    const radius = typeof tr.radiusKm === 'number' && tr.radiusKm > 0 ? tr.radiusKm : 15;
+    if (dist <= radius) {
+      if (!bestInside || dist < bestInside.distanceKm) {
+        bestInside = { territory: tr, distanceKm: dist, withinRadius: true };
+      }
+    } else if (dist <= 50) {
+      if (!bestNearby || dist < bestNearby.distanceKm) {
+        bestNearby = { territory: tr, distanceKm: dist, withinRadius: false };
+      }
+    }
+  }
+
+  return bestInside ?? bestNearby;
 }
 
 /**
@@ -284,6 +490,7 @@ export interface TechnicianMatchRecommendation {
  *   - Skill & Proficiency match (35 pts)
  *   - Department & Territory match (20 pts)
  *   - Proximity / Distance to site (20 pts)
+ *   - Daily Workload Balancing adjustment (+4 light load / -6 heavy / -15 at capacity)
  */
 export function scoreTechnicianForAssignment(input: {
   tech: FsmTechnician;
@@ -293,24 +500,29 @@ export function scoreTechnicianForAssignment(input: {
   siteLat?: number | null;
   siteLng?: number | null;
   shifts?: readonly Pick<FsmTechnicianShift, 'entryType' | 'startsAt' | 'endsAt'>[];
+  todayJobCount?: number;
   now?: Date;
 }): TechnicianMatchRecommendation {
   const now = input.now ?? new Date();
   const badges: string[] = [];
   const warnings: string[] = [];
-  let score = 0;
+  let availabilityPts = 0;
+  let skillsPts = 0;
+  let territoryDeptPts = 0;
+  let proximityPts = 0;
+  let workloadAdj = 0;
 
   const avail = isTechnicianAvailableAt(input.tech, input.shifts ?? [], now);
   if (!avail.available) {
     warnings.push(avail.reason ?? 'Unavailable');
   } else if (input.tech.availabilityStatus === 'AVAILABLE') {
-    score += 25;
+    availabilityPts = 25;
     badges.push('Available now');
   } else if (input.tech.availabilityStatus === 'ON_JOB' || input.tech.availabilityStatus === 'EN_ROUTE') {
-    score += 14;
+    availabilityPts = 14;
     badges.push(input.tech.availabilityStatus === 'EN_ROUTE' ? 'En route' : 'Currently on job');
   } else {
-    score += 8;
+    availabilityPts = 8;
   }
 
   // Skills & certification checks
@@ -321,7 +533,7 @@ export function scoreTechnicianForAssignment(input: {
   }
 
   if (req.length === 0) {
-    score += input.tech.skills.length > 0 ? 25 : 15;
+    skillsPts = input.tech.skills.length > 0 ? 25 : 15;
   } else {
     let matched = 0;
     let profSum = 0;
@@ -338,7 +550,7 @@ export function scoreTechnicianForAssignment(input: {
       }
     }
     const ratio = matched / req.length;
-    score += Math.round(ratio * 27 + (matched > 0 ? Math.min(8, (profSum / matched) * 2) : 0));
+    skillsPts = Math.round(ratio * 27 + (matched > 0 ? Math.min(8, (profSum / matched) * 2) : 0));
     if (matched === req.length) badges.push('All required skills');
     else if (matched > 0) badges.push(`${matched}/${req.length} skills`);
     else warnings.push('Missing required skill');
@@ -346,17 +558,17 @@ export function scoreTechnicianForAssignment(input: {
 
   // Department & territory
   if (input.department && input.tech.primaryDepartment === input.department) {
-    score += 12;
+    territoryDeptPts += 12;
     badges.push('Matching dept');
   }
   if (input.territoryId) {
     const matchTerr = input.tech.territories.find((t) => t.territoryId === input.territoryId);
     if (matchTerr) {
-      score += matchTerr.isPrimary ? 8 : 5;
+      territoryDeptPts += matchTerr.isPrimary ? 8 : 5;
       badges.push(matchTerr.isPrimary ? 'Primary territory' : 'Secondary territory');
     }
   } else {
-    score += 6;
+    territoryDeptPts += 6;
   }
 
   // Distance
@@ -370,24 +582,108 @@ export function scoreTechnicianForAssignment(input: {
     typeof techLng === 'number'
   ) {
     distanceKm = Math.round(haversineKm(techLat, techLng, input.siteLat, input.siteLng) * 10) / 10;
-    if (distanceKm <= 5) score += 20;
-    else if (distanceKm <= 15) score += 15;
-    else if (distanceKm <= 35) score += 10;
-    else score += 4;
+    if (distanceKm <= 5) proximityPts = 20;
+    else if (distanceKm <= 15) proximityPts = 15;
+    else if (distanceKm <= 35) proximityPts = 10;
+    else proximityPts = 4;
     badges.push(`${distanceKm} km away`);
   } else {
-    score += 10;
+    proximityPts = 10;
   }
 
+  // Daily workload balancing (when live todayJobCount is provided)
+  const maxDailyJobs = Math.max(1, input.tech.maxDailyJobs || 8);
+  let utilizationPct: number | undefined;
+  if (typeof input.todayJobCount === 'number' && Number.isFinite(input.todayJobCount) && input.todayJobCount >= 0) {
+    const count = Math.floor(input.todayJobCount);
+    utilizationPct = Math.round((count / maxDailyJobs) * 100);
+    if (count >= maxDailyJobs) {
+      workloadAdj = -15;
+      warnings.push(`At daily capacity (${count}/${maxDailyJobs} jobs)`);
+    } else if (count / maxDailyJobs >= 0.75) {
+      workloadAdj = -6;
+      badges.push(`Heavy load (${count}/${maxDailyJobs})`);
+    } else if (count / maxDailyJobs <= 0.35) {
+      workloadAdj = 4;
+      badges.push(`${count}/${maxDailyJobs} jobs today`);
+    } else {
+      badges.push(`${count}/${maxDailyJobs} jobs today`);
+    }
+  }
+
+  const rawScore = availabilityPts + skillsPts + territoryDeptPts + proximityPts + workloadAdj;
   const eligible = avail.available && !warnings.some((w) => w.startsWith('Required cert expired'));
+
   return {
     technicianId: input.tech.id,
-    score: Math.max(0, Math.min(100, score)),
+    score: Math.max(0, Math.min(100, rawScore)),
     eligible,
     distanceKm,
+    todayJobCount: typeof input.todayJobCount === 'number' ? Math.floor(input.todayJobCount) : undefined,
+    maxDailyJobs,
+    utilizationPct,
+    breakdown: {
+      availability: availabilityPts,
+      skills: skillsPts,
+      territoryDept: territoryDeptPts,
+      proximity: proximityPts,
+      workloadAdjustment: workloadAdj,
+    },
     badges,
     warnings,
   };
+}
+
+/**
+ * Generates a crisp, human-readable 1-sentence dispatcher rationale explaining
+ * why a technician is the recommended assignment (used immediately & as fallback
+ * whenever Gemini AI is unavailable).
+ */
+export function buildDeterministicAssignmentRationale(
+  tech: FsmTechnician,
+  rec: TechnicianMatchRecommendation,
+  context?: {
+    siteName?: string | null;
+    territoryName?: string | null;
+    requiredSkillNames?: string[];
+  },
+): string {
+  const highlights: string[] = [];
+
+  if (tech.availabilityStatus === 'AVAILABLE') {
+    highlights.push('is available now');
+  } else {
+    highlights.push(`is currently ${tech.availabilityStatus.toLowerCase().replace('_', ' ')}`);
+  }
+
+  if (rec.distanceKm !== null) {
+    const where = context?.siteName ? ` from ${context.siteName}` : ' from the site';
+    highlights.push(`${rec.distanceKm} km${where}`);
+  }
+
+  if (rec.badges.includes('All required skills') && context?.requiredSkillNames?.length) {
+    highlights.push(`holds valid ${context.requiredSkillNames.join(' & ')} certification/skill`);
+  } else if (rec.badges.includes('All required skills')) {
+    highlights.push('matches all required trade skills');
+  } else if (tech.skills.length > 0) {
+    highlights.push(`trained in ${tech.skills.slice(0, 2).map((s) => s.skillName).join(', ')}`);
+  }
+
+  if (rec.badges.includes('Primary territory') && context?.territoryName) {
+    highlights.push(`covers ${context.territoryName} as Primary territory`);
+  } else if (rec.badges.includes('Secondary territory') && context?.territoryName) {
+    highlights.push(`covers ${context.territoryName}`);
+  }
+
+  if (typeof rec.todayJobCount === 'number' && typeof rec.maxDailyJobs === 'number') {
+    highlights.push(`has ${rec.todayJobCount}/${rec.maxDailyJobs} jobs today`);
+  }
+
+  const base = `${tech.fullName} (${rec.score}% match) ${highlights.join(', ')}.`;
+  if (rec.warnings.length > 0) {
+    return `${base} Note: ${rec.warnings.join('; ')}.`;
+  }
+  return base;
 }
 
 // ── Granular FSM RBAC Evaluator ──────────────────────────────────────────────

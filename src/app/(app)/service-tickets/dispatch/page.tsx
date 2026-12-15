@@ -34,9 +34,15 @@ import {
   Trash2,
   ExternalLink,
   Navigation,
+  Loader2,
 } from 'lucide-react';
 import { PageHeader, KpiCard, StatGrid } from '@/components/ui/page-theme';
-import { scoreTechnicianForAssignment } from '@/lib/service-tickets/workforce';
+import {
+  buildDeterministicAssignmentRationale,
+  inferRequiredSkillsForRequest,
+  matchTerritoryForSite,
+  scoreTechnicianForAssignment,
+} from '@/lib/service-tickets/workforce';
 import {
   TASK_CATEGORIES,
   canTransitionVisitStatus,
@@ -184,7 +190,7 @@ export default function FsmDispatchBoardPage() {
     };
   }, [board]);
 
-  // 1-click Smart Schedule: picks highest-scoring technician + earliest open slot
+  // 1-click Smart Schedule: picks highest-scoring technician (skills + GPS territory + distance + daily workload) + earliest open slot
   const handleSmartSchedule = (ticket: UnscheduledTicketCard) => {
     const techs = board?.technicians ?? [];
     let bestTechId: string | undefined;
@@ -192,16 +198,40 @@ export default function FsmDispatchBoardPage() {
     let bestEnd: string | undefined;
 
     if (techs.length > 0) {
+      const inferredSkills = inferRequiredSkillsForRequest({
+        ticketType: ticket.ticketType,
+        title: ticket.title,
+        description: ticket.description,
+      });
+      const requiredSkills = inferredSkills.map((s) => s.code);
+      const geoTerr = !ticket.territoryId
+        ? matchTerritoryForSite(ticket.siteLat, ticket.siteLng, board?.territories ?? [])
+        : null;
+      const resolvedTerritoryId = ticket.territoryId ?? geoTerr?.territory.id ?? null;
+
+      // Count non-cancelled visits scheduled for each technician on the board day
+      const jobSets = new Map<string, Set<string>>();
+      for (const v of board?.visits ?? []) {
+        if (v.status === 'CANCELLED') continue;
+        for (const c of v.crew) {
+          const set = jobSets.get(c.technicianId) ?? new Set<string>();
+          set.add(v.ticketId);
+          jobSets.set(c.technicianId, set);
+        }
+      }
+
       const ranked = techs
         .map((tech) => ({
           tech,
           rec: scoreTechnicianForAssignment({
             tech,
             department: ticket.assignedDepartment,
-            territoryId: ticket.territoryId,
+            territoryId: resolvedTerritoryId,
+            requiredSkills,
             siteLat: ticket.siteLat,
             siteLng: ticket.siteLng,
             shifts: tech.shifts,
+            todayJobCount: jobSets.get(tech.id)?.size ?? 0,
           }),
         }))
         .sort((a, b) => Number(b.rec.eligible) - Number(a.rec.eligible) || b.rec.score - a.rec.score);
@@ -890,24 +920,115 @@ function ScheduleVisitModal({
   };
 
   const selectedTicket = board.unscheduledTickets.find((t) => t.id === ticketId) ?? null;
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiAdvice, setAiAdvice] = useState<{
+    method: 'GEMINI' | 'SCORING_ENGINE';
+    rationale: string;
+    dispatchTip: string | null;
+  } | null>(null);
 
-  const rankedTechs = useMemo(
+  useEffect(() => {
+    setAiAdvice(null);
+  }, [ticketId]);
+
+  const inferredSkills = useMemo(
     () =>
-      board.technicians
-        .map((tech) => ({
-          tech,
-          rec: scoreTechnicianForAssignment({
-            tech,
-            department: selectedTicket?.assignedDepartment,
-            territoryId: selectedTicket?.territoryId,
-            siteLat: selectedTicket?.siteLat,
-            siteLng: selectedTicket?.siteLng,
-            shifts: tech.shifts,
-          }),
-        }))
-        .sort((a, b) => Number(b.rec.eligible) - Number(a.rec.eligible) || b.rec.score - a.rec.score),
-    [board.technicians, selectedTicket],
+      selectedTicket
+        ? inferRequiredSkillsForRequest({
+            ticketType: selectedTicket.ticketType,
+            title: selectedTicket.title,
+            description: selectedTicket.description,
+          })
+        : [],
+    [selectedTicket],
   );
+
+  const matchedTerritory = useMemo(() => {
+    if (!selectedTicket) return null;
+    if (selectedTicket.territoryId) {
+      const explicit = board.territories.find((t) => t.id === selectedTicket.territoryId);
+      if (explicit) return { id: explicit.id, name: explicit.name, source: 'EXPLICIT' as const };
+    }
+    const geo = matchTerritoryForSite(selectedTicket.siteLat, selectedTicket.siteLng, board.territories);
+    if (geo) return { id: geo.territory.id, name: geo.territory.name, source: 'GPS_MATCH' as const };
+    return null;
+  }, [selectedTicket, board.territories]);
+
+  const todayJobsByTech = useMemo(() => {
+    const sets = new Map<string, Set<string>>();
+    for (const v of board.visits) {
+      if (v.status === 'CANCELLED') continue;
+      for (const c of v.crew) {
+        const set = sets.get(c.technicianId) ?? new Set<string>();
+        set.add(v.ticketId);
+        sets.set(c.technicianId, set);
+      }
+    }
+    const counts = new Map<string, number>();
+    sets.forEach((s, id) => counts.set(id, s.size));
+    return counts;
+  }, [board.visits]);
+
+  const rankedTechs = useMemo(() => {
+    const reqCodes = inferredSkills.map((s) => s.code);
+    return board.technicians
+      .map((tech) => ({
+        tech,
+        rec: scoreTechnicianForAssignment({
+          tech,
+          department: selectedTicket?.assignedDepartment,
+          territoryId: matchedTerritory?.id ?? selectedTicket?.territoryId,
+          requiredSkills: reqCodes,
+          siteLat: selectedTicket?.siteLat,
+          siteLng: selectedTicket?.siteLng,
+          shifts: tech.shifts,
+          todayJobCount: todayJobsByTech.get(tech.id) ?? 0,
+        }),
+      }))
+      .sort((a, b) => Number(b.rec.eligible) - Number(a.rec.eligible) || b.rec.score - a.rec.score);
+  }, [board.technicians, selectedTicket, inferredSkills, matchedTerritory, todayJobsByTech]);
+
+  const topRanked = rankedTechs[0] ?? null;
+  const deterministicRationale = useMemo(() => {
+    if (!topRanked) return null;
+    return buildDeterministicAssignmentRationale(topRanked.tech, topRanked.rec, {
+      siteName: selectedTicket?.siteName,
+      territoryName: matchedTerritory?.name,
+      requiredSkillNames: inferredSkills.map((s) => s.name),
+    });
+  }, [topRanked, selectedTicket, matchedTerritory, inferredSkills]);
+
+  const runAiRecommend = async () => {
+    if (!selectedTicket) return;
+    setAiBusy(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/service-tickets/recommend-technicians', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ticketId: selectedTicket.id,
+          useAi: true,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.aiRecommendation) {
+        setError(data?.error ?? 'Could not get AI recommendation.');
+        return;
+      }
+      const ai = data.aiRecommendation;
+      if (ai.recommendedTechnicianId) {
+        setLeadTechnicianId(ai.recommendedTechnicianId);
+      }
+      setAiAdvice({
+        method: ai.method === 'GEMINI' ? 'GEMINI' : 'SCORING_ENGINE',
+        rationale: ai.rationale,
+        dispatchTip: ai.dispatchTip ?? null,
+      });
+    } finally {
+      setAiBusy(false);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -987,6 +1108,62 @@ function ScheduleVisitModal({
             </select>
           </label>
 
+          {selectedTicket && topRanked && (
+            <div className="rounded-xl border border-violet-500/30 bg-violet-500/5 p-3 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-violet-700 dark:text-violet-300">
+                  <Sparkles className="w-3 h-3" />
+                  {aiAdvice?.method === 'GEMINI' ? 'Gemini AI Pick' : 'Smart Best-Fit Analysis'}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={aiBusy}
+                    onClick={() => void runAiRecommend()}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-violet-500/40 bg-[var(--bg-surface)] hover:bg-violet-500/10 text-[11px] font-semibold text-violet-700 dark:text-violet-300 disabled:opacity-50"
+                  >
+                    {aiBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
+                    {aiBusy ? 'Analyzing…' : 'AI Recommend'}
+                  </button>
+                  {leadTechnicianId !== topRanked.tech.id && (
+                    <button
+                      type="button"
+                      onClick={() => setLeadTechnicianId(topRanked.tech.id)}
+                      className="px-2 py-0.5 rounded-md bg-violet-600 hover:bg-violet-500 text-white text-[11px] font-semibold"
+                    >
+                      Use #{1} ({topRanked.rec.score}%)
+                    </button>
+                  )}
+                </div>
+              </div>
+              <p className="text-[11px] text-[var(--text-main)] leading-snug">
+                {aiAdvice?.rationale ?? deterministicRationale}
+              </p>
+              {aiAdvice?.dispatchTip && (
+                <p className="text-[11px] text-violet-700 dark:text-violet-300 font-medium">
+                  Tip: {aiAdvice.dispatchTip}
+                </p>
+              )}
+              {(inferredSkills.length > 0 || matchedTerritory) && (
+                <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                  {matchedTerritory && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/25">
+                      Zone: {matchedTerritory.name}
+                    </span>
+                  )}
+                  {inferredSkills.map((sk) => (
+                    <span
+                      key={sk.code}
+                      className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-violet-500/15 text-violet-700 dark:text-violet-300 border border-violet-500/25"
+                    >
+                      Skill: {sk.name}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           <label className="block space-y-1">
             <span className="font-semibold text-[var(--text-muted)]">Lead Technician (Ranked Best-Fit)</span>
             <select
@@ -999,6 +1176,8 @@ function ScheduleVisitModal({
                 <option key={tech.id} value={tech.id}>
                   {rec.score}% match · {tech.fullName} ({tech.availabilityStatus})
                   {rec.distanceKm !== null ? ` · ${rec.distanceKm} km` : ''}
+                  {typeof rec.todayJobCount === 'number' ? ` · ${rec.todayJobCount}/${rec.maxDailyJobs} jobs` : ''}
+                  {!rec.eligible ? ' ⚠' : ''}
                 </option>
               ))}
             </select>
