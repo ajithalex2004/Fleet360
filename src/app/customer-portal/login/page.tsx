@@ -43,7 +43,7 @@ function LoginForm() {
       )}
       <FormPanel
         title={brand.brandName ?? 'Customer Portal'}
-        subtitle="Sign in to raise and track your service requests"
+        subtitle={brand.tagline ?? 'Sign in to raise and track your service requests'}
         icon={Wrench}
       >
         {err && <FormAlert>{err}</FormAlert>}

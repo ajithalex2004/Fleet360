@@ -14,6 +14,7 @@ import { openablePortals, readCustomerPortalSession, requireCustomerPortal } fro
 import { getPortalUserById, portalsForCustomer } from '@/lib/customer-portal/users';
 import { getCustomer } from '@/lib/service-tickets/customer-context';
 import { customerTransportCategories } from '@/lib/transport-catalog/store';
+import { getBranding } from '@/lib/branding';
 
 export async function GET(req: NextRequest) {
   const s = readCustomerPortalSession(req);
@@ -23,9 +24,10 @@ export async function GET(req: NextRequest) {
   // Runs the full session check (active, version, company) against a portal the account can open.
   const ctx = await requireCustomerPortal(req, { portal: portals[0] ?? 'FSM' });
   if (ctx instanceof NextResponse) return ctx;
-  const [customer, categories] = await Promise.all([
+  const [customer, categories, tenantBranding] = await Promise.all([
     withTenantRls(prisma, ctx.tenantId, (tx) => getCustomer(tx, ctx.tenantId, ctx.customerId)),
     portals.includes('TRANSPORT') ? customerTransportCategories(ctx.tenantId, ctx.customerId) : Promise.resolve([]),
+    getBranding(ctx.tenantId).catch(() => null),
   ]);
   return NextResponse.json({
     ok: true,
@@ -34,6 +36,15 @@ export async function GET(req: NextRequest) {
       roles: account?.roles ?? {},
     },
     customer: { id: customer.id, code: customer.code, name: customer.name },
+    branding: tenantBranding
+      ? {
+          productName: tenantBranding.productName,
+          tagline: tenantBranding.tagline,
+          logoUrl: tenantBranding.logoUrl,
+          primaryColor: tenantBranding.primaryColor,
+          accentColor: tenantBranding.accentColor,
+        }
+      : null,
     portals,
     transportCategories: categories.map((c) => ({
       category: c.category, title: c.title, description: c.description, menu: c.menu, approvalRequired: c.approvalRequired,

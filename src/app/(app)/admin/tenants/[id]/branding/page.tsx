@@ -232,6 +232,12 @@ export default function BrandingPage() {
               <li>Document title + favicon (browser tab)</li>
               <li>CSS variables <code>--brand-primary</code> and <code>--brand-accent</code> available everywhere</li>
               <li><code>/api/branding?tenant=&lt;code&gt;</code> for unauthenticated lookups (login pages, white-label landing)</li>
+              <li>
+                Customer Portal login, mobile PWA, and white-label Android APK builder — also editable from{' '}
+                <Link href="/customer-mgmt/portal-access" className="text-blue-400 underline hover:text-blue-300">
+                  Customer Portal Access
+                </Link>
+              </li>
             </ul>
           </div>
         </div>

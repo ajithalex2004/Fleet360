@@ -6,12 +6,15 @@ import { describe, it, expect, afterEach } from 'vitest';
 import {
   DEFAULT_BRAND_COLOR,
   PORTAL_BRAND_STORAGE_KEY,
+  buildWhiteLabelApkCommand,
   hexToRgba,
+  mergePortalBrands,
   resolveClientPortalBrand,
   sanitizeBrandLogoUrl,
   sanitizeHexColor,
   sanitizePortalBrand,
 } from '@/lib/customer-portal/branding';
+import { normalizeUrl } from '@/lib/branding';
 import {
   MIPMAP_SPECS,
   SPLASH_SPECS,
@@ -40,12 +43,13 @@ function createMemoryStorage(): Storage {
 }
 
 describe('Customer Portal white-label branding sanitization', () => {
-  it('validates and normalizes 6-digit hex colors while rejecting CSS injection', () => {
+  it('validates and normalizes 3- and 6-digit hex colors while rejecting CSS injection', () => {
     expect(sanitizeHexColor('#0f766e')).toBe('#0F766E');
     expect(sanitizeHexColor('2563eb')).toBe('#2563EB');
+    expect(sanitizeHexColor('#FFF')).toBe('#FFFFFF');
     expect(sanitizeHexColor('#0F766E; background:red')).toBeNull();
     expect(sanitizeHexColor('rgb(1,2,3)')).toBeNull();
-    expect(sanitizeHexColor('#FFF')).toBeNull();
+    expect(sanitizeHexColor('#FF')).toBeNull();
     expect(hexToRgba('#0F766E', 0.2)).toBe('rgba(15, 118, 110, 0.2)');
   });
 
@@ -66,7 +70,9 @@ describe('Customer Portal white-label branding sanitization', () => {
     );
     expect(fromQuery).toEqual({
       brandName: 'EXL Solutions Portal',
+      tagline: null,
       brandColor: '#0F766E',
+      accentColor: null,
       brandLogo: '/logo-fleet360.png',
       isCustom: true,
     });
@@ -80,7 +86,9 @@ describe('Customer Portal white-label branding sanitization', () => {
     const reset = resolveClientPortalBrand('?brandReset=1', storage);
     expect(reset).toEqual({
       brandName: null,
+      tagline: null,
       brandColor: DEFAULT_BRAND_COLOR,
+      accentColor: null,
       brandLogo: null,
       isCustom: false,
     });
@@ -98,6 +106,55 @@ describe('Customer Portal white-label branding sanitization', () => {
     expect(res.brandColor).toBe(DEFAULT_BRAND_COLOR);
     expect(res.brandLogo).toBeNull();
     expect(res.isCustom).toBe(true);
+  });
+
+  it('merges tenant DB branding with higher-priority URL/APK overrides', () => {
+    const dbBrand = sanitizePortalBrand({
+      brandName: 'EXL Solutions Portal',
+      tagline: '24/7 Facilities Support',
+      brandColor: '#0F766E',
+      accentColor: '#7C3AED',
+      brandLogo: '/api/files/branding/t1/logo.png',
+    });
+    const noOverride = sanitizePortalBrand(null);
+    expect(mergePortalBrands(dbBrand, noOverride)).toEqual(dbBrand);
+
+    const apkOverride = sanitizePortalBrand({
+      brandName: 'Burjeel Facilities Portal',
+      brandColor: '#B91C1C',
+    });
+    const merged = mergePortalBrands(dbBrand, apkOverride);
+    expect(merged).toEqual({
+      brandName: 'Burjeel Facilities Portal',
+      tagline: '24/7 Facilities Support',
+      brandColor: '#B91C1C',
+      accentColor: '#7C3AED',
+      brandLogo: '/api/files/branding/t1/logo.png',
+      isCustom: true,
+    });
+  });
+
+  it('builds a sanitized PowerShell white-label APK command', () => {
+    const cmd = buildWhiteLabelApkCommand({
+      appName: 'Burjeel Holdings Portal',
+      themeColor: '#0f766e',
+      brandLogoUrl: 'https://fleet360-app-production.up.railway.app/api/files/branding/exl/logo.png',
+      appUrl: 'https://fleet360-app-production.up.railway.app/customer-portal?tenant=EXL',
+    });
+    expect(cmd).toContain('scripts/build-customer-portal-apk.ps1');
+    expect(cmd).toContain('-AppId "com.burjeelholdingsporta.customerportal"');
+    expect(cmd).toContain('-AppName "Burjeel Holdings Portal"');
+    expect(cmd).toContain('-ThemeColor "#0F766E"');
+    expect(cmd).toContain('-BrandLogoUrl "https://fleet360-app-production.up.railway.app/api/files/branding/exl/logo.png"');
+    expect(cmd).toContain('-AppUrl "https://fleet360-app-production.up.railway.app/customer-portal?tenant=EXL"');
+    expect(cmd).toContain('-Bundle');
+  });
+
+  it('allows root-relative uploaded logo URLs in normalizeUrl while blocking unsafe schemes', () => {
+    expect(normalizeUrl('/api/files/branding/tenant-1/logo.png')).toBe('/api/files/branding/tenant-1/logo.png');
+    expect(normalizeUrl('https://cdn.exlsolutions.ae/logo.png')).toBe('https://cdn.exlsolutions.ae/logo.png');
+    expect(normalizeUrl('//evil.example.com/logo.png')).toBeNull();
+    expect(normalizeUrl('javascript:alert(1)')).toBeNull();
   });
 });
 

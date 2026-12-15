@@ -17,8 +17,11 @@ import { ModuleSubNav, type ModuleTab } from '@/components/ui/module-subnav';
 import { canRaiseRequests, ROLE_LABEL, type CustomerPortal, type PortalRole, type TransportCategoryCode } from '@/lib/customer-portal/catalog';
 import {
   DEFAULT_BRAND_COLOR,
+  PORTAL_TENANT_CODE_STORAGE_KEY,
   hexToRgba,
+  mergePortalBrands,
   resolveClientPortalBrand,
+  sanitizePortalBrand,
   type PortalBrandConfig,
 } from '@/lib/customer-portal/branding';
 
@@ -44,6 +47,13 @@ export interface PortalMe {
     roles: Partial<Record<CustomerPortal, PortalRole>>;
   };
   customer: { id: string; code: string; name: string };
+  branding?: {
+    productName: string | null;
+    tagline: string | null;
+    logoUrl: string | null;
+    primaryColor: string | null;
+    accentColor: string | null;
+  } | null;
   portals: CustomerPortal[];
   transportCategories: Array<{ category: TransportCategoryCode; title: string; description: string; menu: string[]; approvalRequired: boolean }>;
 }
@@ -53,7 +63,9 @@ export const usePortal = () => useContext(PortalContext);
 
 const DEFAULT_BRAND: PortalBrandConfig = {
   brandName: null,
+  tagline: null,
   brandColor: DEFAULT_BRAND_COLOR,
+  accentColor: null,
   brandLogo: null,
   isCustom: false,
 };
@@ -94,21 +106,73 @@ export default function PortalShell({ children }: { children: React.ReactNode })
   const [isInstalledApp, setIsInstalledApp] = useState(false);
   const [isIosBrowser, setIsIosBrowser] = useState(false);
   const [showIosGuide, setShowIosGuide] = useState(false);
-  const [brand, setBrand] = useState<PortalBrandConfig>(DEFAULT_BRAND);
+  const [brandOverride, setBrandOverride] = useState<PortalBrandConfig>(DEFAULT_BRAND);
+  const [tenantDbBrand, setTenantDbBrand] = useState<PortalBrandConfig>(DEFAULT_BRAND);
 
-  // Resolve and apply white-label branding (URL query params persisted in localStorage).
+  const brand = mergePortalBrands(tenantDbBrand, brandOverride);
+
+  // Resolve client-side URL/APK branding overrides & optional ?tenant=<code> lookup for login page.
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const resolved = resolveClientPortalBrand(window.location.search, window.localStorage);
-    setBrand(resolved);
-    if (resolved.brandName) {
-      document.title = resolved.brandName;
+    const search = window.location.search;
+    const resolvedOverride = resolveClientPortalBrand(search, window.localStorage);
+    setBrandOverride(resolvedOverride);
+
+    const params = new URLSearchParams(search);
+    const tenantParam = params.get('tenant')?.trim() || '';
+    const domainParam = params.get('domain')?.trim() || '';
+    let tenantCode = tenantParam;
+    if (tenantParam) {
+      try { window.localStorage.setItem(PORTAL_TENANT_CODE_STORAGE_KEY, tenantParam); } catch { /* ignore */ }
+    } else if (params.get('brandReset') !== '1') {
+      try { tenantCode = window.localStorage.getItem(PORTAL_TENANT_CODE_STORAGE_KEY) || ''; } catch { /* ignore */ }
+    }
+
+    if (isPublic && (tenantCode || domainParam)) {
+      const qs = tenantCode
+        ? `tenant=${encodeURIComponent(tenantCode)}`
+        : `domain=${encodeURIComponent(domainParam)}`;
+      void fetch(`/api/branding?${qs}`, { cache: 'no-store' })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          const b = data?.branding;
+          if (b) {
+            setTenantDbBrand(sanitizePortalBrand({
+              brandName: b.productName || b.tenantName,
+              tagline: b.tagline,
+              brandColor: b.primaryColor,
+              accentColor: b.accentColor,
+              brandLogo: b.logoUrl,
+            }));
+          }
+        })
+        .catch(() => { /* fallback cleanly */ });
+    }
+  }, [pathname, isPublic]);
+
+  // Apply authenticated tenant DB branding automatically when /api/customer-portal/me returns it.
+  useEffect(() => {
+    if (!me?.branding) return;
+    setTenantDbBrand(sanitizePortalBrand({
+      brandName: me.branding.productName,
+      tagline: me.branding.tagline,
+      brandColor: me.branding.primaryColor,
+      accentColor: me.branding.accentColor,
+      brandLogo: me.branding.logoUrl,
+    }));
+  }, [me?.branding]);
+
+  // Keep document title & mobile status-bar theme-color synchronized with active brand.
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (brand.brandName) {
+      document.title = brand.brandName;
     }
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', resolved.brandColor);
+      metaTheme.setAttribute('content', brand.brandColor);
     }
-  }, [pathname]);
+  }, [brand.brandName, brand.brandColor]);
 
   // Register Customer Portal scoped service worker & capture PWA install prompt.
   useEffect(() => {
