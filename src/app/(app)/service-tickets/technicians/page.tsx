@@ -13,11 +13,13 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { formatAbuDhabiTimeRange } from '@/lib/time/abu-dhabi';
 import {
   Users,
   UserCheck,
   MapPin,
+  Map as MapIcon,
   ShieldCheck,
   Plus,
   Search,
@@ -33,6 +35,20 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { PageHeader, KpiCard, StatGrid } from '@/components/ui/page-theme';
+import {
+  DEFAULT_TERRITORY_RADIUS_KM,
+  RADIUS_PRESET_KM,
+  clampTerritoryRadiusKm,
+} from '@/lib/service-tickets/territory-map';
+
+const TerritoryPlotterMap = dynamic(
+  () => import('./components/TerritoryMapPlotter').then((m) => m.TerritoryPlotterMap),
+  { ssr: false },
+);
+const TerritoriesOverviewMap = dynamic(
+  () => import('./components/TerritoryMapPlotter').then((m) => m.TerritoriesOverviewMap),
+  { ssr: false },
+);
 import {
   AVAILABILITY_STATUSES,
   COMMON_FSM_SKILLS,
@@ -93,6 +109,8 @@ export default function FsmWorkforcePage() {
   const [shiftTech, setShiftTech] = useState<FsmTechnician | null>(null);
   const [editingTeam, setEditingTeam] = useState<FsmTeam | 'NEW' | null>(null);
   const [editingTerritory, setEditingTerritory] = useState<FsmTerritory | 'NEW' | null>(null);
+  const [showTerritoryMap, setShowTerritoryMap] = useState(true);
+  const [newTerritorySeedCoords, setNewTerritorySeedCoords] = useState<{ lat: number; lng: number } | null>(null);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -599,18 +617,45 @@ export default function FsmWorkforcePage() {
       {/* ── Tab 3: Territories ── */}
       {activeTab === 'territories' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
             <p className="text-xs text-[var(--text-muted)]">
-              Define geographic service zones used for proximity matching, team coverage, and territory-scoped FSM RBAC.
+              Define geographic service zones on Google Maps for proximity matching, team coverage, and territory-scoped FSM RBAC.
             </p>
-            <button
-              type="button"
-              onClick={() => setEditingTerritory('NEW')}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold shrink-0"
-            >
-              <Plus className="w-4 h-4" /> Add Territory
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowTerritoryMap((prev) => !prev)}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-hover)] text-xs font-semibold text-[var(--text-main)]"
+              >
+                <MapIcon className="w-3.5 h-3.5 text-violet-500" />
+                {showTerritoryMap ? 'Hide Map' : 'Show Google Map'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setNewTerritorySeedCoords(null);
+                  setEditingTerritory('NEW');
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold"
+              >
+                <Plus className="w-4 h-4" /> Add / Plot Territory
+              </button>
+            </div>
           </div>
+
+          {showTerritoryMap && (
+            <TerritoriesOverviewMap
+              territories={territories}
+              onEditTerritory={(tr) => {
+                setNewTerritorySeedCoords(null);
+                setEditingTerritory(tr);
+              }}
+              onPlotNewAt={(lat, lng) => {
+                setNewTerritorySeedCoords({ lat, lng });
+                setEditingTerritory('NEW');
+              }}
+            />
+          )}
 
           {territories.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)] p-12 text-center text-xs text-[var(--text-muted)]">
@@ -688,6 +733,10 @@ export default function FsmWorkforcePage() {
           departments={departments}
           territories={territories}
           tenantUsers={tenantUsers}
+          onTerritoryCreated={(tr) => {
+            setTerritories((prev) => (prev.some((t) => t.id === tr.id) ? prev : [...prev, tr]));
+            setBanner({ kind: 'success', text: `Created territory "${tr.name}".` });
+          }}
           onClose={() => setEditingTech(null)}
           onSaved={(msg) => {
             setEditingTech(null);
@@ -722,9 +771,15 @@ export default function FsmWorkforcePage() {
       {editingTerritory !== null && (
         <TerritoryEditorModal
           initial={editingTerritory === 'NEW' ? null : editingTerritory}
-          onClose={() => setEditingTerritory(null)}
+          existingTerritories={territories}
+          initialCoords={editingTerritory === 'NEW' ? newTerritorySeedCoords : null}
+          onClose={() => {
+            setEditingTerritory(null);
+            setNewTerritorySeedCoords(null);
+          }}
           onSaved={(msg) => {
             setEditingTerritory(null);
+            setNewTerritorySeedCoords(null);
             setBanner({ kind: 'success', text: msg });
             void loadAll();
           }}
@@ -751,6 +806,7 @@ function TechnicianEditorModal({
   departments,
   territories,
   tenantUsers,
+  onTerritoryCreated,
   onClose,
   onSaved,
 }: {
@@ -758,6 +814,7 @@ function TechnicianEditorModal({
   departments: TicketDepartmentDef[];
   territories: FsmTerritory[];
   tenantUsers: TenantUserOption[];
+  onTerritoryCreated: (tr: FsmTerritory) => void;
   onClose: () => void;
   onSaved: (msg: string) => void;
 }) {
@@ -774,6 +831,7 @@ function TechnicianEditorModal({
   const [hourlyBillableRate, setHourlyBillableRate] = useState(String(initial?.hourlyBillableRate ?? 0));
   const [maxDailyJobs, setMaxDailyJobs] = useState(String(initial?.maxDailyJobs ?? 8));
   const [selectedTerrIds, setSelectedTerrIds] = useState<string[]>(initial?.territories.map((t) => t.territoryId) ?? []);
+  const [showPlotTerritory, setShowPlotTerritory] = useState(false);
   const [skills, setSkills] = useState<SkillDraft[]>(
     initial?.skills.map((s) => ({
       skillCode: s.skillCode,
@@ -853,6 +911,7 @@ function TechnicianEditorModal({
   };
 
   return (
+    <>
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
       <form
         onSubmit={(e) => void handleSubmit(e)}
@@ -949,9 +1008,24 @@ function TechnicianEditorModal({
         </div>
 
         {/* Territories */}
-        {territories.length > 0 && (
-          <div className="space-y-1.5">
-            <span className="text-xs font-semibold uppercase text-[var(--text-muted)]">Assigned Territories (first selected = Primary)</span>
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <span className="text-xs font-semibold uppercase text-[var(--text-muted)]">
+              Assigned Territories (first selected = Primary)
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowPlotTerritory(true)}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-violet-600 dark:text-violet-300 hover:underline"
+            >
+              <MapPin className="w-3 h-3" /> + Plot New Territory on Map
+            </button>
+          </div>
+          {territories.length === 0 ? (
+            <p className="text-xs text-[var(--text-faint)]">
+              No territories configured yet — click &ldquo;+ Plot New Territory on Map&rdquo; to add one.
+            </p>
+          ) : (
             <div className="flex flex-wrap gap-1.5">
               {territories.map((tr) => {
                 const active = selectedTerrIds.includes(tr.id);
@@ -971,8 +1045,8 @@ function TechnicianEditorModal({
                 );
               })}
             </div>
-          </div>
-        )}
+          )}
+        </div>
 
         {/* Skills & Certifications */}
         <div className="space-y-2 pt-1 border-t border-[var(--border-subtle)]">
@@ -1061,6 +1135,22 @@ function TechnicianEditorModal({
         </div>
       </form>
     </div>
+    {showPlotTerritory && (
+      <TerritoryEditorModal
+        initial={null}
+        existingTerritories={territories}
+        zIndexClass="z-[60]"
+        onClose={() => setShowPlotTerritory(false)}
+        onSaved={(_msg, created) => {
+          setShowPlotTerritory(false);
+          if (created) {
+            onTerritoryCreated(created);
+            setSelectedTerrIds((prev) => (prev.includes(created.id) ? prev : [...prev, created.id]));
+          }
+        }}
+      />
+    )}
+    </>
   );
 }
 
@@ -1328,25 +1418,49 @@ function TeamEditorModal({
   );
 }
 
-// ── Territory Create / Edit Modal ────────────────────────────────────────────
+// ── Territory Create / Edit Modal (with Interactive Google Maps Plotter) ────
 
 function TerritoryEditorModal({
   initial,
+  existingTerritories,
+  initialCoords,
+  zIndexClass = 'z-50',
   onClose,
   onSaved,
 }: {
   initial: FsmTerritory | null;
+  existingTerritories: FsmTerritory[];
+  initialCoords?: { lat: number; lng: number } | null;
+  zIndexClass?: string;
   onClose: () => void;
-  onSaved: (msg: string) => void;
+  onSaved: (msg: string, created?: FsmTerritory) => void;
 }) {
   const [name, setName] = useState(initial?.name ?? '');
   const [code, setCode] = useState(initial?.code ?? '');
   const [city, setCity] = useState(initial?.city ?? '');
-  const [centerLat, setCenterLat] = useState(initial?.centerLat != null ? String(initial.centerLat) : '');
-  const [centerLng, setCenterLng] = useState(initial?.centerLng != null ? String(initial.centerLng) : '');
-  const [radiusKm, setRadiusKm] = useState(initial?.radiusKm != null ? String(initial.radiusKm) : '');
+  const [centerLat, setCenterLat] = useState(
+    initial?.centerLat != null
+      ? String(initial.centerLat)
+      : initialCoords
+        ? String(initialCoords.lat)
+        : '',
+  );
+  const [centerLng, setCenterLng] = useState(
+    initial?.centerLng != null
+      ? String(initial.centerLng)
+      : initialCoords
+        ? String(initialCoords.lng)
+        : '',
+  );
+  const [radiusKm, setRadiusKm] = useState(
+    initial?.radiusKm != null ? String(initial.radiusKm) : String(DEFAULT_TERRITORY_RADIUS_KM),
+  );
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  const parsedLat = centerLat.trim() === '' ? null : Number(centerLat);
+  const parsedLng = centerLng.trim() === '' ? null : Number(centerLng);
+  const parsedRadiusKm = clampTerritoryRadiusKm(radiusKm.trim() === '' ? DEFAULT_TERRITORY_RADIUS_KM : Number(radiusKm));
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1370,21 +1484,58 @@ function TerritoryEditorModal({
         setErr(d?.error ?? 'Save failed.');
         return;
       }
-      onSaved(initial ? `Updated territory "${name}".` : `Created territory "${name}".`);
+      const saved: FsmTerritory | undefined = d?.territory;
+      onSaved(initial ? `Updated territory "${name}".` : `Created territory "${name}".`, saved);
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <form onSubmit={(e) => void submit(e)} className="w-full max-w-lg rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl p-5 space-y-4">
+    <div className={`fixed inset-0 ${zIndexClass} flex items-center justify-center bg-black/60 backdrop-blur-sm p-4`}>
+      <form
+        onSubmit={(e) => void submit(e)}
+        className="w-full max-w-3xl max-h-[92vh] overflow-y-auto rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-2xl p-5 space-y-4"
+      >
         <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-3">
-          <h3 className="text-base font-bold text-[var(--text-main)]">{initial ? `Edit Territory · ${initial.name}` : 'Add Service Territory'}</h3>
-          <button type="button" onClick={onClose} className="p-1 rounded-lg text-[var(--text-muted)]"><X className="w-4 h-4" /></button>
+          <div>
+            <h3 className="text-base font-bold text-[var(--text-main)] flex items-center gap-2">
+              <MapPin className="w-4 h-4 text-violet-500" />
+              {initial ? `Edit Territory · ${initial.name}` : 'Plot Service Territory on Google Maps'}
+            </h3>
+            <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
+              Search an area or click Google Maps to pin the center, then drag the circle edge to adjust the service radius.
+            </p>
+          </div>
+          <button type="button" onClick={onClose} className="p-1 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-main)]">
+            <X className="w-4 h-4" />
+          </button>
         </div>
+
         {err && <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">{err}</div>}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+
+        {/* Interactive Google Maps Territory Plotter */}
+        <TerritoryPlotterMap
+          centerLat={parsedLat !== null && Number.isFinite(parsedLat) ? parsedLat : null}
+          centerLng={parsedLng !== null && Number.isFinite(parsedLng) ? parsedLng : null}
+          radiusKm={parsedRadiusKm}
+          existingTerritories={existingTerritories}
+          editingTerritoryId={initial?.id ?? null}
+          onChange={(upd) => {
+            setCenterLat(String(upd.centerLat));
+            setCenterLng(String(upd.centerLng));
+            setRadiusKm(String(upd.radiusKm));
+            if (upd.city) {
+              setCity(upd.city);
+            }
+            if (upd.suggestedName) {
+              setName((prev) => (prev.trim() === '' ? upd.suggestedName ?? '' : prev));
+            }
+          }}
+        />
+
+        {/* Metadata & synchronized numeric fields */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs pt-1 border-t border-[var(--border-subtle)]">
           <label className="space-y-1">
             <span className="font-semibold uppercase text-[var(--text-muted)]">Territory Name *</span>
             <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Dubai Marina"
@@ -1397,22 +1548,43 @@ function TerritoryEditorModal({
           </label>
           <label className="space-y-1">
             <span className="font-semibold uppercase text-[var(--text-muted)]">City / Emirate</span>
-            <input value={city} onChange={(e) => setCity(e.target.value)} placeholder="Dubai"
+            <input value={city} onChange={(e) => setCity(e.target.value)} placeholder="Auto-filled from map (e.g. Dubai)"
               className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-sm text-[var(--text-main)]" />
           </label>
-          <label className="space-y-1">
-            <span className="font-semibold uppercase text-[var(--text-muted)]">Radius (km)</span>
-            <input type="number" min={0} step="0.5" value={radiusKm} onChange={(e) => setRadiusKm(e.target.value)} placeholder="15"
-              className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-sm text-[var(--text-main)]" />
-          </label>
+          <div className="space-y-1">
+            <label className="block space-y-1">
+              <span className="font-semibold uppercase text-[var(--text-muted)]">Coverage Radius (km)</span>
+              <input type="number" min={0.5} max={250} step="0.5" value={radiusKm} onChange={(e) => setRadiusKm(e.target.value)} placeholder="15"
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-sm text-[var(--text-main)]" />
+            </label>
+            <div className="flex items-center gap-1 flex-wrap pt-0.5">
+              {RADIUS_PRESET_KM.map((preset) => {
+                const active = Math.abs(parsedRadiusKm - preset) < 0.05;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setRadiusKm(String(preset))}
+                    className={`px-2 py-0.5 rounded-md text-[11px] font-semibold border transition-colors ${
+                      active
+                        ? 'bg-violet-600 text-white border-violet-600'
+                        : 'bg-[var(--bg-main)] text-[var(--text-muted)] border-[var(--border-subtle)] hover:text-[var(--text-main)]'
+                    }`}
+                  >
+                    {preset} km
+                  </button>
+                );
+              })}
+            </div>
+          </div>
           <label className="space-y-1">
             <span className="font-semibold uppercase text-[var(--text-muted)]">Center Latitude</span>
-            <input type="number" step="0.0001" value={centerLat} onChange={(e) => setCenterLat(e.target.value)} placeholder="25.0805"
+            <input type="number" step="0.00001" value={centerLat} onChange={(e) => setCenterLat(e.target.value)} placeholder="Click map or enter (e.g. 25.0805)"
               className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-sm font-mono text-[var(--text-main)]" />
           </label>
           <label className="space-y-1">
             <span className="font-semibold uppercase text-[var(--text-muted)]">Center Longitude</span>
-            <input type="number" step="0.0001" value={centerLng} onChange={(e) => setCenterLng(e.target.value)} placeholder="55.1403"
+            <input type="number" step="0.00001" value={centerLng} onChange={(e) => setCenterLng(e.target.value)} placeholder="Click map or enter (e.g. 55.1403)"
               className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-main)] px-3 py-2 text-sm font-mono text-[var(--text-main)]" />
           </label>
         </div>
