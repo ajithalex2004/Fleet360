@@ -4,9 +4,11 @@ import { Suspense, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { LogIn, Wrench } from 'lucide-react';
 import { FormPanel, FormSection, FormField, FormAlert, FormFooter, TextInput, PrimaryButton } from '@/components/ui/form-kit';
+import { usePortalBrand } from '../portal-shell';
 
 function LoginForm() {
   const router = useRouter();
+  const brand = usePortalBrand();
   const next = useSearchParams().get('next');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -28,8 +30,22 @@ function LoginForm() {
   };
 
   return (
-    <form onSubmit={submit} className="w-full max-w-md">
-      <FormPanel title="Customer Portal" subtitle="Sign in to raise and track your service requests" icon={Wrench}>
+    <form onSubmit={submit} className="w-full max-w-md space-y-4">
+      {brand.brandLogo && (
+        <div className="flex justify-center">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={brand.brandLogo}
+            alt={brand.brandName ?? 'Customer Portal'}
+            className="h-14 max-w-[220px] object-contain"
+          />
+        </div>
+      )}
+      <FormPanel
+        title={brand.brandName ?? 'Customer Portal'}
+        subtitle="Sign in to raise and track your service requests"
+        icon={Wrench}
+      >
         {err && <FormAlert>{err}</FormAlert>}
         <FormSection title="Sign in" icon={LogIn} columns={1}>
           <FormField label="Email" htmlFor="cp-email">
@@ -40,7 +56,14 @@ function LoginForm() {
           </FormField>
         </FormSection>
         <FormFooter>
-          <PrimaryButton type="submit" icon={LogIn} busy={busy}>{busy ? 'Signing in…' : 'Sign in'}</PrimaryButton>
+          <PrimaryButton
+            type="submit"
+            icon={LogIn}
+            busy={busy}
+            style={brand.isCustom ? { backgroundColor: brand.brandColor } : undefined}
+          >
+            {busy ? 'Signing in…' : 'Sign in'}
+          </PrimaryButton>
         </FormFooter>
         <p className="text-[11px] text-[var(--text-muted)]">New here? Use the invite link your service provider sent you to set your password.</p>
       </FormPanel>

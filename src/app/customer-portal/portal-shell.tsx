@@ -15,6 +15,12 @@ import {
 } from 'lucide-react';
 import { ModuleSubNav, type ModuleTab } from '@/components/ui/module-subnav';
 import { canRaiseRequests, ROLE_LABEL, type CustomerPortal, type PortalRole, type TransportCategoryCode } from '@/lib/customer-portal/catalog';
+import {
+  DEFAULT_BRAND_COLOR,
+  hexToRgba,
+  resolveClientPortalBrand,
+  type PortalBrandConfig,
+} from '@/lib/customer-portal/branding';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -44,6 +50,15 @@ export interface PortalMe {
 
 const PortalContext = createContext<PortalMe | null>(null);
 export const usePortal = () => useContext(PortalContext);
+
+const DEFAULT_BRAND: PortalBrandConfig = {
+  brandName: null,
+  brandColor: DEFAULT_BRAND_COLOR,
+  brandLogo: null,
+  isCustom: false,
+};
+const PortalBrandContext = createContext<PortalBrandConfig>(DEFAULT_BRAND);
+export const usePortalBrand = () => useContext(PortalBrandContext);
 
 const FSM_TABS: ModuleTab[] = [
   { href: '/customer-portal', label: 'Dashboard', icon: LayoutDashboard, exact: true },
@@ -79,6 +94,21 @@ export default function PortalShell({ children }: { children: React.ReactNode })
   const [isInstalledApp, setIsInstalledApp] = useState(false);
   const [isIosBrowser, setIsIosBrowser] = useState(false);
   const [showIosGuide, setShowIosGuide] = useState(false);
+  const [brand, setBrand] = useState<PortalBrandConfig>(DEFAULT_BRAND);
+
+  // Resolve and apply white-label branding (URL query params persisted in localStorage).
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const resolved = resolveClientPortalBrand(window.location.search, window.localStorage);
+    setBrand(resolved);
+    if (resolved.brandName) {
+      document.title = resolved.brandName;
+    }
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', resolved.brandColor);
+    }
+  }, [pathname]);
 
   // Register Customer Portal scoped service worker & capture PWA install prompt.
   useEffect(() => {
@@ -154,14 +184,28 @@ export default function PortalShell({ children }: { children: React.ReactNode })
     router.replace('/customer-portal/login');
   };
 
+  const brandStyle = {
+    ['--cp-brand' as string]: brand.brandColor,
+    ['--cp-brand-soft' as string]: hexToRgba(brand.brandColor, 0.14),
+    ['--cp-brand-border' as string]: hexToRgba(brand.brandColor, 0.35),
+  } as React.CSSProperties;
+
   if (isPublic) {
-    return <div className="min-h-screen bg-[var(--bg-main)] text-[var(--text-main)] flex items-center justify-center p-4">{children}</div>;
+    return (
+      <PortalBrandContext.Provider value={brand}>
+        <div style={brandStyle} className="min-h-screen bg-[var(--bg-main)] text-[var(--text-main)] flex items-center justify-center p-4">
+          {children}
+        </div>
+      </PortalBrandContext.Provider>
+    );
   }
   if (!checked || !me || !me.portals.includes(section)) {
     return (
-      <div className="min-h-screen bg-[var(--bg-main)] flex items-center justify-center text-[var(--text-muted)]">
-        {checked && me?.portals.length === 0 ? <p className="text-sm">No portal is available for your account yet.</p> : <Loader2 className="w-6 h-6 animate-spin" />}
-      </div>
+      <PortalBrandContext.Provider value={brand}>
+        <div style={brandStyle} className="min-h-screen bg-[var(--bg-main)] flex items-center justify-center text-[var(--text-muted)]">
+          {checked && me?.portals.length === 0 ? <p className="text-sm">No portal is available for your account yet.</p> : <Loader2 className="w-6 h-6 animate-spin" />}
+        </div>
+      </PortalBrandContext.Provider>
     );
   }
 
@@ -176,140 +220,168 @@ export default function PortalShell({ children }: { children: React.ReactNode })
   const isCompanyAdmin = me.portals.some((p) => me.user.roles[p] === 'ADMIN');
 
   return (
-    <PortalContext.Provider value={me}>
-      <div className="min-h-screen bg-[var(--bg-main)] text-[var(--text-main)]">
-        <header className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
-          <div className="max-w-7xl mx-auto px-4 md:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-blue-500/15 border border-blue-500/30 flex items-center justify-center text-blue-500">
-                <S.icon className="w-4 h-4" />
+    <PortalBrandContext.Provider value={brand}>
+      <PortalContext.Provider value={me}>
+        <div style={brandStyle} className="min-h-screen bg-[var(--bg-main)] text-[var(--text-main)]">
+          <header className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]">
+            <div className="max-w-7xl mx-auto px-4 md:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div
+                  className="w-9 h-9 rounded-xl border flex items-center justify-center overflow-hidden"
+                  style={{
+                    backgroundColor: 'var(--cp-brand-soft)',
+                    borderColor: 'var(--cp-brand-border)',
+                    color: 'var(--cp-brand)',
+                  }}
+                >
+                  {brand.brandLogo ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img src={brand.brandLogo} alt={brand.brandName ?? me.customer.name} className="w-full h-full object-contain p-1" />
+                  ) : (
+                    <S.icon className="w-4 h-4" />
+                  )}
+                </div>
+                <div>
+                  <p className="text-sm font-bold">{me.customer.name}</p>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    {brand.brandName ?? 'Customer Portal'} · Customer ID {me.customer.code}
+                  </p>
+                </div>
               </div>
-              <div>
-                <p className="text-sm font-bold">{me.customer.name}</p>
-                <p className="text-[11px] text-[var(--text-muted)]">Customer Portal · Customer ID {me.customer.code}</p>
+              {me.portals.length > 1 && (
+                <nav aria-label="Portal" className="inline-flex rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-main)] p-1">
+                  {me.portals.map((p) => {
+                    const P = SECTION[p];
+                    const on = !isTeam && p === section;
+                    return (
+                      <Link key={p} href={P.home} aria-current={on ? 'page' : undefined}
+                        style={on ? { backgroundColor: brand.brandColor, color: '#ffffff' } : undefined}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                          on ? '' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'}`}>
+                        <P.icon className="w-3.5 h-3.5" /> {P.label}
+                      </Link>
+                    );
+                  })}
+                </nav>
+              )}
+              <div className="flex items-center gap-2 sm:gap-3 text-xs">
+                {!isInstalledApp && (installEvent || isIosBrowser) && (
+                  <button
+                    type="button"
+                    onClick={() => void handleInstallApp()}
+                    style={{ backgroundColor: brand.brandColor }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-white font-semibold hover:opacity-90 transition-opacity cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Install App</span>
+                  </button>
+                )}
+                {isCompanyAdmin && (
+                  <Link href="/customer-portal/team" aria-current={isTeam ? 'page' : undefined}
+                    style={isTeam ? { borderColor: 'var(--cp-brand-border)', backgroundColor: 'var(--cp-brand-soft)', color: brand.brandColor } : undefined}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-semibold ${
+                      isTeam ? '' : 'border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-main)]'}`}>
+                    <Users className="w-3.5 h-3.5" /> Team
+                  </Link>
+                )}
+                <span className="hidden sm:inline text-[var(--text-muted)]">
+                  {me.user.fullName ?? me.user.email}{role && !isTeam ? ` · ${ROLE_LABEL[role]}` : ''}
+                </span>
+                <button type="button" onClick={() => void signOut()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--bg-main)] border border-[var(--border-subtle)] font-semibold text-[var(--text-muted)] hover:text-[var(--text-main)]">
+                  <LogOut className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Sign out</span>
+                </button>
               </div>
             </div>
-            {me.portals.length > 1 && (
-              <nav aria-label="Portal" className="inline-flex rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-main)] p-1">
-                {me.portals.map((p) => {
-                  const P = SECTION[p];
-                  const on = !isTeam && p === section;
+          </header>
+          <main className="max-w-7xl mx-auto px-4 md:px-6 pt-5 pb-24 md:pb-6 space-y-5">
+            {!isTeam && (
+              <div className="hidden md:block">
+                <ModuleSubNav parent={{ label: brand.brandName ?? 'Customer Portal' }} title={S.label} tabs={tabs} />
+              </div>
+            )}
+            {children}
+          </main>
+
+          {/* Mobile Bottom Navigation Bar (thumb-friendly PWA & Android APK tab bar) */}
+          {!isTeam && tabs.length > 0 && (
+            <nav
+              aria-label="Mobile navigation"
+              className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_16px_rgba(0,0,0,0.08)]"
+            >
+              <div className="grid" style={{ gridTemplateColumns: `repeat(${Math.min(tabs.length, 5)}, minmax(0, 1fr))` }}>
+                {tabs.slice(0, 5).map((t) => {
+                  const Icon = t.icon;
+                  const active = t.exact ? pathname === t.href : pathname === t.href || pathname.startsWith(`${t.href}/`);
+                  const shortLabel = MOBILE_SHORT_LABEL[t.label] ?? t.label;
                   return (
-                    <Link key={p} href={P.home} aria-current={on ? 'page' : undefined}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
-                        on ? 'bg-blue-600 text-white' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'}`}>
-                      <P.icon className="w-3.5 h-3.5" /> {P.label}
+                    <Link
+                      key={t.href}
+                      href={t.href}
+                      aria-current={active ? 'page' : undefined}
+                      style={active ? { color: brand.brandColor } : undefined}
+                      className={`relative flex flex-col items-center justify-center gap-0.5 py-2 px-1 text-[10px] font-semibold transition-colors ${
+                        active ? '' : 'text-[var(--text-muted)]'
+                      }`}
+                    >
+                      {active && (
+                        <span
+                          className="absolute top-0 inset-x-4 h-0.5 rounded-b-full"
+                          style={{ backgroundColor: brand.brandColor }}
+                        />
+                      )}
+                      {Icon && <Icon className="w-5 h-5" />}
+                      <span className="truncate max-w-full">{shortLabel}</span>
                     </Link>
                   );
                 })}
-              </nav>
-            )}
-            <div className="flex items-center gap-2 sm:gap-3 text-xs">
-              {!isInstalledApp && (installEvent || isIosBrowser) && (
-                <button
-                  type="button"
-                  onClick={() => void handleInstallApp()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 text-white font-semibold hover:bg-blue-500 transition-colors cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>Install App</span>
-                </button>
-              )}
-              {isCompanyAdmin && (
-                <Link href="/customer-portal/team" aria-current={isTeam ? 'page' : undefined}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-semibold ${
-                    isTeam ? 'border-blue-500/50 bg-blue-500/10 text-blue-600' : 'border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-main)]'}`}>
-                  <Users className="w-3.5 h-3.5" /> Team
-                </Link>
-              )}
-              <span className="hidden sm:inline text-[var(--text-muted)]">
-                {me.user.fullName ?? me.user.email}{role && !isTeam ? ` · ${ROLE_LABEL[role]}` : ''}
-              </span>
-              <button type="button" onClick={() => void signOut()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--bg-main)] border border-[var(--border-subtle)] font-semibold text-[var(--text-muted)] hover:text-[var(--text-main)]">
-                <LogOut className="w-3.5 h-3.5" /> <span className="hidden sm:inline">Sign out</span>
-              </button>
-            </div>
-          </div>
-        </header>
-        <main className="max-w-7xl mx-auto px-4 md:px-6 pt-5 pb-24 md:pb-6 space-y-5">
-          {!isTeam && (
-            <div className="hidden md:block">
-              <ModuleSubNav parent={{ label: 'Customer Portal' }} title={S.label} tabs={tabs} />
-            </div>
+              </div>
+            </nav>
           )}
-          {children}
-        </main>
 
-        {/* Mobile Bottom Navigation Bar (thumb-friendly PWA & Android APK tab bar) */}
-        {!isTeam && tabs.length > 0 && (
-          <nav
-            aria-label="Mobile navigation"
-            className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_16px_rgba(0,0,0,0.08)]"
-          >
-            <div className="grid" style={{ gridTemplateColumns: `repeat(${Math.min(tabs.length, 5)}, minmax(0, 1fr))` }}>
-              {tabs.slice(0, 5).map((t) => {
-                const Icon = t.icon;
-                const active = t.exact ? pathname === t.href : pathname === t.href || pathname.startsWith(`${t.href}/`);
-                const shortLabel = MOBILE_SHORT_LABEL[t.label] ?? t.label;
-                return (
-                  <Link
-                    key={t.href}
-                    href={t.href}
-                    aria-current={active ? 'page' : undefined}
-                    className={`relative flex flex-col items-center justify-center gap-0.5 py-2 px-1 text-[10px] font-semibold transition-colors ${
-                      active ? 'text-blue-600 dark:text-blue-400' : 'text-[var(--text-muted)]'
-                    }`}
+          {/* iOS Safari Add-to-Home-Screen Helper Modal */}
+          {showIosGuide && (
+            <div
+              className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-4"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Install Customer Portal App"
+            >
+              <div className="w-full max-w-sm rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-2xl space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-bold text-[var(--text-main)]">
+                    Install {brand.brandName ?? 'Customer Portal'} App
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setShowIosGuide(false)}
+                    aria-label="Close"
+                    className="p-1 rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)]"
                   >
-                    {active && <span className="absolute top-0 inset-x-4 h-0.5 rounded-b-full bg-blue-600 dark:bg-blue-400" />}
-                    {Icon && <Icon className="w-5 h-5" />}
-                    <span className="truncate max-w-full">{shortLabel}</span>
-                  </Link>
-                );
-              })}
-            </div>
-          </nav>
-        )}
-
-        {/* iOS Safari Add-to-Home-Screen Helper Modal */}
-        {showIosGuide && (
-          <div
-            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-4"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Install Customer Portal App"
-          >
-            <div className="w-full max-w-sm rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 shadow-2xl space-y-3">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-bold text-[var(--text-main)]">Install Customer Portal App</h2>
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <ol className="text-xs text-[var(--text-muted)] space-y-2 list-decimal pl-4">
+                  <li>
+                    Tap the <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-main)]"><Share className="w-3.5 h-3.5 inline" /> Share</span> button in Safari&apos;s toolbar.
+                  </li>
+                  <li>
+                    Scroll down and tap <strong className="text-[var(--text-main)]">Add to Home Screen</strong>, then tap <strong className="text-[var(--text-main)]">Add</strong>.
+                  </li>
+                </ol>
                 <button
                   type="button"
                   onClick={() => setShowIosGuide(false)}
-                  aria-label="Close"
-                  className="p-1 rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)]"
+                  style={{ backgroundColor: brand.brandColor }}
+                  className="w-full py-2 rounded-xl text-white text-xs font-semibold hover:opacity-90"
                 >
-                  <X className="w-4 h-4" />
+                  Got it
                 </button>
               </div>
-              <ol className="text-xs text-[var(--text-muted)] space-y-2 list-decimal pl-4">
-                <li>
-                  Tap the <span className="inline-flex items-center gap-1 font-semibold text-[var(--text-main)]"><Share className="w-3.5 h-3.5 inline" /> Share</span> button in Safari&apos;s toolbar.
-                </li>
-                <li>
-                  Scroll down and tap <strong className="text-[var(--text-main)]">Add to Home Screen</strong>, then tap <strong className="text-[var(--text-main)]">Add</strong>.
-                </li>
-              </ol>
-              <button
-                type="button"
-                onClick={() => setShowIosGuide(false)}
-                className="w-full py-2 rounded-xl bg-blue-600 text-white text-xs font-semibold hover:bg-blue-500"
-              >
-                Got it
-              </button>
             </div>
-          </div>
-        )}
-      </div>
-    </PortalContext.Provider>
+          )}
+        </div>
+      </PortalContext.Provider>
+    </PortalBrandContext.Provider>
   );
 }

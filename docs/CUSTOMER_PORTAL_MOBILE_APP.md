@@ -42,7 +42,7 @@ npm run apk:customer:release
 npm run apk:customer:bundle
 ```
 
-### White-Label Tenant Build Example (e.g., EXL Solutions LLC)
+### White-Label Tenant / Customer Build Example (Full Icon, Splash, Theme Color & In-App Branding)
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts/build-customer-portal-apk.ps1 `
   -BuildType release `
@@ -51,5 +51,24 @@ powershell -ExecutionPolicy Bypass -File scripts/build-customer-portal-apk.ps1 `
   -AppId "com.exlsolutions.customerportal" `
   -AppName "EXL Solutions Customer Portal" `
   -ShortName "EXL Portal" `
-  -OutputSlug "EXL-CustomerPortal"
+  -OutputSlug "EXL-CustomerPortal" `
+  -IconPath "C:\path\to\exl-logo.png" `
+  -ThemeColor "#0F766E" `
+  -IconBgColor "#FFFFFF" `
+  -BackgroundColor "#0F172A" `
+  -BrandLogoUrl "https://fleet360-app-production.up.railway.app/logo-exl.png" `
+  -Bundle
 ```
+
+What `-IconPath` / `-ThemeColor` automatically generates (via `scripts/generate-android-brand-assets.mjs` using `sharp`, then cleanly restores defaults after build):
+- All 5 Android densities (`mdpi`–`xxxhdpi`) for `ic_launcher.png`, `ic_launcher_round.png`, and adaptive `ic_launcher_foreground.png` (safe-zone padded).
+- Adaptive icon background color (`values/ic_launcher_background.xml`) and Android `StatusBar` color (`-ThemeColor`).
+- Portrait and landscape splash screens across all densities (`drawable-*`) centered on `-BackgroundColor` (or using `-SplashPath` if supplied).
+- In-app login screen, header logo, Install App button, and mobile bottom navigation bar automatically adopt `brandName`, `brandColor`, and `brandLogo` (persisted in `localStorage` across routes).
+
+### White-Labeled PWA Shareable Link (No APK Needed)
+Share a branded URL directly with any customer — both Android and iOS browsers persist the branding automatically:
+```text
+https://fleet360-app-production.up.railway.app/customer-portal/login?brandName=EXL+Solutions+Portal&brandColor=%230F766E&brandLogo=%2Flogo-fleet360.png
+```
+*(Append `?brandReset=1` to clear cached white-label branding.)*
