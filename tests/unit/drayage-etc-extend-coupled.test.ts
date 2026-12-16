@@ -67,7 +67,7 @@ describe('Extend ETC on a coupled ramp job moved to Reassign to Yard', () => {
     const res = await extendDrayageJobEtcTime(db, { ...base, minutesToAdd: 120, reason: 'not offloaded' });
     expect(res.revertedTo).toBe('PLACED_AT_RAMP');
     expect(res.restoredTruck).toEqual({ vehicleId: 'veh-19412', vehiclePlate: '19412', driverId: 'drv-7', driverName: 'Suresh' });
-    expect(update()?.params.slice(3)).toEqual(['PLACED_AT_RAMP', 'veh-19412', '19412', 'drv-7', 'Suresh']);
+    expect(update()?.params.slice(3)).toEqual(['PLACED_AT_RAMP', 'veh-19412', '19412', 'drv-7', 'Suresh', false]);
     expect(String(log()?.params[4])).toMatch(/back to PLACED AT RAMP at the ramp · Truck 19412 \/ Suresh put back/);
   });
 
@@ -93,7 +93,7 @@ describe('Extend ETC on a coupled ramp job moved to Reassign to Yard', () => {
     const res = await extendDrayageJobEtcTime(db, { ...base, minutesToAdd: 60 });
     expect(res.revertedTo).toBe('PLACED_AT_RAMP');
     expect(res.restoredTruck).toBeNull();
-    expect(update()?.params.slice(4)).toEqual([null, null, null, null]);
+    expect(update()?.params.slice(4)).toEqual([null, null, null, null, false]);
   });
 
   it('still reverts when the worker did not record the truck (older jobs)', async () => {
@@ -108,11 +108,18 @@ describe('Extend ETC on a coupled ramp job moved to Reassign to Yard', () => {
     expect(res.restoredTruck).toBeNull();
   });
 
-  it('keeps Reassign to Yard once a truck is assigned to the shunt', async () => {
-    const { db, update } = setup({ row: { assigned_vehicle_id: 'veh-2' }, logs: [{ status: 'PLACED_AT_RAMP', notes: null }] });
+  it('goes back to Placed @ Ramp and keeps the job\'s own truck when it is still on the job', async () => {
+    const { db, update } = setup({
+      row: { assigned_vehicle_id: 'veh-2' },
+      logs: [
+        { status: 'MT_Reassign to Yard', notes: freedNote },
+        { status: 'PLACED_AT_RAMP', notes: null },
+      ],
+    });
     const res = await extendDrayageJobEtcTime(db, { ...base, minutesToAdd: 60 });
-    expect(res.revertedTo).toBeNull();
-    expect(update()?.params[3]).toBeNull();
+    expect(res.revertedTo).toBe('PLACED_AT_RAMP');
+    expect(res.restoredTruck).toBeNull();
+    expect(update()?.params.slice(3)).toEqual(['PLACED_AT_RAMP', null, null, null, null, false]);
   });
 
   it('round-trips the freed-truck note', () => {

@@ -106,6 +106,7 @@ export function ExtendEtcModal({ job, actor, onClose, onSaved, onError }: Extend
       onSaved(
         `${job.jobCode}: ETC now ${formatEtcDubai(data.etcTime)}` +
           (data.revertedTo ? ` (back to ${String(data.revertedTo).replace(/_/g, ' ')} at the ramp)` : '') +
+          (data.releasedShunt ? `; shunt truck ${data.releasedShunt.plate} released` : '') +
           (data.restoredTruck
             ? `; truck ${data.restoredTruck.vehiclePlate || data.restoredTruck.vehicleId} put back on the job`
             : ''),
