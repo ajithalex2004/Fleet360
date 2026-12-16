@@ -2650,13 +2650,11 @@ export async function getDrayageWorkspaceData(db: DrayageDbClient, tenantId: str
     const hasEtc = Boolean(j.etcTime);
     const etcMs = hasEtc ? new Date(j.etcTime as string).getTime() : null;
     const minsRemaining = etcMs !== null && !isNaN(etcMs) ? Math.ceil((etcMs - Date.now()) / 60000) : null;
-    const isExpired =
-      (minsRemaining !== null && minsRemaining <= 0) ||
-      String(j.etcAlertStatus || '').toUpperCase() === 'EXPIRED';
+    // The ETC itself decides; the stored alert flag only counts when the job has no readable ETC.
+    const etcFlag = String(j.etcAlertStatus || '').toUpperCase();
+    const isExpired = minsRemaining !== null ? minsRemaining <= 0 : etcFlag === 'EXPIRED';
     const isT15Warning =
-      !isExpired &&
-      ((minsRemaining !== null && minsRemaining > 0 && minsRemaining <= 15) ||
-        String(j.etcAlertStatus || '').toUpperCase() === 'T15_WARNING');
+      !isExpired && (minsRemaining !== null ? minsRemaining <= 15 : etcFlag === 'T15_WARNING');
 
     // Driver / system-started job with only a placeholder port token → dispatch must book the real one
     if (isDrayageTokenMissing(j)) {

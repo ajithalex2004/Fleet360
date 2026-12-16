@@ -214,10 +214,10 @@ export function evaluateDispatcherJobReassignState(
     }
   }
   const alertUpper = String(job.etcAlertStatus || '').trim().toUpperCase();
+  // The ETC itself decides. The stored alert flag is only a fallback for jobs without a readable ETC: an
+  // extended ETC can leave an old T15_WARNING / EXPIRED flag behind (e.g. DRY-L1-6222).
   const firstAlertReached =
-    alertUpper === 'T15_WARNING' ||
-    alertUpper === 'EXPIRED' ||
-    (minsLeft !== null && minsLeft <= 15);
+    minsLeft !== null ? minsLeft <= 15 : alertUpper === 'T15_WARNING' || alertUpper === 'EXPIRED';
 
   // Remain Coupled: the job's own truck is still on the container, so there is nothing to reassign.
   if (isDrayageJobCoupled(job)) {

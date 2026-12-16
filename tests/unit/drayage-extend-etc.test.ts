@@ -77,11 +77,52 @@ describe('Extend ETC', () => {
     expect(String(log?.params[4])).toMatch(/Reason: customer short of labour/);
   });
 
-  it('keeps the Reassign status once a truck is already assigned to the shunt', async () => {
+  it('undoes a Reassign to Yard that still has the job\'s own truck on it (set by hand, e.g. DRY-L1-6222)', async () => {
     const { db, executed } = mockDb(jobRow({ status: 'MT_Reassign to Yard', etc_time: at(-20), assigned_vehicle_id: 'veh-2' }));
     const res = await extendDrayageJobEtcTime(db, { ...base, minutesToAdd: 60 });
+    expect(res.revertedTo).toBe('TRAILER_DETACHED');
+    expect(res.releasedShunt).toBeNull();
+    const upd = executed.find((q) => q.sql.includes('SET etc_time = $3'));
+    expect(upd?.params[3]).toBe('TRAILER_DETACHED');
+    // truck kept: no replacement and no clearing
+    expect(upd?.params.slice(4)).toEqual([null, null, null, null, false]);
+  });
+
+  it('releases a shunt truck assigned for the Reassign to Yard and goes back to the ramp', async () => {
+    const executed: Array<{ sql: string; params: unknown[] }> = [];
+    const row = jobRow({
+      status: 'RE-ASSIGNED',
+      etc_time: at(-20),
+      assigned_vehicle_id: 'veh-shunt',
+      assigned_vehicle_plate: '55120',
+      assigned_driver_name: 'Imran',
+    });
+    const db: DrayageDbClient = {
+      $executeRawUnsafe: vi.fn(async (sql: string, ...params: unknown[]) => {
+        executed.push({ sql, params });
+        return 1;
+      }),
+      $queryRawUnsafe: vi.fn(async <T = unknown>(sql: string) => {
+        if (sql.includes('FROM logistics_drayage_jobs WHERE id = $1')) return [row] as unknown as T;
+        if (sql.includes('FROM logistics_drayage_status_logs'))
+          return [{ status: 'MT_Reassign to Yard', notes: null }, { status: 'TRAILER_DETACHED', notes: null }] as unknown as T;
+        return [] as unknown as T;
+      }) as DrayageDbClient['$queryRawUnsafe'],
+    };
+    const res = await extendDrayageJobEtcTime(db, { ...base, minutesToAdd: 60 });
+    expect(res.revertedTo).toBe('TRAILER_DETACHED');
+    expect(res.releasedShunt).toEqual({ plate: '55120', driverName: 'Imran' });
+    const upd = executed.find((q) => q.sql.includes('SET etc_time = $3'));
+    expect(upd?.params.slice(3)).toEqual(['TRAILER_DETACHED', null, null, null, null, true]);
+    expect(String(executed.find((q) => q.sql.includes("'ETC_EXTENDED'"))?.params[4])).toMatch(/Shunt truck 55120 \/ Imran released/);
+  });
+
+  it('leaves a truck pre-assigned at the ramp alone when there was no Reassign to Yard', async () => {
+    const { db, executed } = mockDb(jobRow({ status: 'RE-ASSIGNED', assigned_vehicle_id: 'veh-3' }));
+    const res = await extendDrayageJobEtcTime(db, { ...base, minutesToAdd: 60 });
     expect(res.revertedTo).toBeNull();
-    expect(executed.find((q) => q.sql.includes('SET etc_time = $3'))?.params[3]).toBeNull();
+    expect(res.releasedShunt).toBeNull();
+    expect(executed.find((q) => q.sql.includes('SET etc_time = $3'))?.params[8]).toBe(false);
   });
 
   it('refuses jobs that have left the customer', async () => {

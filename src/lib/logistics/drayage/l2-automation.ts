@@ -976,8 +976,8 @@ export function canEditDrayageEtc(job: {
 /**
  * Extend (or set) the offloading ETC. With minutesToAdd the time is added to the current ETC, or to now when
  * the ETC has already passed. With newEtcTime the ETC is set to that exact time (must be in the future).
- * If the ETC had already moved a ramp job to MT/FCL Reassign to Yard and no truck has been assigned to the shunt
- * yet, the job goes back to where it was at the ramp (detached, or Placed @ Ramp) so the new ETC counts again.
+ * A ramp job at MT/FCL Reassign to Yard (or RE-ASSIGNED to a shunt truck for it, move not started) goes back to
+ * where it was at the ramp (detached, or Placed @ Ramp) so the new ETC counts again; a shunt truck is released.
  * A coupled job also gets back the truck the ETC worker freed, when the worker recorded it and the truck is free.
  */
 export async function extendDrayageJobEtcTime(
@@ -1035,68 +1035,85 @@ export async function extendDrayageJobEtcTime(
   if (newEtcMs - nowMs > MAX_ETC_AHEAD_MS) throw new Error('The new ETC can be at most 48 hours from now.');
   const newEtc = new Date(newEtcMs).toISOString();
 
-  // Undo the automatic Reassign to Yard when nobody was assigned to the shunt yet: extending the ETC means
-  // the container is still being offloaded, so it goes back to where it was placed and the new ETC counts again.
+  // Extending the ETC means the container is still being offloaded, so a ramp job that was moved to
+  // MT/FCL Reassign to Yard (by the ETC worker or by hand) always goes back to where it was at the ramp, and
+  // the new ETC counts again:
+  // - MT/FCL Reassign to Yard: a truck still on the job is the job's own truck (assigning a shunt truck turns
+  //   the job into RE-ASSIGNED), so it stays. With no truck, the truck the ETC worker freed is put back.
+  // - RE-ASSIGNED at the ramp after a Reassign to Yard (shunt truck assigned, move not started): the shunt
+  //   truck is released, then the freed truck is put back as above.
   let revertedTo: string | null = null;
   let restoredTruck: FreedEtcTruck | null = null;
-  if (RAMP_REASSIGN_STATUSES.has(statusUpper) && !job.assigned_vehicle_id) {
-    if (Boolean(job.trailer_detached)) {
-      const lastDetach = await db
-        .$queryRawUnsafe<Array<{ status: string }>>(
-          `SELECT status FROM logistics_drayage_status_logs
-            WHERE job_id = $1 AND tenant_id = $2
-              AND status IN ('TRAILER_DETACHED', 'REASSIGN_TRAILER_DETACHED', 'CONTAINER_DETACHED')
-            ORDER BY created_at DESC
-            LIMIT 1`,
-          args.jobId,
-          args.tenantId,
-        )
-        .catch(() => []);
-      revertedTo = String(lastDetach[0]?.status || 'TRAILER_DETACHED').toUpperCase();
-    } else {
-      // Still coupled at the ramp: back to the last ramp placement, with the truck the ETC worker freed
-      const lastLogs = await db
-        .$queryRawUnsafe<Array<{ status: string; notes: string | null }>>(
-          `SELECT status, notes FROM logistics_drayage_status_logs
-            WHERE job_id = $1 AND tenant_id = $2
-              AND (UPPER(status) IN ('PLACED_AT_RAMP', 'REASSIGN_PLACED_AT_RAMP') OR UPPER(status) LIKE '%REASSIGN%TO%YARD')
-            ORDER BY created_at DESC
-            LIMIT 10`,
-          args.jobId,
-          args.tenantId,
-        )
-        .catch(() => []);
-      const placement = lastLogs.find((l) => ['PLACED_AT_RAMP', 'REASSIGN_PLACED_AT_RAMP'].includes(String(l.status).toUpperCase()));
-      revertedTo = String(placement?.status || 'PLACED_AT_RAMP').toUpperCase();
-      const reassignLog = lastLogs.find((l) => RAMP_REASSIGN_STATUSES.has(String(l.status).toUpperCase()));
-      const freed = parseFreedEtcTruck(reassignLog?.notes);
-      if (freed) {
-        const busy = await db
-          .$queryRawUnsafe<Array<{ job_code: string }>>(
-            `SELECT job_code FROM logistics_drayage_jobs
-              WHERE tenant_id = $1 AND id <> $2 AND assigned_vehicle_id = $3
-                AND UPPER(status) NOT IN ('COMPLETED', 'CANCELLED', 'REJECTED', 'STREET_TURNED')
-              LIMIT 1`,
-            args.tenantId,
-            args.jobId,
-            freed.vehicleId,
-          )
-          .catch(() => [{ job_code: 'unknown' }]);
-        if (busy.length === 0) restoredTruck = freed;
+  let releasedShunt: { plate: string; driverName: string | null } | null = null;
+  const isL1 = String(job.job_phase || 'L1').toUpperCase() === 'L1';
+  const isRampReassign = RAMP_REASSIGN_STATUSES.has(statusUpper);
+  const isShuntAssignedAtRamp =
+    isL1 && statusUpper === 'RE-ASSIGNED' && String(job.placement_location || '').toUpperCase() === 'RAMP';
+  if (isL1 && (isRampReassign || isShuntAssignedAtRamp)) {
+    const lastLogs = await db
+      .$queryRawUnsafe<Array<{ status: string; notes: string | null }>>(
+        `SELECT status, notes FROM logistics_drayage_status_logs
+          WHERE job_id = $1 AND tenant_id = $2
+            AND (UPPER(status) IN ('PLACED_AT_RAMP', 'REASSIGN_PLACED_AT_RAMP', 'TRAILER_DETACHED', 'REASSIGN_TRAILER_DETACHED', 'CONTAINER_DETACHED')
+                 OR UPPER(status) LIKE '%REASSIGN%TO%YARD')
+          ORDER BY created_at DESC
+          LIMIT 10`,
+        args.jobId,
+        args.tenantId,
+      )
+      .catch(() => []);
+    const statusOf = (l: { status: string }) => String(l.status).toUpperCase();
+    const isPlacement = (l: { status: string }) => ['PLACED_AT_RAMP', 'REASSIGN_PLACED_AT_RAMP'].includes(statusOf(l));
+    const isDetach = (l: { status: string }) =>
+      ['TRAILER_DETACHED', 'REASSIGN_TRAILER_DETACHED', 'CONTAINER_DETACHED'].includes(statusOf(l));
+    const reassignLog = lastLogs.find((l) => RAMP_REASSIGN_STATUSES.has(statusOf(l)));
+    // A shunt truck counts only when it was assigned for a Reassign to Yard, i.e. that Reassign is newer than
+    // the last ramp placement / detach (a truck pre-assigned at Placed @ Ramp is left alone).
+    const latestAnchor = lastLogs.find((l) => RAMP_REASSIGN_STATUSES.has(statusOf(l)) || isPlacement(l) || isDetach(l));
+    const shuntForReassign = isShuntAssignedAtRamp && Boolean(latestAnchor && RAMP_REASSIGN_STATUSES.has(statusOf(latestAnchor)));
+
+    if (isRampReassign || shuntForReassign) {
+      if (shuntForReassign && job.assigned_vehicle_id) {
+        releasedShunt = {
+          plate: String(job.assigned_vehicle_plate || job.assigned_vehicle_id),
+          driverName: job.assigned_driver_name ? String(job.assigned_driver_name) : null,
+        };
+      }
+      if (Boolean(job.trailer_detached)) {
+        revertedTo = String(lastLogs.find(isDetach)?.status || 'TRAILER_DETACHED').toUpperCase();
+      } else {
+        revertedTo = String(lastLogs.find(isPlacement)?.status || 'PLACED_AT_RAMP').toUpperCase();
+        const truckStillOnJob = Boolean(job.assigned_vehicle_id) && !releasedShunt;
+        const freed = truckStillOnJob ? null : parseFreedEtcTruck(reassignLog?.notes);
+        if (freed) {
+          const busy = await db
+            .$queryRawUnsafe<Array<{ job_code: string }>>(
+              `SELECT job_code FROM logistics_drayage_jobs
+                WHERE tenant_id = $1 AND id <> $2 AND assigned_vehicle_id = $3
+                  AND UPPER(status) NOT IN ('COMPLETED', 'CANCELLED', 'REJECTED', 'STREET_TURNED')
+                LIMIT 1`,
+              args.tenantId,
+              args.jobId,
+              freed.vehicleId,
+            )
+            .catch(() => [{ job_code: 'unknown' }]);
+          if (busy.length === 0) restoredTruck = freed;
+        }
       }
     }
   }
 
+  // $9: drop the released shunt truck before putting back the freed one (if any)
   await db.$executeRawUnsafe(
     `UPDATE logistics_drayage_jobs
         SET etc_time = $3::timestamptz,
             etc_alert_status = 'NEW',
             status = COALESCE($4, status),
             placement_location = CASE WHEN $4::text IS NOT NULL THEN 'RAMP' ELSE placement_location END,
-            assigned_vehicle_id = COALESCE($5, assigned_vehicle_id),
-            assigned_vehicle_plate = COALESCE($6, assigned_vehicle_plate),
-            assigned_driver_id = COALESCE($7, assigned_driver_id),
-            assigned_driver_name = COALESCE($8, assigned_driver_name),
+            assigned_vehicle_id = CASE WHEN $9::boolean THEN $5 ELSE COALESCE($5, assigned_vehicle_id) END,
+            assigned_vehicle_plate = CASE WHEN $9::boolean THEN $6 ELSE COALESCE($6, assigned_vehicle_plate) END,
+            assigned_driver_id = CASE WHEN $9::boolean THEN $7 ELSE COALESCE($7, assigned_driver_id) END,
+            assigned_driver_name = CASE WHEN $9::boolean THEN $8 ELSE COALESCE($8, assigned_driver_name) END,
             updated_at = NOW()
       WHERE id = $1 AND tenant_id = $2`,
     args.jobId,
@@ -1107,6 +1124,7 @@ export async function extendDrayageJobEtcTime(
     restoredTruck?.vehiclePlate ?? null,
     restoredTruck?.driverId ?? null,
     restoredTruck?.driverName ?? null,
+    Boolean(releasedShunt),
   );
 
   const fmt = (iso: string) =>
@@ -1124,6 +1142,9 @@ export async function extendDrayageJobEtcTime(
   const notes = [
     `Offloading ETC ${change}: ${oldEtcIso ? fmt(oldEtcIso) : 'none'} → ${fmt(newEtc)} (Dubai)`,
     revertedTo ? `${status} undone; back to ${revertedTo.replace(/_/g, ' ')} at the ramp` : '',
+    releasedShunt
+      ? `Shunt truck ${releasedShunt.plate}${releasedShunt.driverName ? ` / ${releasedShunt.driverName}` : ''} released`
+      : '',
     restoredTruck ? `Truck ${restoredTruck.vehiclePlate || restoredTruck.vehicleId}${restoredTruck.driverName ? ` / ${restoredTruck.driverName}` : ''} put back on the job` : '',
     args.reason?.trim() ? `Reason: ${args.reason.trim()}` : '',
   ]
@@ -1140,7 +1161,7 @@ export async function extendDrayageJobEtcTime(
     args.actor || 'Dispatch Console',
   );
 
-  return { ok: true, etcTime: newEtc, previousEtcTime: oldEtcIso, status: revertedTo ?? status, revertedTo, restoredTruck };
+  return { ok: true, etcTime: newEtc, previousEtcTime: oldEtcIso, status: revertedTo ?? status, revertedTo, restoredTruck, releasedShunt };
 }
 
 export async function checkAndAutoActivateExpiredEtcJobs(
