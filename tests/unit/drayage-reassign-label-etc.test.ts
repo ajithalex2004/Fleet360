@@ -37,4 +37,17 @@ describe('Reassign to Yard label follows the ETC', () => {
       'PLACED_AT_RAMP',
     );
   });
+
+  it('never shows an L2 job as Reassign, even at a ramp placement with the ETC due (e.g. DRY-L2-8370)', () => {
+    for (const l2 of [{ jobPhase: 'L2' }, { jobCode: 'DRY-L2-8370' }]) {
+      const res = evaluateDispatcherJobReassignState({ ...ramp, ...l2, etcTime: at(-5), etcAlertStatus: 'EXPIRED' }, NOW);
+      expect(res.displayStatus).toBe('PLACED_AT_RAMP');
+      expect(res.canReassign).toBe(false);
+      expect(res.reassignLabel).toBeNull();
+    }
+    // the same job as an L1 is due for MT Reassign to Yard
+    expect(
+      evaluateDispatcherJobReassignState({ ...ramp, jobPhase: 'L1', jobCode: 'DRY-L1-5095', etcTime: at(-5) }, NOW).displayStatus,
+    ).toBe('MT_Reassign to Yard');
+  });
 });

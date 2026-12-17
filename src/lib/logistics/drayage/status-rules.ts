@@ -198,6 +198,8 @@ export function evaluateDispatcherJobReassignState(
     remainCoupled?: boolean;
     etcTime?: string | null;
     etcAlertStatus?: string | null;
+    jobPhase?: string | null;
+    jobCode?: string | null;
   },
   nowMs: number = Date.now(),
 ): DispatcherJobReassignEvaluation {
@@ -219,8 +221,14 @@ export function evaluateDispatcherJobReassignState(
   const firstAlertReached =
     minsLeft !== null ? minsLeft <= 15 : alertUpper === 'T15_WARNING' || alertUpper === 'EXPIRED';
 
+  // Reassign (shunt between ramp and yard) is an L1 step only. An L2 job is never shown as MT/FCL Reassign, even
+  // when it is stored at a ramp placement with an ETC (e.g. DRY-L2-8370 at PLACED_AT_RAMP).
+  const isL2 =
+    String(job.jobPhase || '').trim().toUpperCase() === 'L2' ||
+    String(job.jobCode || '').toUpperCase().includes('-L2');
+
   // Remain Coupled: the job's own truck is still on the container, so there is nothing to reassign.
-  if (isDrayageJobCoupled(job)) {
+  if (isL2 || isDrayageJobCoupled(job)) {
     return {
       canReassign: false,
       isWaitingForFirstRampAlert: false,
