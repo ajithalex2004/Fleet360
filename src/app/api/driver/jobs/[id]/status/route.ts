@@ -494,7 +494,12 @@ export async function POST(
     }
 
     // 4. Standard Drayage Status Update (including optional ePOD signature / photo / ETC / Ramp Bay)
-    const status = String(body.status ?? 'PLACED_AT_RAMP');
+    // No default: a request without a status used to become PLACED_AT_RAMP, which put L2 jobs "at the ramp"
+    // and made them show as MT/FCL Reassign to Yard (e.g. DRY-L2-8370).
+    const status = typeof body.status === 'string' ? body.status.trim() : '';
+    if (!status) {
+      return NextResponse.json({ error: 'status is required for a status update' }, { status: 400 });
+    }
     const etcTime = body.etc || body.etcTime || null;
     const rampBayNumber = body.rampBayNumber ? String(body.rampBayNumber).trim() : '';
     const sealCargoPhotoUrl = body.sealCargoPhotoUrl ? String(body.sealCargoPhotoUrl) : null;

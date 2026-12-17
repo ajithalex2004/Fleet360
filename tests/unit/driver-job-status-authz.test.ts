@@ -226,6 +226,26 @@ describe('POST /api/driver/jobs/[id]/status authorization', () => {
     expect(await res.json()).toMatchObject({ error: 'Driver is not assigned to this job' });
   });
 
+  it('handler rejects a STATUS_UPDATE without a status instead of defaulting to PLACED_AT_RAMP', async () => {
+    const { updateDrayageJobExecutionStatus } = await import('@/lib/logistics/drayage-domain');
+    const res = await POST(
+      makeReq(
+        JOB_ID,
+        { action: 'STATUS_UPDATE', rampBayNumber: 'B4' },
+        {
+          'x-tenant-id': TENANT,
+          'x-user-id': DRIVER_ID,
+          'x-user-role': 'DRIVER',
+          authorization: 'Bearer valid-driver-token',
+        },
+      ),
+      { params: Promise.resolve({ id: JOB_ID }) },
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: 'status is required for a status update' });
+    expect(updateDrayageJobExecutionStatus).not.toHaveBeenCalled();
+  });
+
   it('handler returns 404 when a DRIVER targets a nonexistent job', async () => {
     state.jobRows = [];
     const res = await POST(
