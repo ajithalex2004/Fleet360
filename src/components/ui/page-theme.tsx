@@ -305,11 +305,16 @@ const PILLS: Record<string, string> = {
   re_assigned: 'bg-purple-500/20 text-purple-300 border-purple-500/40',
 };
 
+/** The StatusPill colour classes for a status, or null when the status has no dedicated colour. */
+export function getStatusPillClass(status?: string | null): string | null {
+  const key = String(status ?? '').toLowerCase().replace(/[\s-]/g, '_');
+  return PILLS[key] ?? null;
+}
+
 export function StatusPill({ status, label }: { status?: string; label?: string }) {
   const { tLabel } = useLanguage();
   const rawStatus = status ?? '—';
-  const key = rawStatus.toLowerCase().replace(/[\s-]/g, '_');
-  const cls = PILLS[key] ?? 'bg-[var(--bg-surface-hover)] text-[var(--text-muted)] border-[var(--border-strong)]';
+  const cls = getStatusPillClass(rawStatus) ?? 'bg-[var(--bg-surface-hover)] text-[var(--text-muted)] border-[var(--border-strong)]';
   const isMixedCaseReassign = /reassign\s+to\s+(?:yard|ramp)/i.test(rawStatus);
   const displayLabel = label ? tLabel(label) : isMixedCaseReassign ? rawStatus : tLabel(rawStatus.toUpperCase());
   return (

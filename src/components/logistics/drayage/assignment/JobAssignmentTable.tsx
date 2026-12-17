@@ -27,13 +27,12 @@ import {
   Lock,
   Pencil,
   RefreshCw,
-  Smartphone,
   Sparkles,
   Truck,
   Zap,
 } from 'lucide-react';
 import { formatDrayageStatusLabel, getDrayageDriverStatus } from '@/lib/logistics/drayage-driver-status';
-import { StatusPill } from '@/components/ui/page-theme';
+import { getStatusPillClass } from '@/components/ui/page-theme';
 import { describeEtcCountdown, formatEtcDubai } from '@/components/logistics/drayage/ExtendEtcModal';
 import { RowActionsMenu } from '@/components/logistics/drayage/RowActionsMenu';
 import FleetDataGrid from '@/components/ui/FleetDataGrid';
@@ -42,7 +41,7 @@ import type { DrayageDriverStatusTone } from '@/lib/logistics/drayage-driver-sta
 import type { DemurrageRisk, DrayageJob } from './types';
 import type { RowActionItem } from '@/components/logistics/drayage/RowActionsMenu';
 
-/** Dark-theme chip colours for the Driver App status line in the Status column. */
+/** Chip colours by Driver App tone, for statuses without a dedicated StatusPill colour. */
 const DRIVER_STATUS_TONE_WEB_CLASSES: Record<DrayageDriverStatusTone, string> = {
   amber: 'bg-amber-500/10 border-amber-500/30 text-amber-300',
   orange: 'bg-orange-500/10 border-orange-500/30 text-orange-300',
@@ -445,10 +444,32 @@ export function JobAssignmentTable({
                 );
               })()
             ) : (
-              <StatusPill
-                status={reassignState.displayStatus}
-                label={formatDrayageStatusLabel(reassignState.displayStatus, job.shipmentType)}
-              />
+              (() => {
+                // One chip: the Driver App wording of the status the dispatcher should act on (the derived
+                // reassign label once it applies). The stored code is kept in the tooltip.
+                const chip = getDrayageDriverStatus({ ...job, status: reassignState.displayStatus });
+                const storedCode = formatDrayageStatusLabel(job.status, job.shipmentType) || '—';
+                const colour =
+                  getStatusPillClass(reassignState.displayStatus) ?? DRIVER_STATUS_TONE_WEB_CLASSES[chip.tone];
+                const hint = [
+                  `Status: ${storedCode}`,
+                  driverStatus.label !== chip.label ? `Driver App shows: ${driverStatus.label}` : null,
+                  `Click to update status for ${job.jobCode}`,
+                ]
+                  .filter(Boolean)
+                  .join('\n');
+                return (
+                  <span
+                    data-testid="job-status-chip"
+                    data-status={job.status || ''}
+                    data-tone={chip.tone}
+                    title={hint}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold leading-tight max-w-[220px] text-left ${colour}`}
+                  >
+                    <span className="whitespace-normal">{chip.label}</span>
+                  </span>
+                );
+              })()
             )}
             {isDrayageTokenMissing(job) && (job.status || '').toUpperCase() !== DRAYAGE_AWAITING_TOKEN && (
               <span
@@ -470,7 +491,7 @@ export function JobAssignmentTable({
             )}
             <RefreshCw className="w-3 h-3 text-[var(--text-faint)] group-hover:text-emerald-400 transition-colors shrink-0" />
           </button>
-          {isDrayageL2AwaitingDispatchToken(job) ? (
+          {isDrayageL2AwaitingDispatchToken(job) && (
             <span
               data-testid="yard-awaiting-token-note"
               className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-semibold leading-tight max-w-[220px] bg-amber-500/10 border-amber-500/30 text-amber-300"
@@ -478,16 +499,6 @@ export function JobAssignmentTable({
               <Key className="w-3 h-3 shrink-0" />
               <span className="whitespace-normal">Container in yard: book port token before dispatch</span>
             </span>
-          ) : (
-          <span
-            data-testid="driver-app-status"
-            data-tone={driverStatus.tone}
-            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-semibold leading-tight max-w-[220px] ${DRIVER_STATUS_TONE_WEB_CLASSES[driverStatus.tone]}`}
-            title="What the driver sees at the top of this job in the Driver App"
-          >
-            <Smartphone className="w-3 h-3 shrink-0" />
-            <span className="whitespace-normal">{driverStatus.label}</span>
-          </span>
           )}
           {!isJobCompletedOrSuperseded(job) && canPrebookL2Token(job) && (
             job.l2PrebookedToken ? (
