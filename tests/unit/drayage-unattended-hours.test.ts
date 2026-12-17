@@ -135,14 +135,15 @@ describe('Dispatcher hours', () => {
 });
 
 describe('Off-hours auto-chain at Return to Port', () => {
-  it('chains the best clean L1 on the same truck, pre-accepted, and logs the decision', async () => {
+  it('chains the best clean L1 on the same truck (ASSIGNED until the L2 is done), and logs the decision', async () => {
     const { db, executed } = mockDb([sourceRow(), pendingL1()], { autoChainOffHours: true, ...offHoursWindow() });
     const res = await returnToPort(db);
     expect(res.status).toBe('COMPLETED');
     expect(res.nextL1JobCode).toBe('DRY-L1-7001');
     const assign = executed.find((q) => q.sql.includes('assigned_vehicle_id = $3') && q.params[0] === 'job-next');
     expect(assign?.params[2]).toBe('veh-1');
-    expect(executed.some((q) => q.sql.includes("SET status = 'ACCEPTED'") && q.params[0] === 'job-next')).toBe(true);
+    // The truck still has the L2 to finish: the chained L1 is accepted only when the L2 completes
+    expect(executed.some((q) => q.sql.includes("SET status = 'ACCEPTED'") && q.params[0] === 'job-next')).toBe(false);
     expect(executed.some((q) => q.params[4] === 'NEXT_JOB_AUTO_CHAINED' && q.params[2] === 'job-next')).toBe(true);
   });
 

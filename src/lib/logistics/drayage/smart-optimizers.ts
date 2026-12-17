@@ -36,7 +36,6 @@ import {
   releasePlannedNextJob,
   logDrayageStatus,
   loadMergeContext,
-  preAcceptChainedL1,
 } from './internal/db';
 
 // =============================================================================
@@ -1362,15 +1361,8 @@ export async function mergeReassignIntoL2(
     });
     nextL1JobCode = chain.exportJobCode;
     chainRef = chain.streetTurnRef;
-    // Merge + Next L1 by dispatch: the chained L1 arrives pre-accepted (Return to Port does this itself)
-    if (!args.coupledReturn && nextL1JobCode) {
-      await preAcceptChainedL1(db, {
-        tenantId: args.tenantId,
-        jobId: args.nextL1JobId,
-        jobCode: nextL1JobCode,
-        reason: `chained by dispatch after ${l2JobCode} on ${args.vehiclePlate || 'the same truck'}`,
-      });
-    }
+    // Merge + Next L1 by dispatch: the chained L1 stays ASSIGNED behind the L2 and is accepted for the driver
+    // when the L2 completes (acceptChainedL1AfterL2).
   } else {
     await assignDrayageJob(db, {
       tenantId: args.tenantId,
@@ -1608,12 +1600,8 @@ export async function chainL2WithNextL1(
     actor,
   });
 
-  await preAcceptChainedL1(db, {
-    tenantId: args.tenantId,
-    jobId: args.l1JobId,
-    jobCode: pick.jobCode,
-    reason: `chained by dispatch after ${l2JobCode} on ${truck.vehiclePlate || 'the same truck'}`,
-  });
+  // The chained L1 stays ASSIGNED behind the L2 and is accepted for the driver when the L2 completes
+  // (acceptChainedL1AfterL2).
 
   const summary =
     `Chained ${pick.jobCode} after ${l2JobCode} on ${truck.vehiclePlate || 'the same truck'} ` +
