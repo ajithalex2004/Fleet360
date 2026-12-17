@@ -238,5 +238,7 @@ describe('Merge Jobs — mergeReassignIntoL2', () => {
       .filter((q) => q.sql.includes('assigned_vehicle_id = $3'))
       .map((q) => [q.params[0], q.params[2]]);
     expect(assigned).toEqual(expect.arrayContaining([[res.l2JobId, 'veh-19412'], ['job-next', 'veh-19412']]));
+    // The truck is still on the L2: the next L1 is not accepted yet (that happens when the L2 completes)
+    expect(executed.some((q) => q.sql.includes("SET status = 'ACCEPTED'"))).toBe(false);
   });
 });

@@ -42,7 +42,7 @@ import {
   releasePlannedNextJob,
   recheckPlannedNextL1,
   pickAutoChainNextL1,
-  preAcceptChainedL1,
+  acceptChainedL1AfterL2,
 } from './internal/db';
 
 type DrayageStatusUpdateArgs = {
@@ -412,14 +412,9 @@ export async function returnCoupledJobToPort(
     args.l1JobId,
     args.tenantId,
   );
-  // The chained next L1 (planned or automatic) arrives pre-accepted
+  // The chained next L1 (planned or automatic) stays ASSIGNED behind the L2; it is accepted for the driver when
+  // the L2 completes (acceptChainedL1AfterL2 in updateDrayageJobExecutionStatus).
   if (plannedNextL1Id && merged.nextL1JobCode) {
-    await preAcceptChainedL1(db, {
-      tenantId: args.tenantId,
-      jobId: plannedNextL1Id,
-      jobCode: merged.nextL1JobCode,
-      reason: `chained after ${merged.l2JobCode} on ${String(l1.assigned_vehicle_plate || 'the same truck')}`,
-    });
     if (autoChained) {
       await logDrayageStatus(db, {
         tenantId: args.tenantId,
@@ -901,6 +896,16 @@ export async function updateDrayageJobExecutionStatus(
   const isCompletedL2 =
     (String(job.job_phase) === 'L2' || String(job.job_code || '').includes('-L2')) &&
     (effectiveStatus === 'COMPLETED' || effectiveStatus === 'EMPTY_DEPOSITED' || requestedStatusUpper === 'CONTAINER_DROPPED');
+
+  // The truck is free of the L2: the L1 chained behind it (Port Terminal Reload) is now its job. Accept it for
+  // the driver, so their next step is Reached @ Terminal - Awaiting Container.
+  if (isCompletedL2) {
+    try {
+      await acceptChainedL1AfterL2(db, { tenantId: args.tenantId, l2Job: job });
+    } catch (chainErr) {
+      console.warn('[updateDrayageJobExecutionStatus] Chained L1 accept warning:', chainErr);
+    }
+  }
 
   if (job.container_id) {
     if (isCompletedL2) {

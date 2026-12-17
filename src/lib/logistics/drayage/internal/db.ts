@@ -143,7 +143,11 @@ export async function pickAutoChainNextL1(
   return { ok: true, nextL1JobId: clean[0].jobId, nextL1JobCode: clean[0].jobCode };
 }
 
-/** A chained next L1 arrives already accepted: the driver's next step is Reached @ Terminal - Awaiting Container. */
+/**
+ * Accept a chained next L1 on the driver's behalf, so the driver's next step is Reached @ Terminal - Awaiting
+ * Container. Only call this once the L2 it is chained behind is done: until then the truck is still on the L2,
+ * and an ACCEPTED L1 reads "Accepted & Moving to Container Location" in Job Assignment.
+ */
 export async function preAcceptChainedL1(
   db: DrayageDbClient,
   args: { tenantId: string; jobId: string; jobCode: string; reason: string },
@@ -163,6 +167,45 @@ export async function preAcceptChainedL1(
     notes: `Pre-accepted: ${args.reason}`,
     actor: 'System (chained next job)',
   });
+}
+
+/**
+ * An L2 is done (empty dropped at the port): the L1 chained behind it on the same truck (Port Terminal Reload,
+ * linked both ways by street_turn_job_id) moves from ASSIGNED to ACCEPTED. No-op when nothing is chained, the
+ * link is one-sided, or the L1 has already moved on (e.g. undone back to PENDING).
+ */
+export async function acceptChainedL1AfterL2(
+  db: DrayageDbClient,
+  args: { tenantId: string; l2Job: Record<string, unknown> },
+): Promise<{ accepted: true; jobId: string; jobCode: string } | { accepted: false }> {
+  const l2Id = String(args.l2Job.id || '');
+  const l1Id = args.l2Job.street_turn_job_id ? String(args.l2Job.street_turn_job_id) : '';
+  if (!l2Id || !l1Id) return { accepted: false };
+  const rows = await db.$queryRawUnsafe<Array<{ id: string; job_code: string }>>(
+    `SELECT id, job_code
+       FROM logistics_drayage_jobs
+      WHERE id = $1
+        AND tenant_id = $2
+        AND street_turn_job_id = $3
+        AND UPPER(COALESCE(status, '')) = 'ASSIGNED'
+        AND UPPER(COALESCE(job_phase, 'L1')) <> 'L2'
+        AND COALESCE(job_code, '') NOT LIKE '%-L2%'
+      LIMIT 1`,
+    l1Id,
+    args.tenantId,
+    l2Id,
+  );
+  const l1 = rows[0];
+  if (!l1) return { accepted: false };
+  const l2Code = String(args.l2Job.job_code || 'the L2');
+  const plate = args.l2Job.assigned_vehicle_plate ? String(args.l2Job.assigned_vehicle_plate) : 'the same truck';
+  await preAcceptChainedL1(db, {
+    tenantId: args.tenantId,
+    jobId: String(l1.id),
+    jobCode: String(l1.job_code),
+    reason: `${l2Code} completed on ${plate}; chained next job`,
+  });
+  return { accepted: true, jobId: String(l1.id), jobCode: String(l1.job_code) };
 }
 
 /** Pending, unassigned, unlinked L1s collected at a terminal (by id, or by name when the id is unknown). */
