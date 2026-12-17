@@ -64,6 +64,45 @@ export function drayageStatusRequiresTruck(status?: string | null): boolean {
   return DRAYAGE_TRUCK_REQUIRED_STATUSES.has(String(status || '').trim().toUpperCase());
 }
 
+/**
+ * Statuses that belong to the L1 leg only: placing the container at the customer's ramp or yard, detaching,
+ * the ramp <-> yard Reassign shunt, Remain Coupled steps and Ready for Pickup. An L2 (return to port) never
+ * passes through them; setting one on an L2 by hand put DRY-L2-8370 "at the ramp" with an ETC.
+ */
+const DRAYAGE_L1_ONLY_STATUSES = new Set([
+  'PLACED_AT_RAMP',
+  'PLACED_AT_YARD',
+  'REASSIGN_PLACED_AT_RAMP',
+  'REASSIGN_PLACED_AT_YARD',
+  'TRAILER_DETACHED',
+  'CONTAINER_DETACHED',
+  'REASSIGN_TRAILER_DETACHED',
+  'READY_FOR_PICKUP',
+  'CONTAINER_OFFLOADED',
+  'REMAIN_COUPLED',
+  'UNLOAD_LOAD_COMPLETE',
+  'SHUNTING_TO_YARD',
+  'SHUNTING_TO_RAMP',
+  'RETURN_TO_PORT',
+  ...DIRECTIONAL_REASSIGN_STATUS_UPPER_SET,
+]);
+
+export function isDrayageL1OnlyStatus(status?: string | null): boolean {
+  return DRAYAGE_L1_ONLY_STATUSES.has(String(status || '').trim().toUpperCase());
+}
+
+/** True for an L2 job (camelCase job or raw DB row): phase L2, or a job code containing -L2. */
+export function isDrayageL2Job(job: {
+  jobPhase?: unknown;
+  job_phase?: unknown;
+  jobCode?: unknown;
+  job_code?: unknown;
+}): boolean {
+  const phase = String(job.jobPhase ?? job.job_phase ?? '').trim().toUpperCase();
+  const code = String(job.jobCode ?? job.job_code ?? '').toUpperCase();
+  return phase === 'L2' || code.includes('-L2');
+}
+
 /** True when the job has neither a truck nor a driver on it (camelCase job or raw DB row). */
 export function isDrayageJobWithoutTruck(job: {
   assignedVehicleId?: unknown;
