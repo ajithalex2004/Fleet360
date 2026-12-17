@@ -1,7 +1,7 @@
 // Slide 2 - The problem: four disconnected tools vs one shared data core.
 const { FaLocationDot, FaWhatsapp, FaFileLines, FaBuildingColumns, FaVanShuttle, FaSitemap, FaBoxesStacked, FaFileInvoiceDollar, FaArrowRight, FaXmark, FaCheck } = require("react-icons/fa6");
 const { addKicker, ALERT } = require("../lib/theme");
-const { card, titled } = require("../lib/ui");
+const { titled } = require("../lib/ui");
 
 const SECTION = "Act I — The Concept";
 const SILOS = [

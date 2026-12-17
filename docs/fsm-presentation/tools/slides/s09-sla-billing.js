@@ -2,7 +2,7 @@
 // Facts: dynamic-sla.ts (3 milestones Response / On-site / Resolution, business hours + holiday calendars,
 // pause/resume, 4-layer target resolver), sla-pause route, entitlements.ts (AMC & warranty resolver),
 // cost-ledger.ts + integrations/finance-ar (5% VAT invoice), Peppol PINT-AE (UAE e-invoicing) per finance module.
-const { FaBell, FaLocationDot, FaCircleCheck, FaPause, FaFileContract, FaShieldHalved, FaReceipt } = require("react-icons/fa6");
+const { FaBell, FaLocationDot, FaCircleCheck, FaFileContract, FaShieldHalved, FaReceipt } = require("react-icons/fa6");
 const { addKicker } = require("../lib/theme");
 const { exampleTag } = require("../lib/ui");
 

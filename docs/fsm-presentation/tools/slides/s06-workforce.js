@@ -4,7 +4,7 @@
 const { FaDrawPolygon, FaRegCircle, FaCertificate, FaUsersGear, FaUserShield, FaBan } = require("react-icons/fa6");
 const { addKicker, ALERT } = require("../lib/theme");
 const { addShot } = require("../lib/shots");
-const { iconDot, chip } = require("../lib/ui");
+const { iconDot } = require("../lib/ui");
 
 const SECTION = "Act II — Core Workflows";
 const CARDS = [

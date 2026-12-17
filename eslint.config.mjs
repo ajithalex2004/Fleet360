@@ -19,7 +19,14 @@ const eslintConfig = [
     // on ESM import syntax; it's the wrong rule for this file type, not a
     // real problem with these files. Everything else (no-unused-vars,
     // no-explicit-any, etc.) still applies here.
-    files: ["scripts/**/*.{js,cjs}", "tests/**/*.cjs", "prisma/**/*.js"],
+    // docs/**/tools/ holds the same kind of standalone CommonJS tooling
+    // (the pptxgenjs presentation-deck builders, run via `node build.js`).
+    files: [
+      "scripts/**/*.{js,cjs}",
+      "tests/**/*.cjs",
+      "prisma/**/*.js",
+      "docs/**/tools/**/*.js",
+    ],
     rules: {
       "@typescript-eslint/no-require-imports": "off",
     },

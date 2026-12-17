@@ -3,7 +3,7 @@
 // replacement vehicle of the same category, booking/lease billing continuity), dispatch-towing / provision-replacement
 // routes, telematics provider-adapters (Teltonika, Ruptela, Wialon, Geotab, Samsara), predictive- and
 // preventive-maintenance agents.
-const { FaTriangleExclamation, FaIdCard, FaTruckPickup, FaScrewdriverWrench, FaCarSide, FaSatelliteDish, FaBrain, FaCalendarDays, FaChevronRight } = require("react-icons/fa6");
+const { FaTriangleExclamation, FaIdCard, FaTruckPickup, FaCarSide, FaSatelliteDish, FaBrain, FaCalendarDays, FaChevronRight } = require("react-icons/fa6");
 const { addKicker, ALERT } = require("../lib/theme");
 
 const SECTION = "Act III — Real-World Use Cases";
