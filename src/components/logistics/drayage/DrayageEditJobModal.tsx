@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { isDrayageL2Job } from '@/lib/logistics/drayage-domain';
 import {
   Pencil,
   X,
@@ -114,6 +115,8 @@ export function DrayageEditJobModal({
 
   const [notes, setNotes] = useState<string>('');
   const [jobStatus, setJobStatus] = useState<string>('PENDING');
+  // An L2 (return to port) can't be given the L1's ramp / yard / detach / Reassign steps
+  const isL2Job = job ? isDrayageL2Job(job) : false;
   const [placementLocation, setPlacementLocation] = useState<'RAMP' | 'YARD' | ''>('');
   const [etcHours, setEtcHours] = useState<number>(3);
 
@@ -726,18 +729,18 @@ export function DrayageEditJobModal({
                     <option value="EN_ROUTE_WAREHOUSE">EN_ROUTE_WAREHOUSE (In Transit to WH)</option>
                     <option value="EN_ROUTE_TERMINAL">EN_ROUTE_TERMINAL (L2 In Transit to Port)</option>
                     <option value="ARRIVED_AT_PORT">ARRIVED_AT_PORT (L2 Arrived at Port)</option>
-                    <option value="PLACED_AT_RAMP">PLACED_AT_RAMP (Placed @ Ramp)</option>
-                    <option value="PLACED_AT_YARD">PLACED_AT_YARD (Placed @ Yard)</option>
-                    <option value="TRAILER_DETACHED">TRAILER_DETACHED (Trailer Uncoupled)</option>
-                    <option value="MT_Reassign to Yard">MT_Reassign to Yard</option>
-                    <option value="FCL_Reassign to Yard">FCL_Reassign to Yard</option>
-                    <option value="FCL_Reassign to Ramp">FCL_Reassign to Ramp</option>
-                    <option value="MT_Reassign to Ramp">MT_Reassign to Ramp</option>
+                    <option value="PLACED_AT_RAMP" disabled={isL2Job}>PLACED_AT_RAMP (Placed @ Ramp)</option>
+                    <option value="PLACED_AT_YARD" disabled={isL2Job}>PLACED_AT_YARD (Placed @ Yard)</option>
+                    <option value="TRAILER_DETACHED" disabled={isL2Job}>TRAILER_DETACHED (Trailer Uncoupled)</option>
+                    <option value="MT_Reassign to Yard" disabled={isL2Job}>MT_Reassign to Yard</option>
+                    <option value="FCL_Reassign to Yard" disabled={isL2Job}>FCL_Reassign to Yard</option>
+                    <option value="FCL_Reassign to Ramp" disabled={isL2Job}>FCL_Reassign to Ramp</option>
+                    <option value="MT_Reassign to Ramp" disabled={isL2Job}>MT_Reassign to Ramp</option>
                     <option value="RE-ASSIGNED">RE-ASSIGNED</option>
                     <option value="TRAILER_ATTACHED">TRAILER_ATTACHED (Reassign Coupled)</option>
-                    <option value="REASSIGN_PLACED_AT_RAMP">REASSIGN_PLACED_AT_RAMP</option>
-                    <option value="REASSIGN_PLACED_AT_YARD">REASSIGN_PLACED_AT_YARD</option>
-                    <option value="READY_FOR_PICKUP">READY_FOR_PICKUP (Ready for L2)</option>
+                    <option value="REASSIGN_PLACED_AT_RAMP" disabled={isL2Job}>REASSIGN_PLACED_AT_RAMP</option>
+                    <option value="REASSIGN_PLACED_AT_YARD" disabled={isL2Job}>REASSIGN_PLACED_AT_YARD</option>
+                    <option value="READY_FOR_PICKUP" disabled={isL2Job}>READY_FOR_PICKUP (Ready for L2)</option>
                     <option value="CONTAINER_DROPPED">CONTAINER_DROPPED (L2 Empty Dropped)</option>
                     <option value="COMPLETED">COMPLETED</option>
                   </select>

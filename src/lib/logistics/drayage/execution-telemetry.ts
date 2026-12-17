@@ -22,6 +22,8 @@ import {
   resolveCoupledReturnLabel,
   drayageStatusRequiresTruck,
   isDrayageJobWithoutTruck,
+  isDrayageL1OnlyStatus,
+  isDrayageL2Job,
   isDrayageReassignStatus,
   getDrayageOperationalStageIndex,
   doesDrayageJobRequireInspection,
@@ -486,6 +488,20 @@ export async function updateDrayageJobExecutionStatus(
   ) {
     throw new Error(
       `${String(job.job_code || 'This job')} has no truck or driver. Use Assign Fleet to assign a truck and driver before setting ${args.status}.`,
+    );
+  }
+
+  // An L2 (return to port) never goes through the L1's ramp / yard / detach / Reassign steps. Setting one by
+  // hand put DRY-L2-8370 at PLACED_AT_RAMP with an ETC, so it then showed as MT_Reassign to Yard.
+  if (
+    requestedStatusUpper !== currentStatusUpper &&
+    isDrayageL2Job(job) &&
+    isDrayageL1OnlyStatus(requestedStatusUpper) &&
+    // Remain Coupled steps refuse an L2 themselves, with their own message
+    !REMAIN_COUPLED_ACTIONS.has(requestedStatusUpper)
+  ) {
+    throw new Error(
+      `${String(job.job_code || 'This job')} is an L2 (return to port): ${args.status} is an L1 step and can't be set on it.`,
     );
   }
 
