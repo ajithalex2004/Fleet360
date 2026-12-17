@@ -522,7 +522,7 @@ export function JobAssignmentTable({
                 title="Book the port token for the L2 empty return now, so the container can be dispatched as soon as it is left in the yard"
               >
                 <Key className="w-3 h-3 shrink-0" />
-                Book L2 token
+                Pre-book return (L2) token
               </button>
             )
           )}
