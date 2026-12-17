@@ -196,6 +196,19 @@ export function getDrayageDriverStatus(
 }
 
 /**
+ * Status chip wording for the dispatcher's Job Assignment grid: the Driver App wording, except where the
+ * driver's view hides something the dispatcher needs. A driver only sees jobs already assigned to them,
+ * so the Driver App calls PENDING "Assigned"; for dispatch it is a job with no vehicle yet.
+ */
+export function getDrayageDispatcherStatus(
+  job: DrayageDriverStatusJob,
+): DrayageDriverStatus {
+  const s = (job.status || "").trim().toUpperCase();
+  if (s === "PENDING") return { tone: "amber", label: "Pending Assignment" };
+  return getDrayageDriverStatus(job);
+}
+
+/**
  * Status shown to people for a stored status code. The code UNLOAD_LOAD_COMPLETE stays in the database; it is
  * shown as UNLOADING COMPLETED (import) or LOADING COMPLETED (export). Every other status is returned as is.
  */
