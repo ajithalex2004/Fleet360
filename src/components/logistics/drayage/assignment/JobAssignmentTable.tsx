@@ -31,7 +31,11 @@ import {
   Truck,
   Zap,
 } from 'lucide-react';
-import { formatDrayageStatusLabel, getDrayageDriverStatus } from '@/lib/logistics/drayage-driver-status';
+import {
+  formatDrayageStatusLabel,
+  getDrayageDispatcherStatus,
+  getDrayageDriverStatus,
+} from '@/lib/logistics/drayage-driver-status';
 import { getStatusPillClass } from '@/components/ui/page-theme';
 import { describeEtcCountdown, formatEtcDubai } from '@/components/logistics/drayage/ExtendEtcModal';
 import { RowActionsMenu } from '@/components/logistics/drayage/RowActionsMenu';
@@ -445,15 +449,17 @@ export function JobAssignmentTable({
               })()
             ) : (
               (() => {
-                // One chip: the Driver App wording of the status the dispatcher should act on (the derived
-                // reassign label once it applies). The stored code is kept in the tooltip.
-                const chip = getDrayageDriverStatus({ ...job, status: reassignState.displayStatus });
+                // One chip: the dispatcher wording (Driver App wording, but PENDING = Pending Assignment) of the
+                // status to act on (the derived reassign label once it applies). The stored code is in the tooltip.
+                const chip = getDrayageDispatcherStatus({ ...job, status: reassignState.displayStatus });
                 const storedCode = formatDrayageStatusLabel(job.status, job.shipmentType) || '—';
                 const colour =
                   getStatusPillClass(reassignState.displayStatus) ?? DRIVER_STATUS_TONE_WEB_CLASSES[chip.tone];
                 const hint = [
                   `Status: ${storedCode}`,
-                  driverStatus.label !== chip.label ? `Driver App shows: ${driverStatus.label}` : null,
+                  job.assignedVehicleId && driverStatus.label !== chip.label
+                    ? `Driver App shows: ${driverStatus.label}`
+                    : null,
                   `Click to update status for ${job.jobCode}`,
                 ]
                   .filter(Boolean)

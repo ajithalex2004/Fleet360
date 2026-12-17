@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   formatDrayageStatusLabel,
+  getDrayageDispatcherStatus,
   getDrayageDriverStatus,
   isDrayageDriverJobCoupled,
 } from '@/lib/logistics/drayage-driver-status';
@@ -57,5 +58,21 @@ describe('formatDrayageStatusLabel (status shown to dispatchers)', () => {
     expect(formatDrayageStatusLabel('PLACED_AT_RAMP', 'EXPORT')).toBe('PLACED_AT_RAMP');
     expect(formatDrayageStatusLabel('MT_Reassign to Yard')).toBe('MT_Reassign to Yard');
     expect(formatDrayageStatusLabel(null)).toBe('');
+  });
+});
+
+describe('getDrayageDispatcherStatus (Job Assignment status chip)', () => {
+  it('shows PENDING as Pending Assignment, not the driver-side "Assigned"', () => {
+    expect(getDrayageDriverStatus({ status: 'PENDING' }).label).toBe('Assigned');
+    expect(getDrayageDispatcherStatus({ status: 'PENDING', jobPhase: 'L1' }).label).toBe('Pending Assignment');
+    expect(getDrayageDispatcherStatus({ status: 'pending', jobPhase: 'L2' }).label).toBe('Pending Assignment');
+  });
+
+  it('uses the Driver App wording for every other status', () => {
+    expect(getDrayageDispatcherStatus({ status: 'ASSIGNED' }).label).toBe('Assigned');
+    expect(getDrayageDispatcherStatus({ status: 'MT_Reassign to Yard' }).label).toBe('MT Reassign to Yard');
+    expect(getDrayageDispatcherStatus({ status: 'PLACED_AT_RAMP', jobPhase: 'L2' }).label).toBe(
+      'Reached Location & Placed @ Ramp',
+    );
   });
 });
