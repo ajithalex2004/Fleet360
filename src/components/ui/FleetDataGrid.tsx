@@ -650,7 +650,9 @@ export default function FleetDataGrid<T>({
 
   const frozenCell = (idx: number, header = false): { className: string; style?: React.CSSProperties } => {
     if (idx >= frozenCount) return { className: '' };
-    const edge = idx === frozenCount - 1 ? ' fleet-grid-frozen-edge' : '';
+    // The divider/shadow only marks the frozen edge once columns are actually
+    // scrolled underneath it; at rest the table reads as one continuous grid.
+    const edge = idx === frozenCount - 1 && scrollMetrics.scrollLeft > 0 ? ' fleet-grid-frozen-edge' : '';
     return {
       className: `fleet-grid-frozen${header ? ' fleet-grid-frozen-head' : ''}${edge}`,
       style: { left: frozenLefts[idx] ?? 0, zIndex: header ? 3 : 2 },
