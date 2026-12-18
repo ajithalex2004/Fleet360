@@ -335,8 +335,15 @@ export default function DrayageContainersPage() {
     }
   };
 
+  // A returned container (empty deposited / completed) has no port-side
+  // holds, gate readiness, eDO or actions left — those columns are cleared.
+  const isReturnedContainer = (c: DrayageContainer) => c.demurrage.status === 'RETURNED';
+
   // Helper: Determine PCS Gate Readiness status
   const getPcsGateReadiness = (c: DrayageContainer) => {
+    if (isReturnedContainer(c)) {
+      return { status: 'RETURNED', label: '', color: '' };
+    }
     const isDoExpired = c.doExpiryDate && new Date(c.doExpiryDate).getTime() < Date.now();
     const hasActiveHold = c.customsInspection || c.municipalityInspection || c.cpipInspection || c.mercInspection || c.boxcareInspection;
     const hasToken = Boolean(c.pcsTokenNumber);
@@ -552,6 +559,7 @@ export default function DrayageContainersPage() {
               {filteredContainers.map((c) => {
                 const isOverdue = c.demurrage.status === 'CRITICAL_OVERDUE';
                 const readiness = getPcsGateReadiness(c);
+                const isReturned = isReturnedContainer(c);
                 const hasHold = c.customsInspection || c.municipalityInspection || c.cpipInspection || c.mercInspection || c.boxcareInspection;
                 const isDoExpired = c.doExpiryDate && new Date(c.doExpiryDate).getTime() < Date.now();
 
@@ -589,6 +597,9 @@ export default function DrayageContainersPage() {
                       )}
                     </td>
                     <td className="py-3 px-3">
+                      {isReturned ? (
+                        <span className="text-[var(--text-muted)]">—</span>
+                      ) : (
                       <div className="space-y-1">
                         <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold border ${readiness.color}`}>
                           {readiness.status === 'GATE_READY' && <ShieldCheck className="w-3 h-3" />}
@@ -602,9 +613,12 @@ export default function DrayageContainersPage() {
                           {isDoExpired && <span className="text-rose-400 ml-1 font-bold">(EXPIRED)</span>}
                         </div>
                       </div>
+                      )}
                     </td>
                     <td className="py-3 px-3">
-                      {hasHold ? (
+                      {isReturned ? (
+                        <span className="text-[var(--text-muted)]">—</span>
+                      ) : hasHold ? (
                         <div className="flex flex-wrap gap-1">
                           {c.customsInspection && (
                             <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
@@ -635,6 +649,9 @@ export default function DrayageContainersPage() {
                       )}
                     </td>
                     <td className="py-3 px-3 text-right">
+                      {isReturned ? (
+                        <span className="text-[var(--text-muted)]">—</span>
+                      ) : (
                       <div className="flex items-center justify-end gap-1.5">
                         {hasHold && (
                           <button
@@ -678,6 +695,7 @@ export default function DrayageContainersPage() {
                           </button>
                         )}
                       </div>
+                      )}
                     </td>
                   </tr>
                 );
