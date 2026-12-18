@@ -314,32 +314,40 @@ a:hover .running-label-inner.is-overflowing {
 /* ── Drayage Jobs Queue Status Row Background Highlights ── */
 tr.row-mt-reassign-yard {
   background-color: rgba(245, 158, 11, 0.16) !important;
+  --grid-row-tint: rgba(245, 158, 11, 0.16);
   box-shadow: inset 4px 0 0 0 #f59e0b;
 }
 tr.row-mt-reassign-yard:hover {
   background-color: rgba(245, 158, 11, 0.24) !important;
+  --grid-row-tint: rgba(245, 158, 11, 0.24);
 }
 html.light tr.row-mt-reassign-yard {
   background-color: #fef3c7 !important;
+  --grid-row-tint: #fef3c7;
   box-shadow: inset 4px 0 0 0 #d97706;
 }
 html.light tr.row-mt-reassign-yard:hover {
   background-color: #fde68a !important;
+  --grid-row-tint: #fde68a;
 }
 
 tr.row-fcl-reassign-yard {
   background-color: rgba(168, 85, 247, 0.18) !important;
+  --grid-row-tint: rgba(168, 85, 247, 0.18);
   box-shadow: inset 4px 0 0 0 #a855f7;
 }
 tr.row-fcl-reassign-yard:hover {
   background-color: rgba(168, 85, 247, 0.26) !important;
+  --grid-row-tint: rgba(168, 85, 247, 0.26);
 }
 html.light tr.row-fcl-reassign-yard {
   background-color: #f3e8ff !important;
+  --grid-row-tint: #f3e8ff;
   box-shadow: inset 4px 0 0 0 #9333ea;
 }
 html.light tr.row-fcl-reassign-yard:hover {
   background-color: #e9d5ff !important;
+  --grid-row-tint: #e9d5ff;
 }
 
 /* Awaiting Token: a truck is waiting at the customer for its port token (high alert, pulsing stripe) */
@@ -349,50 +357,96 @@ html.light tr.row-fcl-reassign-yard:hover {
 }
 tr.row-awaiting-token {
   background-color: rgba(245, 158, 11, 0.26) !important;
+  --grid-row-tint: rgba(245, 158, 11, 0.26);
   animation: awaiting-token-stripe 1.6s ease-in-out infinite;
 }
 tr.row-awaiting-token:hover {
   background-color: rgba(245, 158, 11, 0.34) !important;
+  --grid-row-tint: rgba(245, 158, 11, 0.34);
 }
 html.light tr.row-awaiting-token {
   background-color: #fde68a !important;
+  --grid-row-tint: #fde68a;
 }
 html.light tr.row-awaiting-token:hover {
   background-color: #fcd34d !important;
+  --grid-row-tint: #fcd34d;
 }
 /* Container left in the customer's yard waiting for its port token (nobody waiting: steady amber) */
 tr.row-yard-awaiting-token {
   background-color: rgba(245, 158, 11, 0.2) !important;
+  --grid-row-tint: rgba(245, 158, 11, 0.2);
   box-shadow: inset 6px 0 0 0 #f59e0b;
 }
 tr.row-yard-awaiting-token:hover {
   background-color: rgba(245, 158, 11, 0.28) !important;
+  --grid-row-tint: rgba(245, 158, 11, 0.28);
 }
 html.light tr.row-yard-awaiting-token {
   background-color: #fef3c7 !important;
+  --grid-row-tint: #fef3c7;
 }
 html.light tr.row-yard-awaiting-token:hover {
   background-color: #fde68a !important;
+  --grid-row-tint: #fde68a;
 }
 /* Waited longer than the Engine Config limit: red */
 tr.row-awaiting-token-overdue {
   background-color: rgba(244, 63, 94, 0.22) !important;
+  --grid-row-tint: rgba(244, 63, 94, 0.22);
   box-shadow: inset 6px 0 0 0 #e11d48;
 }
 tr.row-awaiting-token-overdue:hover {
   background-color: rgba(244, 63, 94, 0.3) !important;
+  --grid-row-tint: rgba(244, 63, 94, 0.3);
 }
 html.light tr.row-awaiting-token-overdue {
   background-color: #fecdd3 !important;
+  --grid-row-tint: #fecdd3;
 }
 html.light tr.row-awaiting-token-overdue:hover {
   background-color: #fda4af !important;
+  --grid-row-tint: #fda4af;
 }
 @media (prefers-reduced-motion: reduce) {
   tr.row-awaiting-token {
     animation: none;
     box-shadow: inset 6px 0 0 0 #f59e0b;
   }
+}
+
+/* ── Frozen (sticky-left) data-grid columns (FleetDataGrid frozenColumns) ──
+   The cell needs an opaque background so scrolled content does not show
+   through; the row's tint (--grid-row-tint) is layered on top of it. */
+.fleet-grid-frozen {
+  position: sticky;
+  background-color: color-mix(in srgb, var(--bg-surface) 60%, var(--bg-canvas));
+  background-image: linear-gradient(var(--grid-row-tint, transparent), var(--grid-row-tint, transparent));
+}
+html.light .fleet-grid-frozen {
+  background-color: var(--bg-surface);
+}
+.fleet-grid-frozen-head {
+  background-image: none;
+}
+/* Keep the row's coloured left stripe (an inset box-shadow on the <tr>). */
+tr > .fleet-grid-frozen:first-child {
+  box-shadow: inherit;
+}
+.fleet-grid-frozen-edge::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: -1px;
+  bottom: 0;
+  width: 8px;
+  transform: translateX(100%);
+  pointer-events: none;
+  border-left: 1px solid var(--border-subtle);
+  background: linear-gradient(to right, rgba(0, 0, 0, 0.18), transparent);
+}
+html.light .fleet-grid-frozen-edge::after {
+  background: linear-gradient(to right, rgba(15, 23, 42, 0.08), transparent);
 }
 
 /* ── Prominent Horizontal Scrollbar for Data Grids ── */

@@ -829,6 +829,7 @@ export function JobAssignmentTable({
       loading={loading}
       emptyMessage="No active drayage jobs in queue"
       gridName="DrayageAssignmentGrid"
+      frozenColumns={3}
       numbered={true}
       selectable={true}
       stickyBottomScrollbar={true}

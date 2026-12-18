@@ -542,9 +542,11 @@ export default function DrayageContainersPage() {
           </div>
         }
       >
-        <div className="overflow-x-auto">
+        {/* Rows scroll inside a viewport-high box so the panel's title/filter
+            bar and the sticky column header stay frozen while scrolling. */}
+        <div className="overflow-auto max-h-[calc(100vh-12rem)]">
           <table className="w-full text-xs text-left">
-            <thead className="bg-[var(--bg-main)] text-[var(--text-muted)] uppercase tracking-wider text-[10px] border-b border-[var(--border-subtle)]">
+            <thead className="sticky top-0 z-10 bg-[var(--bg-main)] text-[var(--text-muted)] uppercase tracking-wider text-[10px] shadow-[0_1px_0_var(--border-subtle)]">
               <tr>
                 <th className="py-2.5 px-3 font-semibold">Container Number</th>
                 <th className="py-2.5 px-3 font-semibold">Type & Weight</th>

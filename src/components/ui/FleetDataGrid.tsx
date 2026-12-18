@@ -13,7 +13,7 @@
  * state — no server round-trips, no external grid library. Styled with the
  * app's CSS custom properties so it follows the Light/Dark toggle.
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import {
   ArrowUp, ArrowDown, ChevronsUpDown, Search as SearchIcon, Columns3, Download,
@@ -123,6 +123,11 @@ interface DataGridProps<T> {
   stickyBottomScrollbar?: boolean;
   /** Optional minimum width for the table (e.g. '1420px') to guarantee comfortable column spacing & horizontal scrolling. */
   tableMinWidth?: string;
+  /**
+   * Freeze the first N visible data columns (plus the leading expand / # /
+   * checkbox columns) so they stay in place while the table scrolls sideways.
+   */
+  frozenColumns?: number;
 }
 
 const KPI_ACCENTS: Record<KpiAccent, { bg: string; text: string }> = {
@@ -149,7 +154,7 @@ export default function FleetDataGrid<T>({
   rows, columns, getRowId, onRowClick, selectedId, loading, emptyMessage = 'No rows',
   initialSort, toolbar = {}, kpis, filterChips, className = '', gridName = 'FleetDataGrid',
   numbered = false, numberRender, selectable = false, selectedIds, onSelectionChange, rowClassName,
-  expandable, stickyBottomScrollbar = true, tableMinWidth,
+  expandable, stickyBottomScrollbar = true, tableMinWidth, frozenColumns = 0,
 }: DataGridProps<T>) {
   const tb = { search: true, columns: true, density: true, filters: true, exportCsv: true, sortSelector: false, ...toolbar };
   const storageKey = useMemo(
@@ -608,6 +613,50 @@ export default function FleetDataGrid<T>({
   const leadingColCount = (expandable ? 1 : 0) + (numbered ? 1 : 0) + (selectable ? 1 : 0);
   const totalColCount = visibleColumns.length + leadingColCount;
 
+  // ── Frozen (sticky-left) columns ──
+  // Cell index: expand → # → checkbox → data columns. The left offset of each
+  // frozen cell is the summed width of the frozen cells before it, measured
+  // from the header row (widths change with content, density and resizing).
+  const numberedIdx = expandable ? 1 : 0;
+  const selectIdx = numberedIdx + (numbered ? 1 : 0);
+  const frozenCount =
+    frozenColumns > 0 ? leadingColCount + Math.min(frozenColumns, visibleColumns.length) : 0;
+  const headerRowRef = useRef<HTMLTableRowElement>(null);
+  const [frozenLefts, setFrozenLefts] = useState<number[]>([]);
+  useLayoutEffect(() => {
+    const tr = headerRowRef.current;
+    if (!tr || frozenCount === 0) {
+      setFrozenLefts((prev) => (prev.length ? [] : prev));
+      return;
+    }
+    const cells = Array.from(tr.children).slice(0, frozenCount) as HTMLElement[];
+    const measure = () => {
+      let acc = 0;
+      const next = cells.map((cell) => {
+        const left = acc;
+        acc += cell.getBoundingClientRect().width;
+        return left;
+      });
+      setFrozenLefts((prev) =>
+        prev.length === next.length && prev.every((v, i) => Math.abs(v - next[i]) < 0.5) ? prev : next,
+      );
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(measure);
+    cells.forEach((cell) => ro.observe(cell));
+    return () => ro.disconnect();
+  }, [frozenCount, visibleColumns, dense, loading]);
+
+  const frozenCell = (idx: number, header = false): { className: string; style?: React.CSSProperties } => {
+    if (idx >= frozenCount) return { className: '' };
+    const edge = idx === frozenCount - 1 ? ' fleet-grid-frozen-edge' : '';
+    return {
+      className: `fleet-grid-frozen${header ? ' fleet-grid-frozen-head' : ''}${edge}`,
+      style: { left: frozenLefts[idx] ?? 0, zIndex: header ? 3 : 2 },
+    };
+  };
+
   const exportCsv = () => {
     const cols = visibleColumns.filter(c => c.accessor);
     const esc = (s: string) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
@@ -930,15 +979,15 @@ export default function FleetDataGrid<T>({
           }}
         >
           <thead>
-            <tr className="border-b border-[var(--border-subtle)] text-[var(--text-faint)] text-[11px] uppercase tracking-wider bg-[var(--bg-surface)]/40">
+            <tr ref={headerRowRef} className="border-b border-[var(--border-subtle)] text-[var(--text-faint)] text-[11px] uppercase tracking-wider bg-[var(--bg-surface)]/40">
               {expandable && (
-                <th className="px-3 py-2.5 w-8" />
+                <th className={`px-3 py-2.5 w-8 ${frozenCell(0, true).className}`} style={frozenCell(0, true).style} />
               )}
               {numbered && (
-                <th className="px-3 py-2.5 font-medium text-left w-10">#</th>
+                <th className={`px-3 py-2.5 font-medium text-left w-10 ${frozenCell(numberedIdx, true).className}`} style={frozenCell(numberedIdx, true).style}>#</th>
               )}
               {selectable && (
-                <th className="px-3 py-2.5 w-10">
+                <th className={`px-3 py-2.5 w-10 ${frozenCell(selectIdx, true).className}`} style={frozenCell(selectIdx, true).style}>
                   <input
                     type="checkbox"
                     ref={headerCheckboxRef}
@@ -950,14 +999,15 @@ export default function FleetDataGrid<T>({
                   />
                 </th>
               )}
-              {visibleColumns.map(c => {
+              {visibleColumns.map((c, ci) => {
                 const sortable = c.sortable ?? !!c.accessor;
                 const isSorted = sort?.key === c.key;
                 const isDragOverHeader = dragOverColKey === c.key && draggedColKey !== c.key;
+                const fz = frozenCell(leadingColCount + ci, true);
                 return (
                   <th
                     key={c.key}
-                    style={c.width ? { width: c.width } : undefined}
+                    style={c.width || fz.style ? { ...(c.width ? { width: c.width } : {}), ...fz.style } : undefined}
                     draggable
                     onDragStart={() => setDraggedColKey(c.key)}
                     onDragOver={(e) => {
@@ -982,7 +1032,7 @@ export default function FleetDataGrid<T>({
                       setDragOverColKey(null);
                     }}
                     title="Click to sort · Drag header left/right to reorder column"
-                    className={`${alignClass(c.align)} px-3 py-2.5 font-medium select-none ${c.headerClassName ?? ''} ${sortable ? 'cursor-pointer hover:text-[var(--text-muted)]' : 'cursor-grab'} ${isDragOverHeader ? 'bg-violet-500/15 border-l-2 border-violet-500' : ''}`}
+                    className={`${alignClass(c.align)} px-3 py-2.5 font-medium select-none ${c.headerClassName ?? ''} ${sortable ? 'cursor-pointer hover:text-[var(--text-muted)]' : 'cursor-grab'} ${isDragOverHeader ? 'bg-violet-500/15 border-l-2 border-violet-500' : ''} ${fz.className}`}
                     onClick={sortable ? () => toggleSort(c.key) : undefined}
                   >
                     <span className="inline-flex items-center gap-1">
@@ -1000,13 +1050,14 @@ export default function FleetDataGrid<T>({
 
             {showFilters && (
               <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/40">
-                {expandable && <th className="px-2 py-1.5" />}
-                {numbered && <th className="px-2 py-1.5" />}
-                {selectable && <th className="px-2 py-1.5" />}
-                {visibleColumns.map(c => {
+                {expandable && <th className={`px-2 py-1.5 ${frozenCell(0, true).className}`} style={frozenCell(0, true).style} />}
+                {numbered && <th className={`px-2 py-1.5 ${frozenCell(numberedIdx, true).className}`} style={frozenCell(numberedIdx, true).style} />}
+                {selectable && <th className={`px-2 py-1.5 ${frozenCell(selectIdx, true).className}`} style={frozenCell(selectIdx, true).style} />}
+                {visibleColumns.map((c, ci) => {
                   const filterable = c.filter !== false && (c.filter !== undefined || !!c.accessor);
+                  const fz = frozenCell(leadingColCount + ci, true);
                   return (
-                    <th key={c.key} className="px-2 py-1.5">
+                    <th key={c.key} className={`px-2 py-1.5 ${fz.className}`} style={fz.style}>
                       {!filterable ? null : c.filter === 'select' ? (
                         <select value={colFilters[c.key] ?? ''} onChange={e => setColFilters(f => ({ ...f, [c.key]: e.target.value }))}
                           className="w-full bg-[var(--bg-surface)]/70 border border-[var(--border-subtle)] rounded-md px-2 py-1 text-xs text-[var(--text-main)] font-normal normal-case focus:outline-none focus:border-violet-500/40">
@@ -1049,21 +1100,21 @@ export default function FleetDataGrid<T>({
                       customRowCls
                         ? customRowCls
                         : selectedId === id
-                          ? 'bg-violet-500/10'
+                          ? 'bg-violet-500/10 [--grid-row-tint:rgba(139,92,246,0.10)]'
                           : isSelected
-                            ? 'bg-violet-500/5'
-                            : 'hover:bg-white/[0.03]'
+                            ? 'bg-violet-500/5 [--grid-row-tint:rgba(139,92,246,0.05)]'
+                            : 'hover:bg-white/[0.03] hover:[--grid-row-tint:rgba(255,255,255,0.03)]'
                     }`}>
                     {expandable && (
-                      <td className={`px-3 ${pad} text-[var(--text-faint)]`} onClick={isExpandableRow ? e => { e.stopPropagation(); toggleExpanded(id); } : undefined}>
+                      <td className={`px-3 ${pad} text-[var(--text-faint)] ${frozenCell(0).className}`} style={frozenCell(0).style} onClick={isExpandableRow ? e => { e.stopPropagation(); toggleExpanded(id); } : undefined}>
                         {isExpandableRow && (isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />)}
                       </td>
                     )}
                     {numbered && (
-                      <td className={`px-3 ${pad} text-left text-[var(--text-faint)] tabular-nums`}>{numberRender ? numberRender(row, i + 1) : i + 1}</td>
+                      <td className={`px-3 ${pad} text-left text-[var(--text-faint)] tabular-nums ${frozenCell(numberedIdx).className}`} style={frozenCell(numberedIdx).style}>{numberRender ? numberRender(row, i + 1) : i + 1}</td>
                     )}
                     {selectable && (
-                      <td className={`px-3 ${pad}`} onClick={e => e.stopPropagation()}>
+                      <td className={`px-3 ${pad} ${frozenCell(selectIdx).className}`} style={frozenCell(selectIdx).style} onClick={e => e.stopPropagation()}>
                         <input
                           type="checkbox"
                           checked={isSelected}
@@ -1073,11 +1124,14 @@ export default function FleetDataGrid<T>({
                         />
                       </td>
                     )}
-                    {visibleColumns.map(c => (
-                      <td key={c.key} className={`px-3 ${pad} ${alignClass(c.align)} ${c.cellClassName ?? 'text-[var(--text-muted)]'}`}>
-                        {c.render ? c.render(row) : (() => { const v = c.accessor?.(row); return v == null || v === '' ? '—' : String(v); })()}
-                      </td>
-                    ))}
+                    {visibleColumns.map((c, ci) => {
+                      const fz = frozenCell(leadingColCount + ci);
+                      return (
+                        <td key={c.key} style={fz.style} className={`px-3 ${pad} ${alignClass(c.align)} ${c.cellClassName ?? 'text-[var(--text-muted)]'} ${fz.className}`}>
+                          {c.render ? c.render(row) : (() => { const v = c.accessor?.(row); return v == null || v === '' ? '—' : String(v); })()}
+                        </td>
+                      );
+                    })}
                   </tr>
                   {isExpanded && (
                     <tr>
