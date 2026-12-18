@@ -9,6 +9,7 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
@@ -18,6 +19,7 @@ import android.location.LocationManager;
 import android.media.AudioAttributes;
 import android.media.RingtoneManager;
 import android.net.Uri;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -33,11 +35,13 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -58,10 +62,17 @@ public class Fleet360DispatchService extends Service {
     public static final String KEY_SESSION_TOKEN = "session_token";
     public static final String KEY_API_HOST = "api_host";
     public static final String KEY_DRIVER_NAME = "driver_name";
+    public static final String KEY_APP_MODE = "app_mode";
+    public static final String KEY_TECHNICIAN_ID = "technician_id";
     public static final String KEY_NOTIFIED_JOBS = "notified_job_keys";
     public static final String KEY_NOTIFIED_MSGS = "notified_msg_ids";
+    public static final String KEY_NOTIFIED_VISITS = "notified_visit_keys";
     public static final String KEY_INITIAL_MSG_SYNC = "initial_msg_sync_done";
     public static final String KEY_INITIAL_JOB_SYNC = "initial_job_sync_done";
+    public static final String KEY_INITIAL_VISIT_SYNC = "initial_visit_sync_done";
+
+    public static final String APP_MODE_DRIVER = "driver";
+    public static final String APP_MODE_TECHNICIAN = "technician";
 
     public static final String DEFAULT_API_HOST = "https://fleet360-app-production.up.railway.app";
     public static final String ALERT_CHANNEL_ID = "fleet360_dispatch_alerts_v2";
@@ -106,6 +117,38 @@ public class Fleet360DispatchService extends Service {
     private LocationManager locationManager;
     private boolean locationUpdatesRegistered = false;
     private long lastLocationPingEpochMs = 0L;
+    private long lastTechnicianVisitPollEpochMs = 0L;
+
+    public static boolean isTechnicianMode(Context context, SharedPreferences prefs) {
+        if (context != null) {
+            String pkg = context.getPackageName();
+            if (pkg != null && pkg.toLowerCase(Locale.US).contains("technician")) {
+                return true;
+            }
+        }
+        if (prefs != null) {
+            String mode = prefs.getString(KEY_APP_MODE, "");
+            if (APP_MODE_TECHNICIAN.equalsIgnoreCase(mode != null ? mode.trim() : "")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static int getDeviceBatteryPct(Context context) {
+        if (context == null) return -1;
+        try {
+            Intent batteryIntent = context.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (batteryIntent == null) return -1;
+            int level = batteryIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+            int scale = batteryIntent.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
+            if (level >= 0 && scale > 0) {
+                return Math.max(0, Math.min(100, Math.round((level * 100f) / scale)));
+            }
+        } catch (Exception ignored) {
+        }
+        return -1;
+    }
 
     private final LocationListener nativeLocationListener = new LocationListener() {
         @Override
@@ -331,6 +374,13 @@ public class Fleet360DispatchService extends Service {
             if (loc.hasBearing()) {
                 obj.put("heading", Math.round(loc.getBearing()));
             }
+            if (loc.hasAccuracy() && loc.getAccuracy() > 0) {
+                obj.put("accuracyM", Math.round(loc.getAccuracy()));
+            }
+            int batteryPct = getDeviceBatteryPct(context);
+            if (batteryPct >= 0) {
+                obj.put("batteryPct", batteryPct);
+            }
             obj.put("updatedAt", loc.getTime() > 0 ? loc.getTime() : System.currentTimeMillis());
             return obj.toString();
         } catch (Exception ignored) {
@@ -394,6 +444,14 @@ public class Fleet360DispatchService extends Service {
                 apiHost = DEFAULT_API_HOST;
             }
             apiHost = apiHost.trim().replaceAll("/+$", "");
+
+            // Field Service Technician APK / FIELD_TECHNICIAN sessions route GPS heartbeats
+            // and visit polling to dedicated FSM endpoints (/api/service-tickets/*), never
+            // the Logistics Driver drayage endpoint (/api/driver/jobs/DRIVER_TELEMETRY/status).
+            if (isTechnicianMode(this, prefs)) {
+                pollTechnicianVisitsAndLocation(prefs, apiHost, token.trim());
+                return;
+            }
 
             URL url = new URL(apiHost + "/api/driver-app/today/assignments");
             conn = (HttpURLConnection) url.openConnection();
@@ -520,7 +578,16 @@ public class Fleet360DispatchService extends Service {
                     os.write(bodyBytes);
                     os.flush();
                 }
-                pingConn.getResponseCode();
+                int pingCode = pingConn.getResponseCode();
+                if (pingCode == 403 && "DRIVER_TELEMETRY".equals(jobId)) {
+                    // Signed-in session lacks logistics driver permission (e.g. FIELD_TECHNICIAN
+                    // account); switch permanently to FSM Technician telemetry so pings land on
+                    // /api/service-tickets/technicians/location with zero 403 noise.
+                    prefs.edit().putString(KEY_APP_MODE, APP_MODE_TECHNICIAN).apply();
+                    lastLocationPingEpochMs = 0L;
+                    transmitTechnicianLocationPingIfDue(prefs, apiHost, token);
+                    return;
+                }
             } catch (Exception ignoredPing) {
             } finally {
                 if (pingConn != null) {
@@ -529,6 +596,195 @@ public class Fleet360DispatchService extends Service {
                     } catch (Exception ignoredDisc) {}
                 }
             }
+        }
+    }
+
+    /**
+     * Background worker for Fleet360 Field Technician sessions:
+     * 1. Transmits immediate on-login + 60-second live GPS + battery heartbeats to
+     *    POST /api/service-tickets/technicians/location (powering /service-tickets/dispatch Live Map).
+     * 2. Polls GET /api/service-tickets/visits every 15 seconds to fire heads-up notifications
+     *    when new field service visits are dispatched to this technician.
+     */
+    private void pollTechnicianVisitsAndLocation(
+        SharedPreferences prefs,
+        String apiHost,
+        String token
+    ) {
+        transmitTechnicianLocationPingIfDue(prefs, apiHost, token);
+
+        long now = System.currentTimeMillis();
+        if (lastTechnicianVisitPollEpochMs > 0L && (now - lastTechnicianVisitPollEpochMs < 15000L)) {
+            return;
+        }
+        lastTechnicianVisitPollEpochMs = now;
+
+        HttpURLConnection conn = null;
+        try {
+            String techId = prefs.getString(KEY_TECHNICIAN_ID, "");
+            String visitsPath = "/api/service-tickets/visits";
+            if (techId != null && !techId.trim().isEmpty()) {
+                visitsPath += "?technicianId=" + URLEncoder.encode(techId.trim(), "UTF-8");
+            }
+            URL url = new URL(apiHost + visitsPath);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(8000);
+            conn.setUseCaches(false);
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("Cache-Control", "no-cache");
+            conn.setRequestProperty("Authorization", "Bearer " + token);
+            conn.setRequestProperty("Cookie", "xl-session=" + token);
+
+            int code = conn.getResponseCode();
+            if (code != 200) {
+                return;
+            }
+
+            InputStream in = conn.getInputStream();
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    sb.append(line);
+                }
+            }
+            JSONObject data = new JSONObject(sb.toString());
+            JSONArray visits = data.optJSONArray("visits");
+            processTechnicianVisits(prefs, visits);
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) {
+                try {
+                    conn.disconnect();
+                } catch (Exception ignoredDisc) {}
+            }
+        }
+    }
+
+    private void transmitTechnicianLocationPingIfDue(
+        SharedPreferences prefs,
+        String apiHost,
+        String token
+    ) {
+        long now = System.currentTimeMillis();
+        if (lastLocationPingEpochMs > 0L && (now - lastLocationPingEpochMs < 60000L)) {
+            return;
+        }
+
+        Location loc = getBestAvailableLocation(this);
+        if (loc == null || (loc.getLatitude() == 0.0 && loc.getLongitude() == 0.0)) {
+            startNativeLocationUpdates();
+            return;
+        }
+
+        lastLocationPingEpochMs = now;
+        HttpURLConnection pingConn = null;
+        try {
+            URL pingUrl = new URL(apiHost + "/api/service-tickets/technicians/location");
+            pingConn = (HttpURLConnection) pingUrl.openConnection();
+            pingConn.setRequestMethod("POST");
+            pingConn.setConnectTimeout(8000);
+            pingConn.setReadTimeout(8000);
+            pingConn.setDoOutput(true);
+            pingConn.setUseCaches(false);
+            pingConn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            pingConn.setRequestProperty("Accept", "application/json");
+            pingConn.setRequestProperty("Authorization", "Bearer " + token);
+            pingConn.setRequestProperty("Cookie", "xl-session=" + token);
+
+            JSONObject payload = new JSONObject();
+            String techId = prefs.getString(KEY_TECHNICIAN_ID, "");
+            if (techId != null && !techId.trim().isEmpty()) {
+                payload.put("technicianId", techId.trim());
+            }
+            payload.put("latitude", loc.getLatitude());
+            payload.put("longitude", loc.getLongitude());
+            if (loc.hasAccuracy() && loc.getAccuracy() > 0) {
+                payload.put("accuracyM", Math.round(loc.getAccuracy()));
+            }
+            int batteryPct = getDeviceBatteryPct(this);
+            if (batteryPct >= 0) {
+                payload.put("batteryPct", batteryPct);
+            }
+
+            byte[] bodyBytes = payload.toString().getBytes(StandardCharsets.UTF_8);
+            try (OutputStream os = pingConn.getOutputStream()) {
+                os.write(bodyBytes);
+                os.flush();
+            }
+
+            int code = pingConn.getResponseCode();
+            if (code == 200) {
+                try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(pingConn.getInputStream(), StandardCharsets.UTF_8)
+                )) {
+                    StringBuilder sb = new StringBuilder();
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        sb.append(line);
+                    }
+                    JSONObject resObj = new JSONObject(sb.toString());
+                    String resolvedTechId = resObj.optString("technicianId", "").trim();
+                    if (!resolvedTechId.isEmpty() && !resolvedTechId.equals(techId)) {
+                        prefs.edit().putString(KEY_TECHNICIAN_ID, resolvedTechId).apply();
+                    }
+                } catch (Exception ignoredBody) {
+                }
+            }
+        } catch (Exception ignoredPing) {
+        } finally {
+            if (pingConn != null) {
+                try {
+                    pingConn.disconnect();
+                } catch (Exception ignoredDisc) {}
+            }
+        }
+    }
+
+    private synchronized void processTechnicianVisits(SharedPreferences prefs, JSONArray visits) {
+        if (visits == null) return;
+        Set<String> notifiedVisits = new HashSet<>(
+            prefs.getStringSet(KEY_NOTIFIED_VISITS, new HashSet<>())
+        );
+        boolean initialSyncDone = prefs.getBoolean(KEY_INITIAL_VISIT_SYNC, false);
+        boolean changed = false;
+
+        for (int i = 0; i < visits.length(); i++) {
+            JSONObject v = visits.optJSONObject(i);
+            if (v == null) continue;
+            String id = v.optString("id", "").trim();
+            if (id.isEmpty()) continue;
+            String status = v.optString("status", "").toUpperCase(Locale.US).trim();
+            if (!"DISPATCHED".equals(status) && !"SCHEDULED".equals(status)) {
+                continue;
+            }
+            String visitKey = id + ":" + status;
+            if (!notifiedVisits.contains(visitKey)) {
+                notifiedVisits.add(visitKey);
+                changed = true;
+                if (initialSyncDone) {
+                    String readable = v.optString("ticketReadableId", "Work Order");
+                    String titleText = v.optString("ticketTitle", "Field Service Visit");
+                    String priority = v.optString("ticketPriority", "");
+                    int visitNo = v.optInt("visitNumber", 1);
+                    String notifTitle = "🔧 Visit Dispatched: " + readable + " (#" + visitNo + ")";
+                    String notifBody = titleText + (priority.isEmpty() ? "" : " · Priority: " + priority);
+                    postAlertNotification(notifTitle, notifBody, computeNotificationId("fsm-visit-" + id));
+                }
+            }
+        }
+
+        if (!initialSyncDone || changed) {
+            SharedPreferences.Editor editor = prefs.edit();
+            if (!initialSyncDone) {
+                editor.putBoolean(KEY_INITIAL_VISIT_SYNC, true);
+            }
+            if (changed) {
+                editor.putStringSet(KEY_NOTIFIED_VISITS, notifiedVisits);
+            }
+            editor.apply();
         }
     }
 
@@ -781,10 +1037,17 @@ public class Fleet360DispatchService extends Service {
         }
         PendingIntent pendingIntent = PendingIntent.getActivity(this, BG_NOTIFICATION_ID, intent, flags);
 
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        boolean techMode = isTechnicianMode(this, prefs);
+        String fgTitle = techMode ? "Fleet360 Field Technician Connected" : "Fleet360 Dispatch Connected";
+        String fgText = techMode
+            ? "Live GPS tracking & field visit dispatch alerts active"
+            : "Listening for new container job assignments & dispatcher alerts";
+
         return new NotificationCompat.Builder(this, BG_CHANNEL_ID)
             .setSmallIcon(getApplicationInfo().icon)
-            .setContentTitle("Fleet360 Dispatch Connected")
-            .setContentText("Listening for new container job assignments & dispatcher alerts")
+            .setContentTitle(fgTitle)
+            .setContentText(fgText)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setOngoing(true)

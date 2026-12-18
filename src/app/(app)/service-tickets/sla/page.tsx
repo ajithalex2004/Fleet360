@@ -8,15 +8,15 @@ import {
   ShieldCheck,
   RefreshCw,
   Zap,
-  ArrowUpRight,
-  BellRing,
   PhoneCall,
   ChevronRight,
   Calendar,
+  Sparkles,
 } from 'lucide-react';
 import Link from 'next/link';
 import { ACTIVE_TOGGLE } from '@/lib/ui/toggle';
 import { BACK_BUTTON } from '@/lib/ui/toggle';
+import { KpiCard, StatGrid } from '@/components/ui/page-theme';
 
 interface SlaEvaluationItem {
   ticketId: string;
@@ -50,6 +50,7 @@ interface SlaSummary {
 export default function ServiceTicketsSlaControlTower() {
   const [loading, setLoading] = useState(true);
   const [sweeping, setSweeping] = useState(false);
+  const [autoSweeping, setAutoSweeping] = useState(false);
   const [summary, setSummary] = useState<SlaSummary | null>(null);
   const [evaluations, setEvaluations] = useState<SlaEvaluationItem[]>([]);
   const [filterTier, setFilterTier] = useState<'ALL' | 'TIER_2' | 'TIER_3'>('ALL');
@@ -90,7 +91,7 @@ export default function ServiceTicketsSlaControlTower() {
         const escalatedCount = json.sweepResult?.autoEscalatedTickets?.length || 0;
         const alertsCount = json.sweepResult?.directorAlerts?.length || 0;
         setSweepNotice(
-          `✅ Sweep Complete: Auto-escalated ${escalatedCount} unacknowledged tickets. Generated ${alertsCount} Director alerts.`
+          `✅ Sweep Complete: Auto-escalated ${escalatedCount} unacknowledged requests. Generated ${alertsCount} Director alerts.`
         );
         await fetchSlaData();
       }
@@ -99,6 +100,32 @@ export default function ServiceTicketsSlaControlTower() {
       setSweepNotice('❌ Failed to execute SLA sweep');
     } finally {
       setSweeping(false);
+    }
+  };
+
+  const handleRunAutomationSweep = async () => {
+    setAutoSweeping(true);
+    setSweepNotice(null);
+    try {
+      const res = await fetch('/api/service-tickets/automation/sweep', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.ok && json?.ok) {
+        const rep = json.report;
+        setSweepNotice(
+          `✅ Automation Sweep Complete: Evaluated ${rep?.evaluatedTickets ?? 0} request(s) — auto-closed ${rep?.autoClosedCount ?? 0}, sent ${rep?.remindersSentCount ?? 0} reminder(s).`
+        );
+        await fetchSlaData();
+      } else {
+        setSweepNotice(`❌ ${json?.error ?? 'Failed to execute automation sweep'}`);
+      }
+    } catch (e) {
+      console.error('Automation sweep failed', e);
+      setSweepNotice('❌ Failed to execute automation sweep');
+    } finally {
+      setAutoSweeping(false);
     }
   };
 
@@ -125,16 +152,37 @@ export default function ServiceTicketsSlaControlTower() {
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <Link
             href="/service-tickets"
             className={BACK_BUTTON}
           >
-            ← Back to Tickets
+            ← Back to Requests
+          </Link>
+          <Link
+            href="/service-tickets/sla/config"
+            className="px-3.5 py-2 rounded-xl bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/40 text-cyan-200 font-semibold text-xs flex items-center gap-1.5 transition-all"
+          >
+            <Calendar className="w-3.5 h-3.5 text-cyan-300" /> Calendars &amp; Webhooks
           </Link>
           <button
+            onClick={handleRunAutomationSweep}
+            disabled={autoSweeping || sweeping}
+            className="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-semibold text-xs flex items-center gap-2 shadow-lg shadow-violet-600/25 transition-all disabled:opacity-50"
+          >
+            {autoSweeping ? (
+              <>
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" /> Running...
+              </>
+            ) : (
+              <>
+                <Sparkles className="w-3.5 h-3.5 text-violet-200" /> Run Automation Sweep
+              </>
+            )}
+          </button>
+          <button
             onClick={handleRunSweep}
-            disabled={sweeping}
+            disabled={sweeping || autoSweeping}
             className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-semibold text-xs flex items-center gap-2 shadow-lg shadow-rose-600/30 transition-all disabled:opacity-50"
           >
             {sweeping ? (
@@ -160,44 +208,13 @@ export default function ServiceTicketsSlaControlTower() {
       )}
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3.5">
-        <div className="p-4 rounded-2xl bg-slate-900/60 border border-slate-800">
-          <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-            Total Open Tickets
-          </div>
-          <div className="text-2xl font-bold text-white mt-1">{summary?.totalOpen ?? 0}</div>
-        </div>
-
-        <div className="p-4 rounded-2xl bg-slate-900/60 border border-emerald-500/20">
-          <div className="text-[11px] font-semibold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
-            <ShieldCheck className="w-3.5 h-3.5" /> Tier 1 Normal
-          </div>
-          <div className="text-2xl font-bold text-emerald-400 mt-1">{summary?.tier1Normal ?? 0}</div>
-        </div>
-
-        <div className="p-4 rounded-2xl bg-slate-900/60 border border-amber-500/20">
-          <div className="text-[11px] font-semibold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
-            <AlertTriangle className="w-3.5 h-3.5" /> Tier 2 Escalated
-          </div>
-          <div className="text-2xl font-bold text-amber-400 mt-1">{summary?.tier2Escalated ?? 0}</div>
-        </div>
-
-        <div className="p-4 rounded-2xl bg-slate-900/60 border border-rose-500/30">
-          <div className="text-[11px] font-semibold text-rose-400 uppercase tracking-wider flex items-center gap-1.5">
-            <Flame className="w-3.5 h-3.5 text-rose-500" /> Tier 3 Breached
-          </div>
-          <div className="text-2xl font-bold text-rose-400 mt-1">{summary?.tier3Breached ?? 0}</div>
-        </div>
-
-        <div className="p-4 rounded-2xl bg-slate-900/60 border border-slate-800">
-          <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-            On-Time Compliance
-          </div>
-          <div className="text-2xl font-bold text-emerald-400 mt-1">
-            {summary?.onTimeComplianceRate ?? 100}%
-          </div>
-        </div>
-      </div>
+      <StatGrid cols={5}>
+        <KpiCard label="Total Open Requests" value={summary?.totalOpen ?? 0} icon={Clock} accent="slate" />
+        <KpiCard label="Tier 1 Normal" value={summary?.tier1Normal ?? 0} icon={ShieldCheck} accent="emerald" />
+        <KpiCard label="Tier 2 Escalated" value={summary?.tier2Escalated ?? 0} icon={AlertTriangle} accent="amber" />
+        <KpiCard label="Tier 3 Breached" value={summary?.tier3Breached ?? 0} icon={Flame} accent="rose" />
+        <KpiCard label="On-Time Compliance" value={`${summary?.onTimeComplianceRate ?? 100}%`} icon={ShieldCheck} accent="emerald" />
+      </StatGrid>
 
       {/* Escalation Policy Banner */}
       <div className="p-4 rounded-2xl bg-gradient-to-r from-slate-900 to-slate-900/50 border border-slate-800 text-xs text-slate-300 grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -207,7 +224,7 @@ export default function ServiceTicketsSlaControlTower() {
             24/7/365 Emergency Clock Policy
           </div>
           <p className="text-slate-400 text-[11px]">
-            Applies to <strong>TOWING</strong>, <strong>INCIDENT</strong>, and High-Priority <strong>MAINTENANCE</strong>. Unacknowledged tickets escalate to Supervisor at 15m, and page Director at 30m / SLA Breach.
+            Applies to <strong>TOWING</strong>, <strong>INCIDENT</strong>, and High-Priority <strong>MAINTENANCE</strong>. Unacknowledged requests escalate to Supervisor at 15m, and page Director at 30m / SLA Breach.
           </p>
         </div>
         <div className="space-y-1">
@@ -271,7 +288,7 @@ export default function ServiceTicketsSlaControlTower() {
           <table className="w-full text-xs text-left">
             <thead className="bg-slate-950 text-slate-400 font-semibold border-b border-slate-800 uppercase tracking-wider text-[10px]">
               <tr>
-                <th className="py-3 px-4">Ticket</th>
+                <th className="py-3 px-4">Request</th>
                 <th className="py-3 px-4">Type & Clock</th>
                 <th className="py-3 px-4">Status & Priority</th>
                 <th className="py-3 px-4">Elapsed (Mins)</th>
@@ -285,7 +302,7 @@ export default function ServiceTicketsSlaControlTower() {
               {filteredItems.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-8 text-center text-slate-500 text-xs">
-                    No active tickets matching the selected SLA filter.
+                    No active requests matching the selected SLA filter.
                   </td>
                 </tr>
               ) : (

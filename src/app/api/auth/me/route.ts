@@ -1,4 +1,5 @@
 export const dynamic = 'force-dynamic';
+export const runtime = 'nodejs';
 
 /**
  * GET /api/auth/me
@@ -7,7 +8,7 @@ export const dynamic = 'force-dynamic';
  *
  * Response:
  * {
- *   userId, tenantId, plan, role,
+ *   userId, tenantId, tenantName, tenantCode, plan, role,
  *   navPermissions: Record<navKey, boolean>,  // only relevant for TENANT_ADMIN
  *   isSuperAdmin: boolean,
  *   isReadOnly: boolean,  // true when plan=TRIAL and not fleet
@@ -16,8 +17,10 @@ export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
-import { withTenantRls } from '@/lib/rls';
+import { withPlatformAdmin, withTenantRls } from '@/lib/rls';
 import { getBranding } from '@/lib/branding';
+import { bearerToken } from '@/lib/secure-compare';
+import { isSessionRevokedInPostgres } from '@/lib/auth/durable-session-revocation';
 
 import { tenantModulesFor } from '@/lib/module-policies';
 type PermRow   = { nav_key: string; enabled: boolean };
@@ -33,6 +36,32 @@ export async function GET(request: NextRequest) {
   if (!userId || !tenantId || !role) {
     return NextResponse.json(
       { error: 'Not authenticated' },
+      { status: 401, headers: { 'Cache-Control': 'private, no-store' } },
+    );
+  }
+
+  // Authoritative PostgreSQL revocation check (Track C): catches sessions
+  // revoked during a Redis outage/flush and self-heals Redis on hit.
+  const sessionId = request.headers.get('x-session-id')?.trim() || undefined;
+  const rawIat = request.headers.get('x-session-iat');
+  const parsedIat = rawIat ? Number(rawIat) : NaN;
+  const issuedAtMs = Number.isFinite(parsedIat) && parsedIat > 0 ? parsedIat : 0;
+  const rawToken =
+    bearerToken(request.headers) ||
+    request.cookies?.get('xl-session')?.value ||
+    request.cookies?.get('xl-driver-session')?.value ||
+    undefined;
+
+  const durableRevocation = await isSessionRevokedInPostgres({
+    rawToken,
+    sid: sessionId,
+    userId,
+    tenantId,
+    issuedAtMs,
+  });
+  if (durableRevocation.revoked) {
+    return NextResponse.json(
+      { error: 'Session revoked' },
       { status: 401, headers: { 'Cache-Control': 'private, no-store' } },
     );
   }
@@ -73,26 +102,38 @@ export async function GET(request: NextRequest) {
         ).then(rows => tenantModulesFor(rows.map(r => r.module), plan))
         .catch(() => [] as string[]),
 
-    // 3. Tenant display name & default language
-    tx.$queryRawUnsafe<{ name: string; default_language: string | null }[]>(
-      `SELECT name, default_language FROM tenants WHERE id = $1 LIMIT 1`,
+    // 3. Tenant display name, code & default language
+    tx.$queryRawUnsafe<{ name: string; code: string | null; default_language: string | null }[]>(
+      `SELECT name, code, default_language FROM tenants WHERE id = $1 LIMIT 1`,
       tenantId,
     ).then(rows => ({
       tenantName: rows[0]?.name ?? '',
+      tenantCode: rows[0]?.code ?? null,
       defaultLanguage: rows[0]?.default_language ?? 'en',
-    })).catch(() => ({ tenantName: '', defaultLanguage: 'en' })),
+    })).catch(() => ({ tenantName: '', tenantCode: null as string | null, defaultLanguage: 'en' })),
 
     // 4. White-label branding (best-effort). Uses its own client rather than
     //    tx, so it is not covered by this scope — see note in the PR.
     getBranding(tenantId).catch(() => null),
     ]),
+    { skipSessionRevocationGuard: true },
   );
+
+  // The signed-in user's own profile (mobile apps' "My Profile"). The User table is global
+  // (no RLS), read the same way /api/admin/change-password reads it. Best-effort.
+  const profileUser = await withPlatformAdmin(prisma, (tx) =>
+    tx.user.findUnique({
+      where: { id: userId },
+      select: { firstName: true, lastName: true, email: true, username: true, employeeId: true },
+    }),
+  ).catch(() => null);
 
   return NextResponse.json(
     {
       userId,
       tenantId,
       tenantName: tenantInfo.tenantName,
+      tenantCode: tenantInfo.tenantCode,
       defaultLanguage: tenantInfo.defaultLanguage,
       plan,
       role,
@@ -101,6 +142,7 @@ export async function GET(request: NextRequest) {
       enabledModules, // [] means "no restriction" for SUPER_ADMIN; non-empty = explicit whitelist
       impersonatedBy: impersonatedBy || null,
       branding,
+      user: profileUser,
     },
     {
       headers: {

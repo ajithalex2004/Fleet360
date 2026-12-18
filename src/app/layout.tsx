@@ -2,8 +2,15 @@ import type { Metadata } from "next";
 import { headers } from "next/headers";
 import "./globals.css";
 import AppRuntime from "@/components/AppRuntime";
+import PublicPortalRuntime from "@/components/PublicPortalRuntime";
 
 const PUBLIC_MARKETING_PATHS = new Set(["/", "/operations-review"]);
+const STANDALONE_PORTAL_PREFIXES = [
+  "/rac-portal",
+  "/leasing-portal",
+  "/carrier-portal",
+  "/sign/",
+];
 
 export const metadata: Metadata = {
   title: {
@@ -38,12 +45,12 @@ export const metadata: Metadata = {
 };
 
 // Applies the saved theme class to <html> before paint, so there is no flash of
-// the wrong theme on load. Defaults to dark (the app's baseline).
+// the wrong theme on load. Defaults to light when no theme was saved.
 //
 // The driver app (/driver-app/*) is permanently dark — drivers in the
 // desert need high contrast and the mobile UI was designed dark-only.
 // We force dark for those routes regardless of the saved preference.
-const THEME_NO_FLASH = `(function(){try{var path=window.location.pathname;var isDriverApp=path.indexOf('/driver-app')===0;var c=localStorage.getItem('fleet360-theme')||'dark';var d=isDriverApp||c==='dark'||(c==='auto'&&window.matchMedia('(prefers-color-scheme: dark)').matches);var e=document.documentElement;e.classList.add(d?'dark':'light');e.style.colorScheme=d?'dark':'light';}catch(_){document.documentElement.classList.add('dark');}})();`;
+const THEME_NO_FLASH = `(function(){try{var path=window.location.pathname;var isDriverApp=path.indexOf('/driver-app')===0;var c=localStorage.getItem('fleet360-theme')||'light';var d=isDriverApp||c==='dark'||(c==='auto'&&window.matchMedia('(prefers-color-scheme: dark)').matches);var e=document.documentElement;e.classList.add(d?'dark':'light');e.style.colorScheme=d?'dark':'light';}catch(_){document.documentElement.classList.add('light');}})();`;
 
 // Registers the stale-chunk recovery listener before any webpack chunk —
 // including the root layout's own chunk — has a chance to load. The React
@@ -67,13 +74,24 @@ const CHUNK_ERROR_RECOVERY = `(function(){var K='fleet360-chunk-reload-at',W=100
 // installs — this unregisters any already-installed worker whose scope
 // isn't correctly narrowed, clears its cache, and reloads once so the
 // affected tab immediately starts hitting the network again.
-const SW_SCOPE_CLEANUP = `(function(){if(!('serviceWorker' in navigator))return;var K='fleet360-sw-cleanup-done';try{if(sessionStorage.getItem(K))return;}catch(_){}navigator.serviceWorker.getRegistrations().then(function(regs){var bad=regs.filter(function(r){return (r.scope||'').indexOf('/rental/counter')===-1;});if(bad.length===0)return;Promise.all(bad.map(function(r){return r.unregister();})).then(function(){try{sessionStorage.setItem(K,'1');}catch(_){}var clear=(window.caches&&caches.keys)?caches.keys().then(function(names){return Promise.all(names.map(function(n){return caches.delete(n);}));}):Promise.resolve();clear.catch(function(){}).then(function(){window.location.reload();});});}).catch(function(){});})();`;
+// NOTE: /push-sw.js is intentionally push-only (zero fetch handler / zero cache)
+// and is preserved on scope `/` so Web Push notifications work across all modules.
+const SW_SCOPE_CLEANUP = `(function(){if(!('serviceWorker' in navigator))return;var K='fleet360-sw-cleanup-done';try{if(sessionStorage.getItem(K))return;}catch(_){}navigator.serviceWorker.getRegistrations().then(function(regs){var bad=regs.filter(function(r){var s=(r.active&&r.active.scriptURL)||(r.waiting&&r.waiting.scriptURL)||(r.installing&&r.installing.scriptURL)||'';if(s.indexOf('/push-sw.js')!==-1||s.indexOf('/customer-portal-sw.js')!==-1)return false;return (r.scope||'').indexOf('/rental/counter')===-1;});if(bad.length===0)return;Promise.all(bad.map(function(r){return r.unregister();})).then(function(){try{sessionStorage.setItem(K,'1');}catch(_){}var clear=(window.caches&&caches.keys)?caches.keys().then(function(names){return Promise.all(names.map(function(n){return caches.delete(n);}));}):Promise.resolve();clear.catch(function(){}).then(function(){window.location.reload();});});}).catch(function(){});})();`;
 
 const LANG_NO_FLASH = `(function(){try{var l=localStorage.getItem('xlai_language')||'en';document.documentElement.lang=l;document.documentElement.dir=l==='ar'?'rtl':'ltr';}catch(_){document.documentElement.lang='en';document.documentElement.dir='ltr';}})();`;
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const pathname = (await headers()).get("x-fleet-path");
-  const content = PUBLIC_MARKETING_PATHS.has(pathname ?? "") ? children : <AppRuntime>{children}</AppRuntime>;
+  const pathname = (await headers()).get("x-fleet-path") ?? "";
+  const isStandalonePortal = STANDALONE_PORTAL_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(prefix),
+  );
+  const content = PUBLIC_MARKETING_PATHS.has(pathname) ? (
+    children
+  ) : isStandalonePortal ? (
+    <PublicPortalRuntime>{children}</PublicPortalRuntime>
+  ) : (
+    <AppRuntime>{children}</AppRuntime>
+  );
 
   return (
     <html lang="en" dir="ltr" suppressHydrationWarning>

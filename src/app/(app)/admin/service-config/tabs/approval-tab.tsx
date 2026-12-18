@@ -62,7 +62,7 @@ export function ApprovalTab({ typeId, scopeId, scopeLookup, typeKey, onSwitchTab
   return (
     <div className="space-y-6 max-w-3xl">
       <Section title="Approval gate">
-        <Toggle label="Approval required" hint="Tickets/requests start in 'Awaiting Approval'"
+        <Toggle label="Approval required" hint="Requests start in 'Awaiting Approval'"
           checked={rules.approvalRequired} onChange={v => patch({ approvalRequired: v })} />
         <div className={`grid grid-cols-1 md:grid-cols-2 gap-3 ${rules.approvalRequired ? '' : 'opacity-50 pointer-events-none'}`}>
           <Field label="Approval levels" hint="Number of sequential approvers (1–5)">

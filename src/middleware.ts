@@ -17,9 +17,8 @@ import { verifySession } from '@/lib/tenant-session';
 import { proxyToGoBackend } from '@/lib/api-shim';
 import { API_VERSION_HEADER, CURRENT_API_VERSION } from '@/lib/api-version';
 import {
-  PUBLIC_EXACT,
-  PUBLIC_PREFIXES,
-  PROTECTED_UI_PREFIXES,
+  isPublicPath,
+  isProtectedUiPath,
   CRON_SESSION_BYPASS_PATHS,
 } from '@/lib/auth-route-policies';
 import { computeRateLimit, getRateLimiter } from '@/lib/rate-limit-scope';
@@ -56,8 +55,7 @@ if (typeof setInterval !== 'undefined') {
 // Update the lists there so the architectural test stays in sync.
 
 function isPublicRoute(pathname: string): boolean {
-  if (PUBLIC_EXACT.includes(pathname)) return true;
-  return PUBLIC_PREFIXES.some(prefix => pathname.startsWith(prefix));
+  return isPublicPath(pathname);
 }
 
 // Rate-limit routing (per-tenant/path for normal APIs, per-driver
@@ -86,7 +84,17 @@ function hasValidCronSecret(request: NextRequest): boolean {
 }
 
 function isProtectedUiRoute(pathname: string): boolean {
-  return PROTECTED_UI_PREFIXES.some(prefix => pathname.startsWith(prefix));
+  return isProtectedUiPath(pathname);
+}
+
+/** Static PWA manifest & service-worker files served directly from public/. */
+function isStaticPwaAsset(pathname: string): boolean {
+  return (
+    pathname === '/manifest.json' ||
+    /^\/manifest-[a-z0-9_-]+\.json$/i.test(pathname) ||
+    pathname === '/counter-sw.js' ||
+    pathname === '/push-sw.js'
+  );
 }
 
 /**
@@ -183,7 +191,7 @@ function applyCorsHeaders(res: NextResponse, origin: string | null): NextRespons
     res.headers.set('Access-Control-Allow-Origin', origin);
     res.headers.set('Access-Control-Allow-Credentials', 'true');
     res.headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS, PATCH');
-    res.headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+    res.headers.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, X-Offline-Client, X-Offline-Item-Id, X-Offline-Created-At, X-Offline-Attempts, X-Offline-Sync-Id, X-Offline-Timestamp');
     res.headers.set('Vary', 'Origin');
   }
   return res;
@@ -208,7 +216,7 @@ async function middlewareInner(request: NextRequest, origin: string | null): Pro
     if (origin && isAllowedCorsOrigin(origin)) {
       corsHeaders.set('Access-Control-Allow-Origin', origin);
       corsHeaders.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS, PATCH');
-      corsHeaders.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+      corsHeaders.set('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With, X-Offline-Client, X-Offline-Item-Id, X-Offline-Created-At, X-Offline-Attempts, X-Offline-Sync-Id, X-Offline-Timestamp');
       corsHeaders.set('Access-Control-Allow-Credentials', 'true');
       corsHeaders.set('Access-Control-Max-Age', '86400');
       corsHeaders.set('Vary', 'Origin');
@@ -276,20 +284,12 @@ async function middlewareInner(request: NextRequest, origin: string | null): Pro
     if (landing?.role === PARTNER_TENANT_ROLE) return partnerHomeRedirect(request);
   }
 
-  // 1. Public routes — no session required. Client-sent identity headers
-  // are removed; driver-app requests get the identity of their verified
-  // session cookie, if they have one.
-  if (pathname.startsWith('/api/driver/')) {
-    const driverSession = await verifyDriverAppSession(request);
-    if (driverSession) {
-      const refusal = residencyRefusal(pathname, driverSession.dataResidency);
-      if (refusal) return refusal;
-      return NextResponse.next({
-        request: { headers: withVerifiedIdentity(request.headers, driverSession) },
-      });
-    }
+  // 1. Public routes & static PWA manifests — no session required. Browsers
+  // fetch web app manifests with `credentials: 'omit'` by default, so they
+  // must never redirect to /login. Client-sent identity headers are removed.
+  if (isStaticPwaAsset(pathname)) {
+    return NextResponse.next({ request: { headers: sanitizedHeaders } });
   }
-
   if (isPublicRoute(pathname)) {
     // Preserve legacy targeting as an untrusted selector. Public job handlers
     // must authenticate independently before honoring it.
@@ -312,7 +312,7 @@ async function middlewareInner(request: NextRequest, origin: string | null): Pro
   }
 
   // 2. Verify session cookie (or Bearer session token from mobile APK WebView)
-  const token = bearerToken(request.headers) || request.cookies.get('xl-session')?.value;
+  const token = bearerToken(request.headers) || request.cookies.get('xl-session')?.value || request.cookies.get('xl-driver-session')?.value;
   const session = token ? await verifySession(token).catch(() => null) : null;
 
   // 3. Handle unauthenticated requests
@@ -325,11 +325,15 @@ async function middlewareInner(request: NextRequest, origin: string | null): Pro
       );
     }
 
-    // Protected UI routes → redirect to /login
+    // Protected UI routes → redirect to /login (preserving safe same-origin return path)
     if (isProtectedUiRoute(pathname) || isDocumentNavigation(request)) {
       const url = request.nextUrl.clone();
+      const returnPath =
+        pathname && pathname.startsWith('/') && !pathname.startsWith('//') && pathname !== '/login' && pathname !== '/platform'
+          ? pathname
+          : '';
       url.pathname = '/login';
-      url.search = '';
+      url.search = returnPath ? `?next=${encodeURIComponent(returnPath)}` : '';
       return NextResponse.redirect(url);
     }
 
@@ -379,7 +383,7 @@ async function middlewareInner(request: NextRequest, origin: string | null): Pro
 
   // 4a. Authorization dry run (src/lib/authz/dry-run.ts): answer the admin
   // gate and policy decision in headers without running anything.
-  const effectiveAuthzRole = session.impersonatedBy ? 'SUPER_ADMIN' : session.role;
+  const effectiveAuthzRole = session.role;
   if (pathname.startsWith('/api/') && request.headers.get(DRY_RUN_HEADER) === '1') {
     const level = isAdminApiPath(pathname) ? requiredAdminLevel(pathname, request.method) : null;
     const headers = dryRunHeaders({
@@ -494,9 +498,9 @@ export const config = {
      * Match all paths EXCEPT:
      *  - _next/static (static files)
      *  - _next/image  (image optimisation)
-     *  - favicon.ico
+     *  - static brand icons & PWA files in public/ (avoiding unnecessary session/Redis hits)
      *  - /static/* (public static assets)
      */
-    '/((?!_next/static|_next/image|favicon\\.ico|static/).*)',
+    '/((?!_next/static|_next/image|favicon\\.ico|favicon\\.png|icon-192\\.png|icon-512\\.png|logo-fleet360\\.png|manifest\\.json|manifest-technician\\.json|manifest-customer-portal\\.json|counter-sw\\.js|customer-portal-sw\\.js|push-sw\\.js|static/).*)',
   ],
 };

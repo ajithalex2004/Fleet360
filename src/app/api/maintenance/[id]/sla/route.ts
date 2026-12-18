@@ -10,7 +10,7 @@ import { prisma } from '@/lib/prisma';
 import { computeSLASnapshot } from '@/lib/maintenance/sla-engine';
 import type { MaintenanceRequest, MaintenanceStatus } from '@/types/maintenance';
 
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 export async function GET(
     _req: NextRequest,
     props: { params: Promise<{ id: string }> },

@@ -30,7 +30,7 @@ export async function GET(req: NextRequest, props: { params: Promise<{ id: strin
         });
         if (!member) return NextResponse.json({ error: 'Not found' }, { status: 404 });
         return NextResponse.json(member);
-      } catch (e) {
+      } catch {
         return NextResponse.json({ error: 'Failed to fetch' }, { status: 500 });
       }
   });
@@ -58,14 +58,15 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
         const existing = await tx.staffMember.findFirst({ where: { id: params.id, tenantId, deletedAt: null }, select: { id: true } });
         if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 });
         const bodyRaw = await req.json();
-      const body = stripTenantOwnershipFields(bodyRaw);
-        const { transportRequests, ...data } = body;
+        const body = stripTenantOwnershipFields(bodyRaw);
+        const data = { ...body };
+        delete data.transportRequests;
         const member = await tx.staffMember.update({
           where: { id: params.id },
           data: { ...data, updatedAt: new Date() },
         });
         return NextResponse.json(member);
-      } catch (e) {
+      } catch {
         return NextResponse.json({ error: 'Failed to update' }, { status: 500 });
       }
   });
@@ -97,7 +98,7 @@ export async function DELETE(req: NextRequest, props: { params: Promise<{ id: st
           data: { deletedAt: new Date(), isActive: false },
         });
         return NextResponse.json({ success: true });
-        } catch (e) {
+        } catch {
         return NextResponse.json({ error: 'Failed to delete' }, { status: 500 });
       }
   });

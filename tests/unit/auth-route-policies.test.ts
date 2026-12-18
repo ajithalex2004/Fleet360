@@ -109,11 +109,19 @@ describe('auth-route-policies helpers', () => {
       }
     });
 
-    it('does not match public or unknown paths', () => {
+    it('does not match public, static PWA manifest, or unrelated segment-prefix paths', () => {
       expect(isProtectedUiPath('/login')).toBe(false);
       expect(isProtectedUiPath('/platform')).toBe(false);
       expect(isProtectedUiPath('/sign/one-time-token')).toBe(false);
       expect(isProtectedUiPath('/unknown')).toBe(false);
+      // Regression: short prefix '/m' must use segment boundaries so PWA manifests stay publicly fetchable
+      expect(isProtectedUiPath('/manifest.json')).toBe(false);
+      expect(isProtectedUiPath('/manifest-technician.json')).toBe(false);
+      expect(isProtectedUiPath('/manifest-driver.json')).toBe(false);
+      expect(isProtectedUiPath('/m')).toBe(true);
+      expect(isProtectedUiPath('/m/jobs')).toBe(true);
+      expect(isProtectedUiPath('/technician-app')).toBe(true);
+      expect(isProtectedUiPath('/technician-app/work')).toBe(true);
     });
 
     it('protects every formerly ambiguous operator UI surface', () => {

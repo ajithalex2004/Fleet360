@@ -4,7 +4,7 @@
  * alongside Maintenance Garages and Supplier Procurement.
  */
 import Link from 'next/link';
-import { Building2, Send, ArrowLeftRight, Globe, Trophy, Receipt, Truck, ShieldCheck } from 'lucide-react';
+import { Building2, Send, ArrowLeftRight, Globe, Trophy, Receipt } from 'lucide-react';
 
 export default function VendorsPage() {
   return (

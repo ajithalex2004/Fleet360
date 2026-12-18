@@ -20,6 +20,9 @@ export const PUBLIC_EXACT: readonly string[] = [
   '/',
   '/login',
   '/platform',
+  // Public legal & Google Play Console compliance pages (must return HTTP 200 unauthenticated)
+  '/privacy',
+  '/account-deletion',
   // Public marketing conversion flow. The API validates, rate-limits, and
   // sends the request to the configured operations inbox; it has no session.
   '/operations-review',
@@ -27,6 +30,10 @@ export const PUBLIC_EXACT: readonly string[] = [
   // First-party, rate-limited marketing funnel events. Payloads are limited
   // to non-sensitive event dimensions and are emitted to deployment logs.
   '/api/public/analytics',
+  // Crawler and social-share metadata for the public marketing site.
+  '/robots.txt',
+  '/sitemap.xml',
+  '/opengraph-image',
   '/onboarding',
   '/api/auth/session',
   '/api/auth/login',
@@ -58,6 +65,12 @@ export const PUBLIC_EXACT: readonly string[] = [
   // and takes tenantId from the gateway row. Exact match only: the rest of
   // /api/assets/ble/ stays session-protected.
   '/api/assets/ble/ingest',
+  // FSM IoT/BMS alert & Inbound Email-to-Ticket webhooks — external hardware/mail
+  // providers authenticate via per-tenant SHA-256 hashed X-FSM-Ingest-Key inside
+  // withWebhookTenant; exact path match only.
+  '/api/service-tickets/iot-ingest',
+  '/api/service-tickets/email-ingest',
+  '/api/esign/verify',
   // /api/auth/me is NOT public — it must receive the injected headers
 ];
 
@@ -69,6 +82,8 @@ export const PUBLIC_PREFIXES: readonly string[] = [
   '/track/',
   '/track-ticket/',
   '/track-ticket',
+  // Public capability-token ticket tracking API (validated by 24-64 hex trackingToken + 30-day TTL).
+  '/api/service-tickets/track/',
   // Document signing is a public, capability-token flow. The token is
   // validated by the signing API; recipients do not need operator sessions.
   '/sign/',
@@ -94,6 +109,12 @@ export const PUBLIC_PREFIXES: readonly string[] = [
   // before ever seeing the portal's own login page.
   '/leasing-portal',
   '/api/leasing-portal/',
+  '/rac-portal',
+  '/api/rac-portal/',
+  // Customer Portal — separate auth domain (customer-portal-session cookie);
+  // requireCustomerPortal() guards every protected endpoint.
+  '/customer-portal',
+  '/api/customer-portal/',
   // Carrier portal — token-authed (invite link), no operator session.
   '/carrier-portal/',
   '/api/carrier-portal/',
@@ -115,6 +136,19 @@ export const PUBLIC_PREFIXES: readonly string[] = [
   // exists for — every gateway POST was 401'd by the middleware before
   // reaching the signature check.
   '/api/bus-ops/gateway/',
+  // Certified Turnkey Telematics provider ingestion webhooks (Teltonika, Ruptela,
+  // Wialon, Geotab, Samsara) — external telematics gateways authenticate via a
+  // per-tenant SHA-256 hashed X-Telematics-Key inside withWebhookTenant; prefix
+  // covers only /api/telematics/ingest/<provider>, leaving /api/telematics/connectors*
+  // and /api/telematics/webhook strictly session-protected.
+  '/api/telematics/ingest/',
+  // UAE MoF Peppol PINT-AE Accredited Service Provider (ASP) status callbacks
+  // (Pagero, Avalara, ClearTax, Sovos, Custom AS4) — external ASPs have no
+  // operator session and authenticate via per-tenant SHA-256 hashed
+  // X-Peppol-Webhook-Key inside withWebhookTenant; prefix covers only
+  // /api/finance/peppol/webhook/<provider>, leaving connector & transmission
+  // APIs strictly session-protected.
+  '/api/finance/peppol/webhook/',
   // Inbound ERP webhooks (Enterprise Bridge). The ERP has no Fleet360
   // session; the handler is the auth boundary: it requires the connection's
   // own webhook secret (x-webhook-secret or Bearer, constant-time compare),
@@ -180,6 +214,8 @@ export const PROTECTED_UI_PREFIXES: readonly string[] = [
   '/mobile-apps',
   '/portal',
   '/driver',
+  '/driver-app',
+  '/driver-feedback',
   '/approvals',
   '/ai-platform',
   '/vendors',
@@ -188,6 +224,7 @@ export const PROTECTED_UI_PREFIXES: readonly string[] = [
   '/outsourcing',
   '/chat',
   '/m',
+  '/technician-app',
 ];
 
 /**
@@ -196,15 +233,23 @@ export const PROTECTED_UI_PREFIXES: readonly string[] = [
  */
 export function isPublicPath(pathname: string): boolean {
   if (PUBLIC_EXACT.includes(pathname)) return true;
+  if (/^\/api\/rental\/channels\/[^/]+\/webhook$/.test(pathname)) return true;
   return PUBLIC_PREFIXES.some(prefix => pathname.startsWith(prefix));
 }
 
 /**
  * Returns true if the given pathname is a tenant-protected UI route
  * that should redirect to /login on unauthenticated access.
+ *
+ * Uses strict path-segment boundary matching (`pathname === prefix` or
+ * `pathname.startsWith(prefix + '/')`) so short prefixes like `'/m'` do not
+ * accidentally capture unrelated root files such as `/manifest.json` or
+ * `/manifest-technician.json`.
  */
 export function isProtectedUiPath(pathname: string): boolean {
-  return PROTECTED_UI_PREFIXES.some(prefix => pathname.startsWith(prefix));
+  return PROTECTED_UI_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
 }
 
 /**

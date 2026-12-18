@@ -26,9 +26,13 @@ describe('nextJournalNumber', () => {
   });
 
   it('keeps two tenants at the same sequence from colliding', async () => {
-    // Under RLS each tenant sees only its own rows, so both compute seq 1.
-    const numbers = new Set<string>();
-    for (let i = 0; i < 200; i++) numbers.add(await nextJournalNumber(fakeDb(0), `t${i}`, at));
-    expect(numbers.size).toBe(200);
+    // Under RLS each tenant sees only its own rows, so both compute seq 1; the random suffix tells them apart.
+    const numbers: string[] = [];
+    for (let i = 0; i < 200; i++) numbers.push(await nextJournalNumber(fakeDb(0), `t${i}`, at));
+    // Everyone gets the same sequence part...
+    expect(new Set(numbers.map((n) => n.slice(0, 'JE-202609-00001'.length))).size).toBe(1);
+    // ...and the suffix (32^4 ≈ 1M values) separates them. Among 200 draws one repeat is possible by chance
+    // (~2%), which made the old "all 200 distinct" check flaky; several repeats would mean a broken suffix.
+    expect(new Set(numbers).size).toBeGreaterThanOrEqual(198);
   });
 });

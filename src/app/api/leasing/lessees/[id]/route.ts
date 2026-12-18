@@ -62,7 +62,11 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
   try {
     const bodyRaw = await req.json();
     const body = stripTenantOwnershipFields(bodyRaw);
-    const { quotations, creditAssessments, invoices, directDebits, ...data } = body;
+    const data = { ...body };
+    delete data.quotations;
+    delete data.creditAssessments;
+    delete data.invoices;
+    delete data.directDebits;
     // Verify tenant ownership before update (defense-in-depth — findUnique
     // bypasses RLS-like scoping so we explicitly enforce here).
     const existing = await prisma.lessee.findFirst({

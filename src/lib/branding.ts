@@ -98,11 +98,14 @@ export function normalizeHexColor(input: string | null | undefined): string | nu
   return v.toLowerCase();
 }
 
-/** Permissive URL validation. http(s) only — must NOT be javascript: etc. */
+/** Permissive URL validation. Root-relative `/...` (uploaded logos) or http(s) only — must NOT be javascript: etc. */
 export function normalizeUrl(input: string | null | undefined): string | null {
   if (!input) return null;
   const v = input.trim();
   if (!v) return null;
+  if (v.startsWith('/') && !v.startsWith('//')) {
+    return v;
+  }
   try {
     const u = new URL(v);
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;

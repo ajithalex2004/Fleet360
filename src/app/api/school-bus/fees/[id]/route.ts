@@ -8,15 +8,13 @@ export const dynamic = 'force-dynamic';
  * This handler permanently redirects to the Finance invoices endpoint.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { withTenantRls } from '@/lib/rls';
 
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const authz = requireAuthorizedTenant({ headers: req.headers, nextUrl: req.nextUrl });
   if (!authz.ok) {
     return NextResponse.json({ error: authz.error }, { status: authz.status });
   }
-  const { tenantId } = authz;
 
   const { id } = await params;
   return NextResponse.redirect(new URL(`/api/finance/invoices/${id}`, req.url), { status: 308 });
@@ -27,7 +25,6 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   if (!authz.ok) {
     return NextResponse.json({ error: authz.error }, { status: authz.status });
   }
-  const { tenantId } = authz;
 
   const { id } = await params;
   try {
@@ -48,7 +45,6 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
   if (!authz.ok) {
     return NextResponse.json({ error: authz.error }, { status: authz.status });
   }
-  const { tenantId } = authz;
 
   const { id } = await params;
   return NextResponse.redirect(new URL(`/api/finance/invoices/${id}`, req.url), { status: 308 });

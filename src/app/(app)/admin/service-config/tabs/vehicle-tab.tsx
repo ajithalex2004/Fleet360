@@ -30,7 +30,7 @@ export function VehicleTab({ typeId, scopeId, scopeLookup }: RuleTabProps) {
   return (
     <div className="space-y-6 max-w-3xl">
       <Section title="Eligibility gate" hint="Whether this service can run without a linked vehicle">
-        <Toggle label="Vehicle required" hint="Block ticket creation when no vehicle is selected"
+        <Toggle label="Vehicle required" hint="Block request creation when no vehicle is selected"
           checked={rules.vehicleRequired} onChange={v => patch({ vehicleRequired: v })} />
       </Section>
 

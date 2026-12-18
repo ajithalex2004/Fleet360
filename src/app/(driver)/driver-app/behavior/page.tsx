@@ -36,6 +36,7 @@
  */
 
 'use client';
+import { useDriverTr } from '@/lib/i18n/use-driver-tr';
 
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { useSearchParams } from 'next/navigation';
@@ -48,6 +49,7 @@ import {
 } from '@/lib/driver-offline/behavior-watcher';
 import { ALERT_LEVEL_META } from '@/lib/driver-offline/continuous-driving-watcher';
 import { useContinuousDriving } from '@/hooks/useContinuousDriving';
+import { formatAbuDhabiTime } from '@/lib/time/abu-dhabi';
 
 const TYPE_ICONS: Record<BehaviorEvent['type'], string> = {
   HARSH_BRAKE: '🛑',
@@ -97,20 +99,17 @@ function scoreRingColor(score: number): string {
 }
 
 function BehaviorInner() {
-  const params = useSearchParams();
-  const tripId = params?.get('tripId') ?? undefined;
+  const tr = useDriverTr();
+  useSearchParams();
 
-  const [score, setScore] = useState<BehaviorScore>(ZERO_SCORE);
-  const [events, setEvents] = useState<BehaviorEvent[]>([]);
+  const [score] = useState<BehaviorScore>(ZERO_SCORE);
+  const [events] = useState<BehaviorEvent[]>([]);
   const [running, setRunning] = useState(false);
   const [mode, setMode] = useState<'idle' | 'live' | 'simulated'>('idle');
-  const [shiftId, setShiftId] = useState<string | undefined>(undefined);
   const [driverId, setDriverId] = useState<string>('');
-  const [tenantId, setTenantId] = useState<string>('');
-  const [err, setErr] = useState<string | null>(null);
+  const [err] = useState<string | null>(null);
 
   const watcherRef = useRef<BehaviorWatcher | null>(null);
-  const eventsRef = useRef<BehaviorEvent[]>([]);
 
   // Pull the driver + tenant + shift from the session
   useEffect(() => {
@@ -121,8 +120,6 @@ function BehaviorInner() {
         if (cancelled) return;
         if (ctx) {
           setDriverId(ctx.driverId);
-          setTenantId(ctx.tenantId);
-          setShiftId(ctx.shiftId ?? undefined);
         }
       } catch {
         // ignore — UI will show a "not signed in" message
@@ -182,12 +179,12 @@ function BehaviorInner() {
           <BackButton />
           <div className="flex-1 min-w-0">
             <div className="text-[11px] uppercase tracking-wider text-slate-400">
-              {mode === 'live' && '● Live GPS · '}
-              {mode === 'simulated' && '● Simulated · '}
-              {mode === 'idle' && '○ Idle · '}
-              Driver behaviour
+              {mode === 'live' && tr("● Live GPS · ")}
+              {mode === 'simulated' && tr("● Simulated · ")}
+              {mode === 'idle' && tr("○ Idle · ")}
+              {tr("Driver behaviour")}
             </div>
-            <div className="text-xl font-bold text-white truncate">Score & events</div>
+            <div className="text-xl font-bold text-white truncate">{tr("Score & events")}</div>
           </div>
           {running && (
             <button
@@ -195,7 +192,7 @@ function BehaviorInner() {
               onClick={stop}
               className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-300 transition hover:bg-rose-500/20"
             >
-              ⏹ Stop
+              {tr("⏹ Stop")}
             </button>
           )}
         </div>
@@ -226,7 +223,7 @@ function BehaviorInner() {
                     driving.state.level === 'critical' ? 'text-orange-300' :
                                                          'text-rose-300'
                   }`}>
-                    Continuous driving
+                    {tr("Continuous driving")}
                   </div>
                   <div className="text-base font-semibold text-white">
                     {driving.state.levelLabel}
@@ -238,7 +235,7 @@ function BehaviorInner() {
                   {formatH(driving.state.drivingMs)}
                 </div>
                 <div className="text-[10px] uppercase tracking-wider text-slate-400">
-                  of {formatH(driving.state.limitMs)} CBA limit
+                  {tr("of")} {formatH(driving.state.limitMs)} {tr("CBA limit")}
                 </div>
               </div>
             </div>
@@ -257,13 +254,13 @@ function BehaviorInner() {
             <div className="mt-2 flex items-center justify-between text-[11px] text-slate-400">
               <span>
                 {driving.state.msUntilLimit > 0
-                  ? `${formatH(driving.state.msUntilLimit)} until break required`
-                  : `${formatH(-driving.state.msUntilLimit)} past the limit`}
+                  ? tr(`${formatH(driving.state.msUntilLimit)} until break required`)
+                  : tr(`${formatH(-driving.state.msUntilLimit)} past the limit`)}
               </span>
               <span className="text-slate-500">
                 {driving.source === 'CBA'
                   ? `CBA · ${driving.rule?.name ?? 'continuous driving'}`
-                  : 'Platform default'}
+                  : tr("Platform default")}
               </span>
             </div>
             {(driving.state.level === 'warning' || driving.state.level === 'critical' || driving.state.level === 'breach') && (
@@ -273,19 +270,19 @@ function BehaviorInner() {
                 data-testid="break-taken-btn"
                 className="mt-3 w-full rounded-lg bg-sky-600 px-3 py-2 text-sm font-semibold text-white transition hover:bg-sky-500"
               >
-                ☕ I just took a break — reset counter
+                {tr("☕ I just took a break — reset counter")}
               </button>
             )}
           </section>
         )}
         {driving.loading && !driving.state && (
           <section className="rounded-2xl border border-white/10 bg-slate-900/50 p-4 text-center text-xs text-slate-500">
-            Loading CBA limit…
+            {tr("Loading CBA limit…")}
           </section>
         )}
         {driving.err && (
           <section className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
-            ⚠ Continuous-driving alert unavailable: {driving.err}
+            {tr("⚠ Continuous-driving alert unavailable:")} {driving.err}
           </section>
         )}
 
@@ -317,19 +314,19 @@ function BehaviorInner() {
           {/* Summary chips */}
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2 text-[11px]">
             <span className="rounded-full bg-rose-500/15 px-2.5 py-1 text-rose-300">
-              🛑 {score.harshBrake} harsh brake
+              🛑 {score.harshBrake} {tr("harsh brake")}
             </span>
             <span className="rounded-full bg-rose-500/15 px-2.5 py-1 text-rose-300">
-              ⚡ {score.harshAccel} harsh accel
+              ⚡ {score.harshAccel} {tr("harsh accel")}
             </span>
             <span className="rounded-full bg-amber-500/15 px-2.5 py-1 text-amber-300">
-              🏎 {score.speeding} speeding
+              🏎 {score.speeding} {tr("speeding")}
             </span>
             <span className="rounded-full bg-slate-700/50 px-2.5 py-1 text-slate-300">
-              ⏸ {score.idleMinutes}m idle
+              ⏸ {score.idleMinutes}{tr("m idle")}
             </span>
             <span className="rounded-full bg-sky-500/15 px-2.5 py-1 text-sky-300">
-              📍 {score.totalDistanceKm} km
+              📍 {score.totalDistanceKm} {tr("km")}
             </span>
           </div>
         </section>
@@ -342,13 +339,13 @@ function BehaviorInner() {
 
         {!driverId && !err && (
           <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">
-            Loading session… (or sign in via the launcher if you haven&apos;t)
+            {tr("Loading session… (or sign in via the launcher if you haven't)")}
           </div>
         )}
 
         {events.length === 0 && running && (
           <div className="rounded-xl border border-white/10 bg-slate-900 p-3 text-sm text-slate-400">
-            Watching for events… GPS samples arrive at 1Hz.
+            {tr("Watching for events… GPS samples arrive at 1Hz.")}
           </div>
         )}
 
@@ -356,7 +353,7 @@ function BehaviorInner() {
         {events.length > 0 && (
           <section>
             <h2 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              Events ({events.length})
+              {tr("Events (")}{events.length})
             </h2>
             <ul className="space-y-1.5">
               {events.map((e) => (
@@ -374,8 +371,8 @@ function BehaviorInner() {
                     </div>
                   </div>
                   <div className="text-right text-[10px] text-slate-400">
-                    {e.speedKph != null && <div>{e.speedKph.toFixed(0)} km/h</div>}
-                    <div>{new Date(e.occurredAt).toLocaleTimeString()}</div>
+                    {e.speedKph != null && <div>{e.speedKph.toFixed(0)} {tr("km/h")}</div>}
+                    <div>{formatAbuDhabiTime(e.occurredAt, { includeSeconds: true })}</div>
                   </div>
                 </li>
               ))}
@@ -388,8 +385,9 @@ function BehaviorInner() {
 }
 
 export default function BehaviorPage() {
+  const tr = useDriverTr();
   return (
-    <React.Suspense fallback={<div className="flex min-h-screen items-center justify-center bg-slate-950 text-slate-400">Loading…</div>}>
+    <React.Suspense fallback={<div className="flex min-h-screen items-center justify-center bg-slate-950 text-slate-400">{tr("Loading…")}</div>}>
       <BehaviorInner />
     </React.Suspense>
   );

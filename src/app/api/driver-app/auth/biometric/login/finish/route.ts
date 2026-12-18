@@ -3,140 +3,255 @@ export const dynamic = 'force-dynamic';
 /**
  * src/app/api/driver-app/auth/biometric/login/finish/route.ts
  *
- * Verify a WebAuthn assertion and mint a session cookie for the driver.
+ * Pre-login biometric assertion verification and session issuance.
+ * Supports BOTH:
+ *  - Standard W3C WebAuthn Passkeys (`verifyAuthenticationResponse`)
+ *  - Native Android Keystore ECDSA P-256 (`verifyNativeAndroidSignature`)
  *
- * On success, the response sets `xl-driver-session` (a separate cookie
- * from the admin's `xl-session`) so the admin app and the driver app
- * can have different TTLs and different session policies. The driver
- * cookie has a longer TTL (24 h instead of 8 h) and skips the platform-
- * admin permission set.
+ * On cryptographic verification, consumes the single-use challenge, increments
+ * the anti-replay counter, and issues full Fleet360 sessions (`xl-session`,
+ * optional `xl-driver-session`, and Go `backendToken`) for Drivers, Field
+ * Technicians, and Staff users alike.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { residencyClaimForTenant } from '@/lib/db-router';
-import { withTenantRls } from '@/lib/rls';
+import { withPlatformAdmin } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 import { verifyAuthenticationResponse } from '@simplewebauthn/server';
-import { signSession } from '@/lib/tenant-session';
-import { newId } from '@/lib/driver-offline/db';
+import { stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { trustedClientIp } from '@/lib/auth/setup-bootstrap';
+import {
+  clearLoginFailures,
+  consumeLoginAttempt,
+  releaseLoginIpSlotOnSuccess,
+} from '@/lib/auth/auth-rate-limit';
+import {
+  BIOMETRIC_NO_STORE_HEADERS,
+  isNativeAndroidCredential,
+  isUuid,
+  isValidNativeKeyId,
+  issueFullBiometricSessionResponse,
+  resolveWebAuthnRpConfig,
+  verifyNativeAndroidSignature,
+  type CanonicalBiometricUser,
+} from '@/lib/auth/biometric';
 
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 export async function POST(req: NextRequest) {
+  const bodyRaw = (await req.json().catch(() => ({}))) as {
+    mode?: 'webauthn' | 'native-android';
+    response?: { id?: string } & Record<string, unknown>;
+    userId?: string;
+    driverId?: string;
+    keyId?: string;
+    signature?: string;
+    signatureBase64?: string;
+    tenantId?: string;
+  };
+  const body = stripTenantOwnershipFields(bodyRaw ?? {});
+  const mode = body?.mode === 'native-android' ? 'native-android' : 'webauthn';
+  const targetUserId = (body?.userId || body?.driverId || '').trim();
 
-  const authz = requireAuthorizedTenant({ headers: req.headers, nextUrl: req.nextUrl });
-  if (!authz.ok) {
-    return NextResponse.json({ error: authz.error }, { status: authz.status });
+  if (!isUuid(targetUserId)) {
+    return NextResponse.json(
+      { error: 'valid userId/driverId required' },
+      { status: 400, headers: BIOMETRIC_NO_STORE_HEADERS },
+    );
   }
-  const { tenantId } = authz;
 
-  return withTenantRls(prisma, tenantId, async (tx) => {
-    const bodyRaw = await req.json() as { response: any; driverId?: string };
-        const body = stripTenantOwnershipFields(bodyRaw);
-      if (!body?.response || !body?.driverId) {
-        return NextResponse.json({ error: 'response + driverId required' }, { status: 400 });
+  const ipAddress = trustedClientIp(req);
+  const userAgent = req.headers.get('user-agent') || '';
+  const rateCheck = await consumeLoginAttempt(ipAddress, `bio_finish:${targetUserId}`);
+  if (!rateCheck.allowed) {
+    return NextResponse.json(
+      { error: `Too many biometric login attempts. Retry after ${rateCheck.retryAfterSec}s.` },
+      {
+        status: 429,
+        headers: { ...BIOMETRIC_NO_STORE_HEADERS, 'Retry-After': String(rateCheck.retryAfterSec) },
+      },
+    );
+  }
+
+  const verifiedResult = await withPlatformAdmin(prisma, async (tx): Promise<
+    | { ok: true; user: CanonicalBiometricUser; preferredTenantId: string; methodLabel: 'WEBAUTHN' | 'ANDROID_KEYSTORE' }
+    | { ok: false; status: number; error: string }
+  > => {
+    const challenges = await tx.$queryRaw<Array<{ challenge: string; user_id: string }>>`
+      SELECT challenge, user_id FROM webauthn_challenges
+      WHERE user_id = ${targetUserId}::uuid
+        AND kind = 'login'
+        AND expires_at > NOW()
+      ORDER BY created_at DESC LIMIT 1
+    `;
+    const expectedChallengeRow = challenges[0];
+    if (!expectedChallengeRow) {
+      return { ok: false, status: 400, error: 'no active challenge in flight' };
+    }
+
+    const user = await tx.user.findUnique({
+      where: { id: targetUserId },
+      select: {
+        id: true,
+        email: true,
+        username: true,
+        firstName: true,
+        lastName: true,
+        employeeId: true,
+        userType: true,
+        isActive: true,
+      },
+    });
+    if (!user || !user.isActive) {
+      return { ok: false, status: 401, error: 'account disabled or not found' };
+    }
+
+    if (mode === 'native-android') {
+      const keyId = typeof body?.keyId === 'string' ? body.keyId.trim() : '';
+      const signatureBase64 = (
+        (typeof body?.signatureBase64 === 'string' && body.signatureBase64.trim()) ||
+        (typeof body?.signature === 'string' && body.signature.trim()) ||
+        ''
+      );
+      if (!isValidNativeKeyId(keyId) || !signatureBase64) {
+        return { ok: false, status: 400, error: 'keyId and signature required' };
       }
 
-      const challenges = await tx.$queryRaw<Array<{ challenge: string; user_id: string }>>`
-        SELECT challenge, user_id FROM webauthn_challenges
-        WHERE user_id = ${body.driverId}::uuid AND kind = 'login'
-        ORDER BY created_at DESC LIMIT 1
-      `;
-      const expectedChallengeRow = challenges[0];
-      if (!expectedChallengeRow) {
-        return NextResponse.json({ error: 'no challenge in flight' }, { status: 400 });
-      }
-
-      const env = process.env.NEXT_PUBLIC_DRIVER_RP_ID
-        || (process.env.NODE_ENV === 'development' ? 'localhost' : null);
-      if (!env) {
-        return NextResponse.json({ error: 'server misconfigured' }, { status: 500 });
-      }
-
-      // Look up the credential row.
-      const credRow = await tx.$queryRaw<Array<{
-        id: string; user_id: string; tenant_id: string; public_key: string; counter: number;
-      }>>`
-        SELECT id, user_id, tenant_id, public_key, counter FROM webauthn_credentials
-        WHERE id = ${body.response.id} AND user_id = ${body.driverId}::uuid
+      const credRows = await tx.$queryRaw<
+        Array<{
+          id: string;
+          user_id: string;
+          tenant_id: string;
+          public_key: string;
+          counter: bigint | number;
+          transports: string[] | null;
+        }>
+      >`
+        SELECT id, user_id, tenant_id, public_key, counter, transports
+        FROM webauthn_credentials
+        WHERE id = ${keyId} AND user_id = ${targetUserId}::uuid
         LIMIT 1
       `;
-      if (credRow.length === 0) {
-        return NextResponse.json({ error: 'unknown credential' }, { status: 400 });
-      }
-      const cred = credRow[0];
-
-      let verification;
-      try {
-        verification = await verifyAuthenticationResponse({
-          response: body.response,
-          expectedChallenge: expectedChallengeRow.challenge,
-          expectedOrigin: process.env.NEXT_PUBLIC_DRIVER_ORIGIN || `http://localhost:3000`,
-          expectedRPID: env,
-          // v10 of @simplewebauthn/server expects an `AuthenticatorDevice`
-          // shape: { credentialID, credentialPublicKey, counter, transports? }.
-          // The DB column `public_key` is stored base64-encoded; we decode
-          // it back to a Buffer here.
-          // (v10 also renamed the field from `credential` to `authenticator`.)
-          authenticator: {
-            credentialID: cred.id,
-            credentialPublicKey: Buffer.from(cred.public_key, 'base64'),
-            counter: cred.counter,
-          },
-          requireUserVerification: true,
-        });
-        } catch (e) {
-        return NextResponse.json(
-          { error: `verification failed: ${e instanceof Error ? e.message : String(e)}` },
-          { status: 400 },
-        );
+      const cred = credRows[0];
+      if (!cred || !isNativeAndroidCredential(cred.transports, cred.public_key)) {
+        return { ok: false, status: 400, error: 'unknown native biometric credential' };
       }
 
-      if (!verification.verified) {
-        return NextResponse.json({ error: 'verification failed' }, { status: 400 });
+      const valid = verifyNativeAndroidSignature(
+        expectedChallengeRow.challenge,
+        cred.public_key,
+        signatureBase64,
+      );
+      if (!valid) {
+        return { ok: false, status: 400, error: 'native biometric verification failed' };
       }
 
-      // Bump the counter — anti-replay.
       await tx.$executeRaw`
         UPDATE webauthn_credentials
-        SET counter = ${verification.authenticationInfo.newCounter}, last_used_at = NOW()
+        SET counter = counter + 1, last_used_at = NOW()
         WHERE id = ${cred.id}
       `;
-
-      // Single-use challenge.
       await tx.$executeRaw`
         DELETE FROM webauthn_challenges
-        WHERE user_id = ${body.driverId}::uuid AND kind = 'login'
+        WHERE user_id = ${targetUserId}::uuid AND kind = 'login'
       `;
 
-      // Mint a driver session (role DRIVER, no staff permissions). The
-      // session cookie name is different from the admin's to keep the two
-      // audiences isolated.
-      const sessionToken = await signSession({
-        userId: body.driverId,
-        tenantId: cred.tenant_id,
-        plan: 'DRIVER',
-        role: 'DRIVER',
-        // No staff permissions: the driver app's own routes authorize drivers.
-        permissions: [],
-        ttlMs: 24 * 60 * 60 * 1000,
-        ...(await residencyClaimForTenant(cred.tenant_id)),
-      });
-
-      const res = NextResponse.json({
+      return {
         ok: true,
-        userId: body.driverId,
-        tenantId: cred.tenant_id,
-        // Convenience: also return the next-trip summary so the client can
-        // skip a round trip on login.
-      });
-      res.cookies.set('xl-driver-session', sessionToken, {
-        httpOnly: true,
-        sameSite: 'lax',
-        secure: process.env.NODE_ENV === 'production',
-        path: '/',
-        maxAge: 24 * 60 * 60,
-      });
-      return res;
-  });
-}
+        user,
+        preferredTenantId: cred.tenant_id,
+        methodLabel: 'ANDROID_KEYSTORE',
+      };
+    }
 
+    if (!body?.response || typeof body.response.id !== 'string' || !body.response.id) {
+      return { ok: false, status: 400, error: 'response + userId required' };
+    }
+
+    const credRows = await tx.$queryRaw<
+      Array<{
+        id: string;
+        user_id: string;
+        tenant_id: string;
+        public_key: string;
+        counter: bigint | number;
+        transports: string[] | null;
+      }>
+    >`
+      SELECT id, user_id, tenant_id, public_key, counter, transports
+      FROM webauthn_credentials
+      WHERE id = ${body.response.id} AND user_id = ${targetUserId}::uuid
+      LIMIT 1
+    `;
+    const cred = credRows[0];
+    if (!cred || isNativeAndroidCredential(cred.transports, cred.public_key)) {
+      return { ok: false, status: 400, error: 'unknown credential' };
+    }
+
+    const { rpID, expectedOrigins } = resolveWebAuthnRpConfig(req);
+
+    let verification;
+    try {
+      verification = await verifyAuthenticationResponse({
+        response: body.response as unknown as Parameters<typeof verifyAuthenticationResponse>[0]['response'],
+        expectedChallenge: expectedChallengeRow.challenge,
+        expectedOrigin: expectedOrigins,
+        expectedRPID: rpID,
+        authenticator: {
+          credentialID: cred.id,
+          credentialPublicKey: Buffer.from(cred.public_key, 'base64'),
+          counter: Number(cred.counter),
+        },
+        requireUserVerification: true,
+      });
+    } catch (e) {
+      return {
+        ok: false,
+        status: 400,
+        error: `verification failed: ${e instanceof Error ? e.message : String(e)}`,
+      };
+    }
+
+    if (!verification.verified) {
+      return { ok: false, status: 400, error: 'verification failed' };
+    }
+
+    await tx.$executeRaw`
+      UPDATE webauthn_credentials
+      SET counter = ${verification.authenticationInfo.newCounter}, last_used_at = NOW()
+      WHERE id = ${cred.id}
+    `;
+    await tx.$executeRaw`
+      DELETE FROM webauthn_challenges
+      WHERE user_id = ${targetUserId}::uuid AND kind = 'login'
+    `;
+
+    return {
+      ok: true,
+      user,
+      preferredTenantId: cred.tenant_id,
+      methodLabel: 'WEBAUTHN',
+    };
+  });
+
+  if (!verifiedResult.ok) {
+    return NextResponse.json(
+      { error: verifiedResult.error },
+      { status: verifiedResult.status, headers: BIOMETRIC_NO_STORE_HEADERS },
+    );
+  }
+
+  const response = await issueFullBiometricSessionResponse({
+    user: verifiedResult.user,
+    preferredTenantId: verifiedResult.preferredTenantId,
+    ipAddress,
+    userAgent,
+    methodLabel: verifiedResult.methodLabel,
+  });
+
+  if (response.status === 200) {
+    await clearLoginFailures(ipAddress, `bio:${verifiedResult.user.email.toLowerCase()}`, verifiedResult.user.id);
+    await clearLoginFailures(ipAddress, `bio_finish:${targetUserId}`, verifiedResult.user.id);
+    await releaseLoginIpSlotOnSuccess(ipAddress);
+  }
+
+  return response;
+}

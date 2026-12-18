@@ -33,7 +33,7 @@ export async function GET(req: NextRequest) {
         });
         return NextResponse.json(logs);
     });
-  } catch (e) {
+  } catch {
     return NextResponse.json({ error: 'Failed to fetch' }, { status: 500 });
   }
 }
@@ -61,7 +61,7 @@ export async function POST(req: NextRequest) {
         const log = await tx.tripLog.create({ data: { ...body, tenantId } as Prisma.TripLogUncheckedCreateInput });
         return NextResponse.json(log, { status: 201 });
     });
-  } catch (e) {
+  } catch {
     return NextResponse.json({ error: 'Failed to create' }, { status: 500 });
   }
 }

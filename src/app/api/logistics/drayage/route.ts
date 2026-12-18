@@ -4,7 +4,16 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { withTenantRls } from '@/lib/rls';
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { logAudit } from '@/lib/audit';
+import {
+  COMPLETED_JOB_LOCK_MESSAGE,
+  formatCompletedJobAuditNote,
+  isDriverJobCompleted,
+  isTenantAdminOverrideRole,
+  validateCompletedJobEditReason,
+} from '@/lib/auth/completed-job-lock';
 import crypto from 'crypto';
+import { sendPushToDriver } from '@/lib/push/unified-dispatcher';
 import {
   getDrayageWorkspaceData,
   createDrayageJobsBatch,
@@ -31,6 +40,19 @@ import {
   recordDrayageStatusLog,
   findStreetTurnCandidates,
   executeStreetTurnTriangulation,
+  findMergeNextL1Candidates,
+  mergeReassignIntoL2,
+  findChainL1Candidates,
+  chainL2WithNextL1,
+  findPlannedNextL1Candidates,
+  setPlannedNextL1,
+  clearPlannedNextL1,
+  undoChainedNextL1,
+  listOvernightChainDecisions,
+  bookDrayageJobToken,
+  releaseDrayageAwaitingTokenGate,
+  prebookDrayageL2Token,
+  type DrayageTokenGateRelease,
   findBogiePairCandidates,
   executeBogiePairDispatch,
   consigneeConfirmEmptyReady,
@@ -56,6 +78,14 @@ import {
 } from '@/lib/logistics/drayage-observability';
 
 let drayageSchemaEnsured = false;
+
+class DrayageActionError extends Error {
+  status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
 
 function filterWorkspaceByScope(data: Record<string, unknown>, scope: string): Record<string, unknown> {
   switch (scope) {
@@ -268,6 +298,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: authz.error }, { status: authz.status });
   }
   const { tenantId, userId } = authz;
+  const callerRole = authz.role || req.headers.get('x-user-role') || '';
 
   if (!drayageSchemaEnsured) {
     await ensureDrayageSchema(prisma).catch(() => {});
@@ -342,12 +373,55 @@ export async function POST(req: NextRequest) {
         }
 
         case 'edit_job':
-        case 'update_job': {
+        case 'update_job':
+        case 'admin_edit_completed_job': {
           const jobId = String(body.jobId ?? '').trim();
           if (!jobId) {
-            throw new Error('jobId is required to edit a job');
+            throw new DrayageActionError('jobId is required to edit a job', 400);
           }
-          return updateDrayageJobDetails(tx, {
+
+          const existingRows = await tx
+            .$queryRawUnsafe<
+              Array<{
+                job_code: string | null;
+                status: string | null;
+                container_number: string | null;
+                token_number: string | null;
+                rate_amount_aed: number | null;
+                driver_allowance_aed: number | null;
+                warehouse_name: string | null;
+                terminal_name: string | null;
+                notes: string | null;
+              }>
+            >(
+              `SELECT job_code, status, container_number, token_number, rate_amount_aed,
+                      driver_allowance_aed, warehouse_name, terminal_name, notes
+                 FROM logistics_drayage_jobs
+                WHERE id = $1 AND tenant_id = $2
+                LIMIT 1`,
+              jobId,
+              tenantId,
+            )
+            .catch(() => []);
+          const existingJob = existingRows[0];
+          const isCompletedRecord = Boolean(
+            existingJob && isDriverJobCompleted(existingJob.status),
+          );
+          let completedOverrideReason: string | null = null;
+          if (isCompletedRecord || action === 'admin_edit_completed_job') {
+            if (!isTenantAdminOverrideRole(callerRole)) {
+              throw new DrayageActionError(COMPLETED_JOB_LOCK_MESSAGE, 403);
+            }
+            const reasonCheck = validateCompletedJobEditReason(
+              body.editReason ?? body.completedJobEditReason,
+            );
+            if (!reasonCheck.ok) {
+              throw new DrayageActionError(reasonCheck.error, 400);
+            }
+            completedOverrideReason = reasonCheck.reason;
+          }
+
+          const detailsRes = await updateDrayageJobDetails(tx, {
             tenantId,
             jobId,
             containerNumber:
@@ -394,9 +468,97 @@ export async function POST(req: NextRequest) {
               body.mercInspection !== undefined ? Boolean(body.mercInspection) : undefined,
             boxcareInspection:
               body.boxcareInspection !== undefined ? Boolean(body.boxcareInspection) : undefined,
+            podRequired: body.podRequired !== undefined ? Boolean(body.podRequired) : undefined,
             notes: body.notes !== undefined ? (body.notes ? String(body.notes) : null) : undefined,
             actor: dispatcherActor,
           });
+          const requestedStatus =
+            body.status && typeof body.status === 'string' ? body.status.trim() : '';
+          if (requestedStatus) {
+            await updateDrayageJobExecutionStatus(tx, {
+              tenantId,
+              jobId,
+              status: requestedStatus,
+              placementLocation: body.placementLocation ?? undefined,
+              detachTrailer: body.detachTrailer !== undefined ? Boolean(body.detachTrailer) : undefined,
+              etcTime: body.etcTime || body.etc || undefined,
+              notes: completedOverrideReason
+                ? `Tenant Admin override: ${completedOverrideReason}`
+                : body.statusNotes
+                ? String(body.statusNotes)
+                : 'Updated by Operations Team via Edit Job',
+              actor: dispatcherActor,
+              operatorOverride: true,
+            });
+          }
+
+          if (completedOverrideReason) {
+            const changedFields: string[] = [];
+            if (requestedStatus && requestedStatus !== existingJob?.status) {
+              changedFields.push(`status (${existingJob?.status ?? 'COMPLETED'} → ${requestedStatus})`);
+            }
+            if (
+              body.containerNumber !== undefined &&
+              String(body.containerNumber).trim().toUpperCase() !== (existingJob?.container_number ?? '')
+            ) {
+              changedFields.push('containerNumber');
+            }
+            if (
+              body.tokenNumber !== undefined &&
+              String(body.tokenNumber ?? '').trim().toUpperCase() !== (existingJob?.token_number ?? '')
+            ) {
+              changedFields.push('tokenNumber');
+            }
+            if (
+              body.rateAmountAed !== undefined &&
+              Number(body.rateAmountAed) !== Number(existingJob?.rate_amount_aed ?? 0)
+            ) {
+              changedFields.push(
+                `rateAmountAed (${Number(existingJob?.rate_amount_aed ?? 0)} → ${Number(body.rateAmountAed)})`,
+              );
+            }
+            if (
+              body.driverAllowanceAed !== undefined &&
+              Number(body.driverAllowanceAed) !== Number(existingJob?.driver_allowance_aed ?? 0)
+            ) {
+              changedFields.push(
+                `driverAllowanceAed (${Number(existingJob?.driver_allowance_aed ?? 0)} → ${Number(body.driverAllowanceAed)})`,
+              );
+            }
+            if (body.notes !== undefined && String(body.notes ?? '') !== String(existingJob?.notes ?? '')) {
+              changedFields.push('notes');
+            }
+            const isReopen = Boolean(requestedStatus && !isDriverJobCompleted(requestedStatus));
+            const auditNote = formatCompletedJobAuditNote({
+              actionLabel: isReopen ? 'REOPENED COMPLETED DRAYAGE JOB' : 'EDITED COMPLETED DRAYAGE JOB',
+              editReason: completedOverrideReason,
+              changedFields,
+            });
+            const jobCodeForLog = existingJob?.job_code || jobId;
+            await recordDrayageStatusLog(tx, {
+              tenantId,
+              jobId,
+              jobCode: jobCodeForLog,
+              status: isReopen ? 'ADMIN_REOPENED' : 'ADMIN_COMPLETED_EDIT',
+              notes: auditNote,
+              actor: `${dispatcherActor} (${callerRole || 'TENANT_ADMIN'})`,
+            });
+            void logAudit({
+              tenantId,
+              userId: userId ?? undefined,
+              userRole: callerRole || undefined,
+              entityType: 'LogisticsDrayageJob',
+              entityId: jobId,
+              entityName: jobCodeForLog,
+              action: isReopen ? 'REOPEN' : 'UPDATE',
+              details: auditNote,
+            });
+          }
+
+          return {
+            ...detailsRes,
+            adminOverrideAuditLogged: Boolean(completedOverrideReason),
+          };
         }
 
         case 'change_return_terminal': {
@@ -502,11 +664,18 @@ export async function POST(req: NextRequest) {
             resolvedSlotStart,
             resolvedSlotEnd,
           ).catch(() => {});
+          const tokenGate = await releaseDrayageAwaitingTokenGate(tx, {
+            tenantId,
+            jobId: String(body.jobId),
+            tokenNumber: token,
+            actor: dispatcherActor,
+          });
           return {
             ok: true,
             tokenNumber: token,
             pcsSlotStart: resolvedSlotStart,
             pcsSlotEnd: resolvedSlotEnd,
+            tokenGate,
           };
         }
 
@@ -522,8 +691,9 @@ export async function POST(req: NextRequest) {
             exportJobId: String(body.exportJobId),
             leg3JobId: body.leg3JobId ? String(body.leg3JobId) : undefined,
             holdLeg3: Boolean(body.holdLeg3),
+            extraLegJobIds: Array.isArray(body.extraLegJobIds) ? body.extraLegJobIds.map(String) : undefined,
             matchMode: body.matchMode
-              ? (String(body.matchMode) as 'INLAND_STREET_TURN' | 'PORT_TERMINAL_RELOAD' | 'DAISY_CHAIN_3LEG')
+              ? (String(body.matchMode) as 'INLAND_STREET_TURN' | 'PORT_TERMINAL_RELOAD' | 'DAISY_CHAIN_3LEG' | 'MULTI_LEG_CHAIN')
               : undefined,
             vehicleId: body.vehicleId ? String(body.vehicleId) : undefined,
             vehiclePlate: body.vehiclePlate ? String(body.vehiclePlate) : undefined,
@@ -539,6 +709,127 @@ export async function POST(req: NextRequest) {
           return res;
         }
 
+        // Merge Jobs: L1 Reassign-to-Yard shunt + L2 as one ramp -> port job, optionally + next L1
+        case 'get_merge_next_l1_candidates': {
+          if (!body.jobId) throw new Error('jobId is required');
+          const res = await findMergeNextL1Candidates(tx, {
+            tenantId,
+            l1JobId: String(body.jobId),
+            trailerId: body.trailerId ? String(body.trailerId) : null,
+          });
+          return { ok: true, ...res };
+        }
+        case 'merge_reassign_to_l2': {
+          if (!body.jobId || !body.vehicleId || !body.driverId || !body.trailerId) {
+            throw new Error('jobId, vehicleId, driverId and trailerId are required');
+          }
+          return mergeReassignIntoL2(tx, {
+            tenantId,
+            l1JobId: String(body.jobId),
+            vehicleId: String(body.vehicleId),
+            vehiclePlate: String(body.vehiclePlate ?? ''),
+            driverId: String(body.driverId),
+            driverName: String(body.driverName ?? ''),
+            trailerId: String(body.trailerId),
+            trailerPlate: String(body.trailerPlate ?? ''),
+            tokenNumber: body.tokenNumber ? String(body.tokenNumber) : undefined,
+            pcsSlotStart: body.pcsSlotStart ? String(body.pcsSlotStart) : null,
+            pcsSlotEnd: body.pcsSlotEnd ? String(body.pcsSlotEnd) : null,
+            nextL1JobId: body.nextL1JobId ? String(body.nextL1JobId) : null,
+            nextL1TokenNumber: body.nextL1TokenNumber ? String(body.nextL1TokenNumber) : undefined,
+            actor: dispatcherActor,
+          });
+        }
+        // Chain Jobs (manual): an L2 + a pending L1 at the terminal where it drops, on one truck
+        case 'get_chain_l1_candidates': {
+          if (!body.jobId) throw new Error('jobId is required');
+          const res = await findChainL1Candidates(tx, {
+            tenantId,
+            l2JobId: String(body.jobId),
+            trailerId: body.trailerId ? String(body.trailerId) : null,
+          });
+          return { ok: true, ...res };
+        }
+        case 'chain_l2_with_l1': {
+          if (!body.jobId || !body.nextL1JobId) throw new Error('jobId and nextL1JobId are required');
+          return chainL2WithNextL1(tx, {
+            tenantId,
+            l2JobId: String(body.jobId),
+            l1JobId: String(body.nextL1JobId),
+            vehicleId: body.vehicleId ? String(body.vehicleId) : undefined,
+            vehiclePlate: body.vehiclePlate ? String(body.vehiclePlate) : undefined,
+            driverId: body.driverId ? String(body.driverId) : undefined,
+            driverName: body.driverName ? String(body.driverName) : undefined,
+            trailerId: body.trailerId ? String(body.trailerId) : undefined,
+            trailerPlate: body.trailerPlate ? String(body.trailerPlate) : undefined,
+            tokenNumber: body.tokenNumber ? String(body.tokenNumber) : undefined,
+            l2TokenNumber: body.l2TokenNumber ? String(body.l2TokenNumber) : undefined,
+            pcsSlotStart: body.pcsSlotStart ? String(body.pcsSlotStart) : null,
+            pcsSlotEnd: body.pcsSlotEnd ? String(body.pcsSlotEnd) : null,
+            actor: dispatcherActor,
+          });
+        }
+        // Remain Coupled, phase 2: plan the truck's next L1 for after its coupled job returns to the port
+        case 'get_planned_next_candidates': {
+          if (!body.jobId) throw new Error('jobId is required');
+          const res = await findPlannedNextL1Candidates(tx, { tenantId, l1JobId: String(body.jobId) });
+          return { ok: true, ...res };
+        }
+        case 'set_planned_next_l1': {
+          if (!body.jobId || !body.nextL1JobId) throw new Error('jobId and nextL1JobId are required');
+          return setPlannedNextL1(tx, {
+            tenantId,
+            l1JobId: String(body.jobId),
+            nextL1JobId: String(body.nextL1JobId),
+            acceptRisk: Boolean(body.acceptRisk),
+            actor: dispatcherActor,
+          });
+        }
+        case 'clear_planned_next_l1': {
+          if (!body.jobId) throw new Error('jobId is required');
+          return clearPlannedNextL1(tx, {
+            tenantId,
+            l1JobId: String(body.jobId),
+            reason: body.reason ? String(body.reason) : undefined,
+            actor: dispatcherActor,
+          });
+        }
+        // Remain Coupled, phase 3: undo a chained next L1 (e.g. an overnight auto-chain) before Container Picked
+        case 'get_overnight_decisions': {
+          const decisions = await listOvernightChainDecisions(tx, {
+            tenantId,
+            hours: body.hours !== undefined ? Number(body.hours) : 24,
+          });
+          return { ok: true, decisions };
+        }
+        case 'book_job_token': {
+          if (!body.jobId || !body.tokenNumber) throw new Error('jobId and tokenNumber are required');
+          return bookDrayageJobToken(tx, {
+            tenantId,
+            jobId: String(body.jobId),
+            tokenNumber: String(body.tokenNumber),
+            actor: dispatcherActor,
+          });
+        }
+        // Yard Awaiting Token: book the L2 return token while the container is still being moved to the yard
+        case 'prebook_l2_token': {
+          if (!body.jobId || !body.tokenNumber) throw new Error('jobId and tokenNumber are required');
+          return prebookDrayageL2Token(tx, {
+            tenantId,
+            l1JobId: String(body.jobId),
+            tokenNumber: String(body.tokenNumber),
+            actor: dispatcherActor,
+          });
+        }
+        case 'undo_chained_next_l1': {
+          if (!body.jobId) throw new Error('jobId is required');
+          return undoChainedNextL1(tx, {
+            tenantId,
+            l1JobId: String(body.jobId),
+            reason: body.reason ? String(body.reason) : undefined,
+            actor: dispatcherActor,
+          });
+        }
         case 'hold_for_backhaul': {
           const jobId = String(body.jobId || '');
           if (!jobId) throw new Error('jobId is required');
@@ -739,6 +1030,7 @@ export async function POST(req: NextRequest) {
             etcTime: body.etcTime || body.etc || undefined,
             notes: body.notes || undefined,
             actor: dispatcherActor,
+            operatorOverride: body.operatorOverride !== undefined ? Boolean(body.operatorOverride) : true,
           });
         }
 
@@ -746,7 +1038,8 @@ export async function POST(req: NextRequest) {
           return extendDrayageJobEtcTime(tx, {
             tenantId,
             jobId: String(body.jobId),
-            minutesToAdd: Number(body.minutesToAdd ?? 60),
+            minutesToAdd: body.minutesToAdd !== undefined ? Number(body.minutesToAdd) : undefined,
+            newEtcTime: body.newEtcTime ? String(body.newEtcTime) : null,
             reason: body.reason ? String(body.reason) : undefined,
             actor: dispatcherActor,
           });
@@ -880,6 +1173,13 @@ export async function POST(req: NextRequest) {
               Boolean(item.mercInspection),
               Boolean(item.boxcareInspection),
             );
+            if (item.podRequired) {
+              await tx.$executeRawUnsafe(
+                `UPDATE logistics_drayage_containers SET pod_required = TRUE WHERE id = $1 AND tenant_id = $2`,
+                id,
+                tenantId,
+              );
+            }
             createdIds.push(id);
           }
           return { ok: true, createdCount: createdIds.length, ids: createdIds };
@@ -1623,6 +1923,23 @@ export async function POST(req: NextRequest) {
     });
 
     const dbMs = performance.now() - dbStart;
+    // Awaiting Token gate opened (token booked): tell the driver to leave for the port
+    const tokenGate = (result as { tokenGate?: DrayageTokenGateRelease | null } | null)?.tokenGate;
+    if (tokenGate?.driverId) {
+      void sendPushToDriver(
+        tokenGate.driverId,
+        {
+          title: `Port token booked: ${tokenGate.tokenNumber}`,
+          body: `${tokenGate.jobCode}: proceed to the port.${
+            tokenGate.nextL1JobCode ? ` Next job: ${tokenGate.nextL1JobCode}.` : ''
+          }`,
+          url: '/driver-app/today',
+          tag: `drayage-token-${tokenGate.jobId}`,
+          data: { type: 'DRAYAGE_TOKEN_BOOKED', jobId: tokenGate.jobId, tokenNumber: tokenGate.tokenNumber },
+        },
+        { tenantId, module: 'logistics' },
+      ).catch(() => undefined);
+    }
     // Invalidate shared workspace/master cache and push real-time SSE notification
     if (
       action === 'extend_etc_time' ||
@@ -1665,6 +1982,7 @@ export async function POST(req: NextRequest) {
       },
     });
   } catch (error) {
+    const httpStatus = error instanceof DrayageActionError ? error.status : 400;
     const totalMs = performance.now() - t0;
     recordDrayageApiMetric({
       tenantId,
@@ -1672,14 +1990,14 @@ export async function POST(req: NextRequest) {
       method: 'POST',
       actionOrScope: action,
       durationMs: totalMs,
-      status: 400,
+      status: httpStatus,
       cacheStatus: 'MUTATION',
       errorMessage: error instanceof Error ? error.message : 'Operation failed',
     });
     console.error('[api/logistics/drayage POST]', error);
     return NextResponse.json(
       { error: error instanceof Error ? error.message : 'Operation failed' },
-      { status: 400 },
+      { status: httpStatus },
     );
   }
 }

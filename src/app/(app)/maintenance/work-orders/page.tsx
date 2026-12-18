@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { MaintenanceRequest, MaintenanceStatus, Garage, Vehicle } from '@/types/maintenance';
-import { getMaintenanceRequests, getGarages, getVehicles } from '@/services/mockData';
+import { getMaintenanceRequests, getGarages, getVehicles } from '@/services/maintenance-api';
 import { formatCurrency } from '@/utils/currency';
 
 export default function WorkOrderListPage() {

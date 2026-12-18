@@ -3,11 +3,10 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
-import { cachedJson } from '@/lib/response-helpers';
 import { ensureFleetSchema } from '@/lib/fleet/schema';
-import { cacheRead, privateCacheControl, revalidateCache } from '@/lib/server-cache';
+import { cacheRead, privateCacheControl } from '@/lib/server-cache';
 
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 const CACHE_TAG = 'fleet:stats';
 
 const zero = () => Promise.resolve([{ count: BigInt(0) }]);

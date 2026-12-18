@@ -14,6 +14,15 @@
  */
 import React, { useState } from 'react';
 import { MODULES, MODULE_BY_KEY, type ModuleDef, type ModuleKey } from '@/lib/modules';
+import {
+  EDITION_C_EXPANSION_PACKS,
+  PRODUCT_EDITIONS,
+  isEditionEnabled,
+  isExpansionPackEnabled,
+  toggleExpansionPackModules,
+  type EditionCExpansionPackId,
+  type EditionId,
+} from '@/lib/editions';
 import { FEATURES_BY_MODULE, activeFeatureKeys, type FeatureFlagMap } from '@/lib/module-features';
 import {
   moduleEnabledFor, policyLabel, resolvePolicies, type ModulePolicies, type ModulePolicy,
@@ -46,7 +55,7 @@ const MODULE_GROUP_SPECS: readonly ModuleGroupSpec[] = [
     description: 'Vehicles, drivers, assets and the work that keeps them moving',
     keys: ['fleet', 'maintenance', 'driver-mgmt', 'assets'] },
   { label: 'Operations & Emergency', icon: '🚨', color: 'rose',
-    description: 'Dispatch control, incidents, ambulance and service tickets',
+    description: 'Dispatch control, incidents, ambulance and service requests',
     keys: ['dispatch', 'incidents', 'service-tickets', 'vendors'] },
   { label: 'Customers & Apps', icon: '📱', color: 'teal',
     description: 'Customer master data, the customer app and the mobile PWAs',
@@ -151,16 +160,102 @@ export function ModuleFeaturePicker({
   const setModuleFlags = (key: ModuleKey, value: boolean) =>
     onFlagsChange({ ...featureFlags, ...Object.fromEntries(FEATURES_BY_MODULE[key].map((d) => [d.key, value])) });
 
+  const canToggleKey = (key: ModuleKey) => {
+    const def = MODULE_BY_KEY[key];
+    return Boolean(def && isPerTenant(def));
+  };
+
+  const applyEdition = (editionId: EditionId) => {
+    const ed = PRODUCT_EDITIONS.find((e) => e.id === editionId);
+    if (!ed) return;
+    const enable = !isEditionEnabled(editionId, enabled);
+    const next = new Set(allowOverrideAll ? enabled : switchedOn);
+    for (const key of ed.modules) {
+      if (!canToggleKey(key)) continue;
+      if (enable) next.add(key);
+      else next.delete(key);
+    }
+    setModules(next);
+  };
+
+  const applyExpansionPack = (packId: EditionCExpansionPackId) => {
+    const enable = !isExpansionPackEnabled(packId, enabled);
+    const base = [...(allowOverrideAll ? enabled : switchedOn)];
+    onModulesChange(toggleExpansionPackModules(base, packId, enable, canToggleKey));
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2 text-xs">
-        <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+        <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
           {enabledCount} of {ALL_MODULE_KEYS.length} modules enabled
         </span>
-        <span className="px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30">
+        <span className="px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
           ⚡ {activeFlagCount} feature flags active
         </span>
         <span className="text-[var(--text-faint)]">Expand a module to choose its feature flags.</span>
+      </div>
+
+      {/* Commercial Editions & Edition C Self-Contained Expansion Packs */}
+      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <div className="text-xs font-semibold text-[var(--text-main)]">
+              Commercial Edition Bundles &amp; Edition C Expansion Modules
+            </div>
+            <div className="text-[11px] text-[var(--text-faint)]">
+              Activate a full edition preset or toggle individual Edition C expansion packs (Vehicle Master, Workshop, RAC, Leasing, Salik/RTA, Staff &amp; School Bus).
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {PRODUCT_EDITIONS.map((ed) => {
+              const active = isEditionEnabled(ed.id, enabled);
+              return (
+                <button
+                  key={ed.id}
+                  type="button"
+                  onClick={() => applyEdition(ed.id)}
+                  title={ed.tagline}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition ${
+                    active
+                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                      : 'bg-[var(--bg-canvas)] text-[var(--text-muted)] border-[var(--border-subtle)] hover:text-[var(--text-main)]'
+                  }`}
+                >
+                  {active ? '✓ ' : '+ '}
+                  {ed.shortName}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 pt-1 border-t border-[var(--border-subtle)]">
+          {EDITION_C_EXPANSION_PACKS.map((pack) => {
+            const active = isExpansionPackEnabled(pack.id, enabled);
+            return (
+              <button
+                key={pack.id}
+                type="button"
+                onClick={() => applyExpansionPack(pack.id)}
+                title={pack.tagline}
+                className={`text-left px-2.5 py-2 rounded-lg border transition ${
+                  active
+                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-[var(--bg-canvas)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-main)]'
+                }`}
+              >
+                <div className="text-[11px] font-bold truncate">
+                  {active ? '✓ ' : '+ '}
+                  {pack.shortName}
+                </div>
+                <div className="text-[10px] opacity-75 truncate">
+                  {pack.modules.join(' · ')}
+                </div>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {MODULE_GROUPS.map((group) => {

@@ -4,7 +4,7 @@
  *   1. Operator invites a portal user
  *        → createInvitation() generates random token, stores SHA-256 hash
  *        → sendInvitationEmail() emails the raw token in a setup link
- *   2. Shipper clicks link → /shipper-portal/setup?token=<raw>
+ *   2. Shipper clicks link → /customer-portal/setup?token=<raw> (the Customer Portal)
  *   3. setup page calls acceptInvitation(rawToken, newPassword)
  *        → validates hash, checks expiry, sets password, marks accepted
  *
@@ -78,6 +78,9 @@ export async function resolveInvitation(rawToken: string): Promise<InvitationRow
     `SELECT id::text, tenant_id, portal_user_id::text, expires_at::text, accepted_at::text
        FROM customer_portal_invitations
       WHERE token_hash = $1
+        AND EXISTS (SELECT 1 FROM customer_portal_user_roles r
+                     WHERE r.portal_user_id = customer_portal_invitations.portal_user_id
+                       AND r.portal = 'TRANSPORT')
       LIMIT 1`,
     tokenHash,
   )));
@@ -116,6 +119,11 @@ export async function acceptInvitation(
           WHERE token_hash = $1
             AND accepted_at IS NULL
             AND expires_at > NOW()
+            -- Accounts are shared with the FSM Customer Portal; only an
+            -- account with Transport access can redeem a link here.
+            AND EXISTS (SELECT 1 FROM customer_portal_user_roles r
+                         WHERE r.portal_user_id = customer_portal_invitations.portal_user_id
+                           AND r.portal = 'TRANSPORT')
           RETURNING portal_user_id::text, tenant_id`,
         tokenHash,
     );
@@ -152,7 +160,7 @@ export async function sendInvitationEmail(args: {
   baseUrl: string;
   expiresAt: string;
 }): Promise<{ ok: true } | { ok: false; reason: string }> {
-  const link = `${args.baseUrl.replace(/\/$/, '')}/shipper-portal/setup?token=${encodeURIComponent(args.rawToken)}`;
+  const link = `${args.baseUrl.replace(/\/$/, '')}/customer-portal/setup?token=${encodeURIComponent(args.rawToken)}`;
   const context = await tenantEmailContext(args.tenantId);
   const email = await renderEmail({
     tenantId: args.tenantId, key: 'shipper.portal_invitation', context,

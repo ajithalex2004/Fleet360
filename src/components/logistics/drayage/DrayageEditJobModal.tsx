@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { isDrayageL2Job } from '@/lib/logistics/drayage-domain';
 import {
   Pencil,
   X,
@@ -40,6 +41,7 @@ export interface EditableDrayageJob {
   cpipInspection?: boolean;
   mercInspection?: boolean;
   boxcareInspection?: boolean;
+  podRequired?: boolean;
   notes?: string | null;
   createdAt?: string;
 }
@@ -109,8 +111,14 @@ export function DrayageEditJobModal({
   const [cpipInspection, setCpipInspection] = useState(false);
   const [mercInspection, setMercInspection] = useState(false);
   const [boxcareInspection, setBoxcareInspection] = useState(false);
+  const [podRequired, setPodRequired] = useState(false);
 
   const [notes, setNotes] = useState<string>('');
+  const [jobStatus, setJobStatus] = useState<string>('PENDING');
+  // An L2 (return to port) can't be given the L1's ramp / yard / detach / Reassign steps
+  const isL2Job = job ? isDrayageL2Job(job) : false;
+  const [placementLocation, setPlacementLocation] = useState<'RAMP' | 'YARD' | ''>('');
+  const [etcHours, setEtcHours] = useState<number>(3);
 
   useEffect(() => {
     if (!open || !job) return;
@@ -162,7 +170,17 @@ export function DrayageEditJobModal({
     setCpipInspection(Boolean(job.cpipInspection));
     setMercInspection(Boolean(job.mercInspection));
     setBoxcareInspection(Boolean(job.boxcareInspection));
+    setPodRequired(Boolean(job.podRequired));
     setNotes(job.notes || '');
+    setJobStatus(job.status || 'PENDING');
+    setPlacementLocation(
+      (job.status || '').toUpperCase().includes('YARD')
+        ? 'YARD'
+        : (job.status || '').toUpperCase().includes('RAMP')
+        ? 'RAMP'
+        : '',
+    );
+    setEtcHours(3);
   }, [open, job, customers, terminals, warehouses]);
 
   if (!open || !job) return null;
@@ -180,6 +198,12 @@ export function DrayageEditJobModal({
 
     try {
       setSaving(true);
+      const statusChanged = jobStatus && jobStatus.trim() !== '' && jobStatus.trim() !== job.status;
+      const isRampStatus = jobStatus.toUpperCase().includes('RAMP') || placementLocation === 'RAMP';
+      const computedEtcIso =
+        statusChanged && isRampStatus
+          ? new Date(Date.now() + Number(etcHours || 3) * 3600000).toISOString()
+          : undefined;
       const res = await fetch('/api/logistics/drayage', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -209,7 +233,13 @@ export function DrayageEditJobModal({
           cpipInspection,
           mercInspection,
           boxcareInspection,
+          podRequired,
           notes: notes.trim() || null,
+          status: statusChanged ? jobStatus.trim() : undefined,
+          placementLocation: statusChanged
+            ? placementLocation || (jobStatus.toUpperCase().includes('YARD') ? 'YARD' : jobStatus.toUpperCase().includes('RAMP') ? 'RAMP' : undefined)
+            : undefined,
+          etcTime: computedEtcIso,
         }),
       });
       const data = await res.json();
@@ -217,7 +247,9 @@ export function DrayageEditJobModal({
         throw new Error(data.error || 'Failed to update job details');
       }
       await onSaved(
-        `Updated ${job.jobCode} (${containerNumber.trim().toUpperCase()}) successfully!`,
+        statusChanged
+          ? `Updated ${job.jobCode} & synced status → ${jobStatus} with Driver App!`
+          : `Updated ${job.jobCode} (${containerNumber.trim().toUpperCase()}) successfully!`,
       );
       onClose();
     } catch (err) {
@@ -632,6 +664,26 @@ export function DrayageEditJobModal({
               </label>
             </div>
 
+            {/* Proof of Delivery — separate from the regulatory inspection flags */}
+            <div className="space-y-1.5 pt-1">
+              <div className="text-[11px] font-semibold text-[var(--text-muted)] flex items-center gap-1.5">
+                <FileText className="w-3 h-3 text-violet-400" />
+                <span>Proof of Delivery (L2 Ramp Pickup)</span>
+              </div>
+              <label
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-violet-500/40 cursor-pointer"
+                title="The empty must not leave the ramp on L2 until a POD is captured"
+              >
+                <input
+                  type="checkbox"
+                  checked={podRequired}
+                  onChange={(e) => setPodRequired(e.target.checked)}
+                  className="rounded border-[var(--border-subtle)] text-violet-600"
+                />
+                <span className="font-medium text-[var(--text-main)]">POD Required</span>
+              </label>
+            </div>
+
             <div className="space-y-1 pt-1">
               <label className="text-[11px] font-semibold text-[var(--text-muted)] flex items-center gap-1.5">
                 <FileText className="w-3 h-3 text-blue-400" />
@@ -644,6 +696,87 @@ export function DrayageEditJobModal({
                 placeholder="Enter gate pass instructions, weighbridge notes, or DO reference..."
                 className="w-full px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-main)] outline-none focus:border-blue-500"
               />
+            </div>
+
+            {/* Section 5: Operations Team Status Override (Syncs automatically to Driver App) */}
+            <div className="pt-3 border-t border-[var(--border-subtle)] space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
+                  5. Operations Status Override (Auto-Syncs with Driver App)
+                </span>
+                <span className="text-[10px] text-[var(--text-muted)]">
+                  Current: <strong className="font-mono text-[var(--text-main)]">{job.status}</strong>
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-[var(--text-muted)]">
+                    Job Execution Status
+                  </label>
+                  <select
+                    value={jobStatus}
+                    onChange={(e) => setJobStatus(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-emerald-500/40 text-[var(--text-main)] font-semibold outline-none focus:border-emerald-500"
+                  >
+                    <option value="PENDING">PENDING</option>
+                    <option value="ASSIGNED">ASSIGNED</option>
+                    <option value="ACCEPTED">ACCEPTED (Driver Accepted)</option>
+                    <option value="AWAITING_CONTAINER">AWAITING_CONTAINER (L1 At Terminal, Waiting for Box)</option>
+                    <option value="CONTAINER_PICKED">CONTAINER_PICKED (Picked at Port/WH)</option>
+                    <option value="UNDER_INSPECTION">UNDER_INSPECTION (Port/Customs Check)</option>
+                    <option value="AWAITING_POD">AWAITING_POD (L2 POD at Ramp)</option>
+                    <option value="EN_ROUTE_WAREHOUSE">EN_ROUTE_WAREHOUSE (In Transit to WH)</option>
+                    <option value="EN_ROUTE_TERMINAL">EN_ROUTE_TERMINAL (L2 In Transit to Port)</option>
+                    <option value="ARRIVED_AT_PORT">ARRIVED_AT_PORT (L2 Arrived at Port)</option>
+                    <option value="PLACED_AT_RAMP" disabled={isL2Job}>PLACED_AT_RAMP (Placed @ Ramp)</option>
+                    <option value="PLACED_AT_YARD" disabled={isL2Job}>PLACED_AT_YARD (Placed @ Yard)</option>
+                    <option value="TRAILER_DETACHED" disabled={isL2Job}>TRAILER_DETACHED (Trailer Uncoupled)</option>
+                    <option value="MT_Reassign to Yard" disabled={isL2Job}>MT_Reassign to Yard</option>
+                    <option value="FCL_Reassign to Yard" disabled={isL2Job}>FCL_Reassign to Yard</option>
+                    <option value="FCL_Reassign to Ramp" disabled={isL2Job}>FCL_Reassign to Ramp</option>
+                    <option value="MT_Reassign to Ramp" disabled={isL2Job}>MT_Reassign to Ramp</option>
+                    <option value="RE-ASSIGNED">RE-ASSIGNED</option>
+                    <option value="TRAILER_ATTACHED">TRAILER_ATTACHED (Reassign Coupled)</option>
+                    <option value="REASSIGN_PLACED_AT_RAMP" disabled={isL2Job}>REASSIGN_PLACED_AT_RAMP</option>
+                    <option value="REASSIGN_PLACED_AT_YARD" disabled={isL2Job}>REASSIGN_PLACED_AT_YARD</option>
+                    <option value="READY_FOR_PICKUP" disabled={isL2Job}>READY_FOR_PICKUP (Ready for L2)</option>
+                    <option value="CONTAINER_DROPPED">CONTAINER_DROPPED (L2 Empty Dropped)</option>
+                    <option value="COMPLETED">COMPLETED</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-[var(--text-muted)]">
+                    Placement Location (If at WH)
+                  </label>
+                  <select
+                    value={placementLocation}
+                    onChange={(e) => setPlacementLocation(e.target.value as 'RAMP' | 'YARD' | '')}
+                    className="w-full px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-main)] outline-none focus:border-blue-500"
+                  >
+                    <option value="">Auto / Default</option>
+                    <option value="RAMP">RAMP (Offloading Dock)</option>
+                    <option value="YARD">YARD (Container Yard)</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[11px] font-semibold text-[var(--text-muted)]">
+                    Ramp Offload ETC Timer
+                  </label>
+                  <select
+                    value={etcHours}
+                    onChange={(e) => setEtcHours(Number(e.target.value))}
+                    className="w-full px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-main)] outline-none focus:border-blue-500"
+                  >
+                    <option value={1}>1 Hour ETC</option>
+                    <option value={2}>2 Hours ETC</option>
+                    <option value={3}>3 Hours ETC (Standard)</option>
+                    <option value={4}>4 Hours ETC</option>
+                  </select>
+                </div>
+              </div>
             </div>
           </div>
 

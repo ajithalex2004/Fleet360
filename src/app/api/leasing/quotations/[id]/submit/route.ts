@@ -44,7 +44,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     const bodyRaw = await req.json().catch(() => ({}));
     const body = stripTenantOwnershipFields(bodyRaw);
     const recipientEmail = body.recipientEmail
-      || (quotation.lessee as any)?.email
+      || quotation.lessee?.email
       || null;
 
     // 2. Update status to SENT_TO_CUSTOMER (tenant-scoped via updateMany so

@@ -901,6 +901,284 @@ export function DrayageSuperAdminConfigModal({
               </div>
             </div>
           </div>
+
+          {/* Section 5: Driver App */}
+          <div
+            style={{
+              padding: '1rem 1.1rem',
+              borderRadius: '12px',
+              background: '#f8fafc',
+              border: '1px solid #e2e8f0',
+            }}
+          >
+            <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#0f172a', marginBottom: '0.3rem' }}>
+              5. Driver App: Reject Newly Assigned Jobs
+            </div>
+            <div style={{ fontSize: '0.74rem', color: '#475569', marginBottom: '0.6rem' }}>
+              Drivers always see <b>Accept</b> and <b>Reject</b> on a newly assigned job. When off, Reject is shown
+              disabled and only Accept works. When on, a rejected job goes back to the queue (Pending, unassigned) with
+              the driver&apos;s reason in its history and chat.
+            </div>
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
+              <button
+                type="button"
+                data-testid="cfg-driver-reject-off"
+                onClick={() => setDraft((prev) => ({ ...prev, driverJobRejectEnabled: false }))}
+                style={{
+                  flex: 1,
+                  padding: '7px 10px',
+                  borderRadius: '8px',
+                  fontSize: '0.74rem',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  background: !draft.driverJobRejectEnabled ? '#0f172a' : '#ffffff',
+                  color: !draft.driverJobRejectEnabled ? '#ffffff' : '#334155',
+                  border: !draft.driverJobRejectEnabled ? '1px solid #0f172a' : '1px solid #cbd5e1',
+                }}
+              >
+                Accept Only (Reject Disabled)
+              </button>
+              <button
+                type="button"
+                data-testid="cfg-driver-reject-on"
+                onClick={() => setDraft((prev) => ({ ...prev, driverJobRejectEnabled: true }))}
+                style={{
+                  flex: 1,
+                  padding: '7px 10px',
+                  borderRadius: '8px',
+                  fontSize: '0.74rem',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  background: draft.driverJobRejectEnabled ? '#dc2626' : '#ffffff',
+                  color: draft.driverJobRejectEnabled ? '#ffffff' : '#334155',
+                  border: draft.driverJobRejectEnabled ? '1px solid #dc2626' : '1px solid #cbd5e1',
+                }}
+              >
+                Allow Drivers to Reject
+              </button>
+            </div>
+          </div>
+
+          {/* Section 6: Remain Coupled */}
+          <div
+            style={{
+              padding: '1rem 1.1rem',
+              borderRadius: '12px',
+              background: '#f8fafc',
+              border: '1px solid #e2e8f0',
+            }}
+          >
+            <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#0f172a', marginBottom: '0.3rem' }}>
+              6. Remain Coupled: Dispatcher Alert
+            </div>
+            <div style={{ fontSize: '0.74rem', color: '#475569', marginBottom: '0.6rem' }}>
+              When a driver keeps the trailer <b>coupled</b> at the ramp (live unload / load), the ETC no longer frees
+              the truck. Dispatch is alerted once the truck is still coupled this many minutes after the ETC
+              (5 to 240 minutes).
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              {[15, 30, 60].map((min) => (
+                <button
+                  key={min}
+                  type="button"
+                  onClick={() => setDraft((prev) => ({ ...prev, coupledAlertGraceMinutes: min }))}
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: '8px',
+                    fontSize: '0.74rem',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    background: draft.coupledAlertGraceMinutes === min ? '#0f766e' : '#f1f5f9',
+                    color: draft.coupledAlertGraceMinutes === min ? '#ffffff' : '#0f172a',
+                    border: '1px solid #cbd5e1',
+                  }}
+                >
+                  ETC + {min} min
+                </button>
+              ))}
+              <input
+                type="number"
+                min={5}
+                max={240}
+                data-testid="cfg-coupled-alert-grace"
+                value={draft.coupledAlertGraceMinutes ?? 30}
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    coupledAlertGraceMinutes: Math.max(5, Math.min(240, Number(e.target.value) || 30)),
+                  }))
+                }
+                style={{
+                  width: '80px',
+                  padding: '6px 8px',
+                  borderRadius: '8px',
+                  border: '1px solid #cbd5e1',
+                  fontSize: '0.76rem',
+                  fontWeight: 800,
+                  color: '#0f172a',
+                }}
+              />
+              <span style={{ fontSize: '0.74rem', color: '#475569' }}>minutes after ETC</span>
+            </div>
+            <div style={{ fontSize: '0.74rem', color: '#475569', margin: '0.8rem 0 0.4rem' }}>
+              <b>Awaiting Token:</b> after <b>Return to Port</b> with no port token, the driver waits at the customer.
+              The dispatcher&apos;s row turns <b>red</b> once the truck has waited this many minutes (5 to 240).
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              {[15, 30, 60].map((min) => (
+                <button
+                  key={min}
+                  type="button"
+                  onClick={() => setDraft((prev) => ({ ...prev, awaitingTokenAlertMinutes: min }))}
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: '8px',
+                    fontSize: '0.74rem',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    background: draft.awaitingTokenAlertMinutes === min ? '#b45309' : '#f1f5f9',
+                    color: draft.awaitingTokenAlertMinutes === min ? '#ffffff' : '#0f172a',
+                    border: '1px solid #cbd5e1',
+                  }}
+                >
+                  {min} min
+                </button>
+              ))}
+              <input
+                type="number"
+                min={5}
+                max={240}
+                data-testid="cfg-awaiting-token-alert"
+                aria-label="Awaiting Token alert minutes"
+                value={draft.awaitingTokenAlertMinutes ?? 30}
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    awaitingTokenAlertMinutes: Math.max(5, Math.min(240, Number(e.target.value) || 30)),
+                  }))
+                }
+                style={{
+                  width: '80px',
+                  padding: '6px 8px',
+                  borderRadius: '8px',
+                  border: '1px solid #cbd5e1',
+                  fontSize: '0.76rem',
+                  fontWeight: 800,
+                  color: '#0f172a',
+                }}
+              />
+            </div>
+          </div>
+
+          {/* Section 7: Smart Analysis chain length */}
+          <div
+            style={{
+              padding: '1rem 1.1rem',
+              borderRadius: '12px',
+              background: '#f8fafc',
+              border: '1px solid #e2e8f0',
+            }}
+          >
+            <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#0f172a', marginBottom: '0.3rem' }}>
+              7. Smart Analysis: Chain Length
+            </div>
+            <div style={{ fontSize: '0.74rem', color: '#475569', marginBottom: '0.6rem' }}>
+              <b>2 legs</b> proposes only an L2 empty return followed by an L1 on the same truck. <b>3 legs</b> may
+              also add a second L2 from the L1&apos;s warehouse (3-Leg Daisy-Chain). <b>4–6 legs</b> keep alternating
+              L1 imports and L2 empty returns on the same truck; legs after the 3rd are shown as tentative.
+            </div>
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
+              {[2, 3, 4, 5, 6].map((legs) => {
+                const active = (draft.smartAnalysisMaxLegs ?? 3) === legs;
+                return (
+                  <button
+                    key={legs}
+                    type="button"
+                    data-testid={`cfg-smart-legs-${legs}`}
+                    onClick={() => setDraft((prev) => ({ ...prev, smartAnalysisMaxLegs: legs }))}
+                    style={{
+                      flex: 1,
+                      padding: '7px 10px',
+                      borderRadius: '8px',
+                      fontSize: '0.74rem',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                      background: active ? '#0f172a' : '#ffffff',
+                      color: active ? '#ffffff' : '#334155',
+                      border: active ? '1px solid #0f172a' : '1px solid #cbd5e1',
+                    }}
+                  >
+                    {legs === 2 ? '2 Legs (L2 + L1 only)' : legs === 3 ? '3 Legs (Daisy-Chain)' : `${legs} Legs`}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Section 8: Dispatcher hours and off-hours auto-chain */}
+          <div
+            style={{
+              padding: '1rem 1.1rem',
+              borderRadius: '12px',
+              background: '#f8fafc',
+              border: '1px solid #e2e8f0',
+            }}
+          >
+            <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#0f172a', marginBottom: '0.3rem' }}>
+              8. Dispatcher Hours &amp; Off-Hours Auto-Chain
+            </div>
+            <div style={{ fontSize: '0.74rem', color: '#475569', marginBottom: '0.6rem' }}>
+              Outside these hours (Dubai time) nobody is on the dispatch desk. With auto-chain on, when a driver taps
+              <b> Return to Port</b> with no planned next job, the system chains the best pending L1 at that terminal
+              on the same truck, only if it has no blockers and no timing warnings. Every automatic decision appears
+              under <b>Overnight decisions</b> on Job Assignment, with Undo.
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.6rem' }}>
+              <span style={{ fontSize: '0.74rem', color: '#475569' }}>On duty from</span>
+              <input
+                type="time"
+                data-testid="cfg-dispatch-hours-start"
+                value={draft.dispatcherHoursStart ?? '07:00'}
+                onChange={(e) => setDraft((prev) => ({ ...prev, dispatcherHoursStart: e.target.value || '07:00' }))}
+                style={{ padding: '5px 8px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.76rem', fontWeight: 800, color: '#0f172a' }}
+              />
+              <span style={{ fontSize: '0.74rem', color: '#475569' }}>to</span>
+              <input
+                type="time"
+                data-testid="cfg-dispatch-hours-end"
+                value={draft.dispatcherHoursEnd ?? '19:00'}
+                onChange={(e) => setDraft((prev) => ({ ...prev, dispatcherHoursEnd: e.target.value || '19:00' }))}
+                style={{ padding: '5px 8px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.76rem', fontWeight: 800, color: '#0f172a' }}
+              />
+              <span style={{ fontSize: '0.7rem', color: '#64748b' }}>(same start and end = around the clock)</span>
+            </div>
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
+              {[false, true].map((on) => {
+                const active = Boolean(draft.autoChainOffHours) === on;
+                return (
+                  <button
+                    key={String(on)}
+                    type="button"
+                    data-testid={`cfg-auto-chain-${on ? 'on' : 'off'}`}
+                    onClick={() => setDraft((prev) => ({ ...prev, autoChainOffHours: on }))}
+                    style={{
+                      flex: 1,
+                      padding: '7px 10px',
+                      borderRadius: '8px',
+                      fontSize: '0.74rem',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                      background: active ? (on ? '#0f766e' : '#0f172a') : '#ffffff',
+                      color: active ? '#ffffff' : '#334155',
+                      border: active ? `1px solid ${on ? '#0f766e' : '#0f172a'}` : '1px solid #cbd5e1',
+                    }}
+                  >
+                    {on ? 'Auto-Chain Outside Hours' : 'Off (Dispatch Decides)'}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
 
         {/* Footer */}

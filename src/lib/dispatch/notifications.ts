@@ -1,9 +1,13 @@
 /**
  * TRIPEXL Dispatch Notification Engine
- * Sends driver accept/reject links via WhatsApp + push notification.
+ * Sends driver accept/reject links via WhatsApp + live Mobile/Web Push notification.
+ * Uses direct in-process canonical senders (`@/lib/whatsapp` + `@/lib/push/unified-dispatcher`)
+ * instead of unauthenticated internal HTTP self-calls.
  * Fire-and-forget — never crashes the dispatch orchestrator.
  */
 
+import { sendWhatsApp as sendTwilioWhatsApp } from '@/lib/whatsapp';
+import { sendPushToDriver } from '@/lib/push/unified-dispatcher';
 import type { Candidate, DispatchJob, ServiceType } from './types';
 
 const SERVICE_ICONS: Record<ServiceType, string> = {
@@ -55,43 +59,48 @@ export function buildDriverMessage(
   );
 }
 
-/** Send WhatsApp notification via integration-configs API */
-async function sendWhatsApp(
-  driverPhone: string,
-  message: string,
-  baseUrl: string,
-): Promise<void> {
-  // Calls our existing WhatsApp send API
-  await fetch(`${baseUrl}/api/whatsapp/send`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ to: driverPhone, message, type: 'dispatch' }),
-  });
+/** Send WhatsApp notification directly via canonical Twilio WhatsApp helper */
+async function sendWhatsApp(driverPhone: string, message: string): Promise<void> {
+  const res = await sendTwilioWhatsApp({ to: driverPhone, body: message });
+  if (!res.sent && res.reason !== 'not_configured' && res.reason !== 'quarantined_in_staging') {
+    console.warn(`[dispatch/notify] WhatsApp not sent (${res.reason ?? 'unknown'}):`, res.error ?? '');
+  }
 }
 
-/** Send push notification via FCM-compatible endpoint */
+/** Send push notification directly via unified FCM + Web Push dispatcher */
 async function sendPushNotification(
   driverId: string,
   job: DispatchJob,
+  candidate: Candidate,
   acceptToken: string,
-  baseUrl: string,
 ): Promise<void> {
-  await fetch(`${baseUrl}/api/push/send`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      driverId,
-      title:   `New ${SERVICE_LABELS[job.serviceType]} Assignment`,
-      body:    `Tap to accept — ETA available in app`,
+  const isEmergency = ['P1', 'EMERGENCY'].includes(job.priority);
+  const targetUrl = job.serviceType === 'TECHNICIAN' ? '/technician-app' : '/driver-app';
+  const res = await sendPushToDriver(
+    driverId,
+    {
+      title: `${isEmergency ? 'EMERGENCY: ' : ''}New ${SERVICE_LABELS[job.serviceType]} Assignment`,
+      body: `ETA ~${candidate.etaMinutes} min (${candidate.distanceKm.toFixed(1)} km) — tap to accept`,
+      url: targetUrl,
+      tag: `dispatch-offer-${job.id}`,
+      sound: 'default',
       data: {
-        type:        'DISPATCH_OFFER',
-        jobId:       job.id,
+        type: 'DISPATCH_OFFER',
+        jobId: job.id,
         serviceType: job.serviceType,
-        priority:    job.priority,
+        priority: job.priority,
         acceptToken,
+        urgent: isEmergency,
       },
-    }),
-  });
+    },
+    {
+      tenantId: job.tenantId,
+      module: job.serviceType === 'TECHNICIAN' ? 'fsm' : job.serviceType === 'SCHOOL_BUS' ? 'schoolBus' : 'dispatch',
+    },
+  );
+  if (res.sent === 0 && res.failed > 0) {
+    console.warn(`[dispatch/notify] Push failed for driver ${driverId}: ${res.reason ?? 'unknown'}`);
+  }
 }
 
 /**
@@ -110,18 +119,17 @@ export async function notifyDriver(
   const message   = buildDriverMessage(job, candidate, acceptUrl, rejectUrl);
 
   const tasks: Promise<void>[] = [
-    // Push (React Native app)
-    sendPushNotification(candidate.driverId, job, acceptToken, baseUrl).catch(e =>
-      console.error('[dispatch/notify] Push failed:', e)
+    sendPushNotification(candidate.driverId, job, candidate, acceptToken).catch((e) =>
+      console.error('[dispatch/notify] Push failed:', e),
     ),
   ];
 
   // WhatsApp — only if phone number is available
   if (driverPhone) {
     tasks.push(
-      sendWhatsApp(driverPhone, message, baseUrl).catch(e =>
-        console.error('[dispatch/notify] WhatsApp failed:', e)
-      )
+      sendWhatsApp(driverPhone, message).catch((e) =>
+        console.error('[dispatch/notify] WhatsApp failed:', e),
+      ),
     );
   }
 
@@ -129,29 +137,50 @@ export async function notifyDriver(
 }
 
 /**
- * Notify customer of dispatch status change.
- * Used for accepted, escalated, cancelled events.
+ * Notify displaced driver when preempted by a P1/P2 emergency.
  */
-export async function notifyCustomer(
-  customerPhone: string,
-  event: 'ACCEPTED' | 'ESCALATED' | 'CANCELLED' | 'DRIVER_ARRIVED',
-  job:   DispatchJob,
-  candidate?: Candidate,
-  baseUrl = '',
+export async function notifyPreemption(
+  driverId:    string,
+  driverPhone: string | undefined,
+  newJob:      DispatchJob,
+  acceptToken: string,
+  baseUrl:     string,
 ): Promise<void> {
-  const messages: Record<string, string> = {
-    ACCEPTED:  `✅ Your ${SERVICE_LABELS[job.serviceType]} has been assigned. Driver ETA: ~${candidate?.etaMinutes ?? '?'} min.`,
-    ESCALATED: `⚠️ We are working to find the nearest available unit for your ${SERVICE_LABELS[job.serviceType]} request. A dispatcher will contact you shortly.`,
-    CANCELLED: `❌ Your ${SERVICE_LABELS[job.serviceType]} booking has been cancelled. Please contact support if this is unexpected.`,
-    DRIVER_ARRIVED: `🚗 Your driver has arrived. Please proceed to the pickup point.`,
-  };
+  const acceptUrl = buildAcceptUrl(baseUrl, acceptToken, 'accept');
+  const message =
+    `🚨 *PRIORITY OVERRIDE — ${newJob.priority} EMERGENCY*\n` +
+    `Your current lower-priority job has been reassigned to another vehicle.\n` +
+    `Please proceed immediately to the emergency assignment:\n` +
+    `✅ *Accept:* ${acceptUrl}`;
 
-  const text = messages[event];
-  if (!text || !customerPhone) return;
+  const tasks: Promise<void>[] = [
+    sendPushToDriver(
+      driverId,
+      {
+        title: `PRIORITY OVERRIDE — ${newJob.priority} EMERGENCY`,
+        body: 'Your previous job was reassigned. Tap immediately to accept emergency dispatch.',
+        url: newJob.serviceType === 'TECHNICIAN' ? '/technician-app' : '/driver-app',
+        tag: `dispatch-preempt-${newJob.id}`,
+        sound: 'default',
+        data: {
+          type: 'DISPATCH_PREEMPTION',
+          jobId: newJob.id,
+          priority: newJob.priority,
+          acceptToken,
+          urgent: true,
+        },
+      },
+      { tenantId: newJob.tenantId, module: 'dispatch' },
+    ).then(() => undefined).catch((e) => console.error('[dispatch/notify] Preemption push failed:', e)),
+  ];
 
-  await fetch(`${baseUrl}/api/whatsapp/send`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ to: customerPhone, message: text, type: 'dispatch_status' }),
-  }).catch(e => console.error('[dispatch/notify] Customer notification failed:', e));
+  if (driverPhone) {
+    tasks.push(
+      sendWhatsApp(driverPhone, message).catch((e) =>
+        console.error('[dispatch/notify] Preemption WhatsApp failed:', e),
+      ),
+    );
+  }
+
+  await Promise.allSettled(tasks);
 }

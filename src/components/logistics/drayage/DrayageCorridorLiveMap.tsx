@@ -19,6 +19,7 @@
  */
 
 import React, { useEffect, useRef, useState, useMemo } from 'react';
+import { formatAbuDhabiDateTime, formatAbuDhabiTime } from '@/lib/time/abu-dhabi';
 import {
   loadGoogleMaps,
   type GMapsMap,
@@ -917,14 +918,7 @@ export default function DrayageCorridorLiveMap({
             setDrawerOpen(true);
             if (!infoWindowRef.current) return;
             const timeLabel = pt.timestamp
-              ? new Date(pt.timestamp).toLocaleString('en-GB', {
-                  day: '2-digit',
-                  month: 'short',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                  second: '2-digit',
-                  timeZone: 'Asia/Dubai',
-                })
+              ? formatAbuDhabiDateTime(pt.timestamp, { includeSeconds: true })
               : 'Live Telemetry';
             const statusLabel =
               pt.status === 'IN_TRANSIT_PING' || pt.status === 'GPS_BREADCRUMB'
@@ -1001,7 +995,7 @@ export default function DrayageCorridorLiveMap({
             <div style="background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 6px; padding: 6px; margin-bottom: 8px; font-size: 10px;">
               Status: <strong style="color: #0284C7;">${job.status}</strong>
               ${job.routePath && job.routePath.length > 0 ? `<div style="color: #059669; margin-top: 2px;">📍 Live GPS Path: ${job.routePath.length} pt${job.routePath.length === 1 ? '' : 's'} (1-min interval)</div>` : ''}
-              ${job.etcTime ? `<div style="color: #D97706; margin-top: 2px;">⏳ ETC: ${new Date(job.etcTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai' })}</div>` : ''}
+              ${job.etcTime ? `<div style="color: #D97706; margin-top: 2px;">⏳ ETC: ${formatAbuDhabiTime(job.etcTime)}</div>` : ''}
             </div>
             <div style="display: flex; gap: 4px;">
               <button id="btn-focus-${job.id}" style="flex: 1; background: #2563EB; color: #FFFFFF; border: none; border-radius: 4px; padding: 5px 8px; font-size: 11px; font-weight: bold; cursor: pointer;">
@@ -1443,11 +1437,7 @@ export default function DrayageCorridorLiveMap({
                     .map((pt, idx) => {
                       const ptNum = activeJob.routePath!.length - idx;
                       const tStr = pt.timestamp
-                        ? new Date(pt.timestamp).toLocaleTimeString('en-GB', {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                            timeZone: 'Asia/Dubai',
-                          })
+                        ? formatAbuDhabiTime(pt.timestamp)
                         : 'Live';
                       return (
                         <button
@@ -1485,7 +1475,7 @@ export default function DrayageCorridorLiveMap({
                     Destuffing ETC Timer
                   </span>
                   <strong className="font-mono text-white">
-                    {new Date(activeJob.etcTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai' })}
+                    {formatAbuDhabiTime(activeJob.etcTime)}
                   </strong>
                 </div>
                 <div className="text-[10px] text-slate-400">

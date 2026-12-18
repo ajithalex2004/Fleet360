@@ -1,6 +1,6 @@
 'use client';
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 
 /* ─────────────────────────────────────────────────────────────
    Types
@@ -30,6 +30,7 @@ const EMAIL_FIELDS: ChannelField[] = [
     group: 'Provider', type: 'select',
     options: [
       { value: 'none',      label: 'none — Disabled' },
+      { value: 'resend',    label: 'Resend (API — Recommended)' },
       { value: 'smtp',      label: 'SMTP (Custom Server)' },
       { value: 'sendgrid',  label: 'SendGrid' },
       { value: 'mailgun',   label: 'Mailgun' },
@@ -37,9 +38,9 @@ const EMAIL_FIELDS: ChannelField[] = [
       { value: 'postmark',  label: 'Postmark' },
     ],
   },
-  { key: 'email_from_name',    group: 'Provider', label: 'From Name',        description: 'Sender display name (e.g., Al Arais School)',    type: 'text',  placeholder: 'Al Arais School' },
-  { key: 'email_from_address', group: 'Provider', label: 'From Email',       description: 'For Microsoft 365 / Exchange SMTP, this must match your SMTP Username exactly (sender verification is enforced).',  type: 'email', placeholder: 'noreply@school.ae' },
-  { key: 'email_reply_to',     group: 'Provider', label: 'Reply-To Address', description: 'Where replies should go',                         type: 'email', placeholder: 'support@school.ae' },
+  { key: 'email_from_name',    group: 'Provider', label: 'From Name',        description: 'Sender display name (e.g., Fleet360)',          type: 'text',  placeholder: 'Fleet360' },
+  { key: 'email_from_address', group: 'Provider', label: 'From Email',       description: 'Verified sender address (Resend domain email, or SMTP username for Microsoft 365 / Exchange).',  type: 'email', placeholder: 'noreply@yourdomain.com' },
+  { key: 'email_reply_to',     group: 'Provider', label: 'Reply-To Address', description: 'Where replies should go',                         type: 'email', placeholder: 'support@yourdomain.com' },
   /* SMTP */
   { key: 'smtp_host',      group: 'SMTP', label: 'SMTP Host',     description: 'SMTP server hostname (for SMTP provider)',    type: 'text',     placeholder: 'smtp.gmail.com' },
   { key: 'smtp_port',      group: 'SMTP', label: 'SMTP Port',     description: 'SMTP port (587 for TLS, 465 for SSL)',        type: 'number',   min: 1, max: 65535 },
@@ -54,7 +55,7 @@ const EMAIL_FIELDS: ChannelField[] = [
     ],
   },
   /* API */
-  { key: 'email_api_key',    group: 'API Keys', label: 'API Key',     description: 'API key for SendGrid / Mailgun / SES / Postmark', type: 'password', placeholder: '••••••••' },
+  { key: 'email_api_key',    group: 'API Keys', label: 'API Key',     description: 'API key for Resend (re_...) / SendGrid / Mailgun / SES / Postmark', type: 'password', placeholder: 're_••••••••' },
   { key: 'email_api_region', group: 'API Keys', label: 'API Region',  description: 'Region for AWS SES (e.g., us-east-1)',           type: 'text',     placeholder: 'us-east-1' },
   /* Limits */
   { key: 'email_daily_limit', group: 'Delivery', label: 'Daily Send Limit', description: 'Max emails per day (0 = unlimited)',          type: 'number', min: 0, unit: 'emails / day' },
@@ -127,9 +128,27 @@ function TestBtn({ channelKey, settings, onColor }: {
 }) {
   const [state, setState]   = useState<'idle' | 'running' | 'ok' | 'fail'>('idle');
   const [errMsg, setErrMsg] = useState('');
+  const [testTo, setTestTo] = useState('');
+  const [sentRecipient, setSentRecipient] = useState('');
+  const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
+    };
+  }, []);
+
+  const effectiveRecipient =
+    testTo.trim() ||
+    (settings['email_reply_to'] || '').trim() ||
+    (settings['email_from_address'] || '').trim() ||
+    (settings['smtp_username'] || '').trim();
 
   const run = async () => {
+    if (resetTimerRef.current) clearTimeout(resetTimerRef.current);
+    const targetRecipient = effectiveRecipient;
     setErrMsg('');
+    setSentRecipient(targetRecipient);
     setState('running');
     try {
       const res = await fetch('/api/admin/test-channel', {
@@ -138,8 +157,7 @@ function TestBtn({ channelKey, settings, onColor }: {
         body: JSON.stringify({
           channel:  channelKey,
           settings,
-          // For email: send the test to the "from" address so you receive it
-          toEmail: settings['email_from_address'] || settings['smtp_username'] || undefined,
+          toEmail: channelKey === 'email' ? (targetRecipient || undefined) : undefined,
         }),
       });
       const data = await res.json();
@@ -153,29 +171,40 @@ function TestBtn({ channelKey, settings, onColor }: {
       setErrMsg(e instanceof Error ? e.message : 'Network error');
       setState('fail');
     }
-    setTimeout(() => { setState('idle'); setErrMsg(''); }, 6000);
+    resetTimerRef.current = setTimeout(() => { setState('idle'); setErrMsg(''); }, 6000);
   };
 
   return (
-    <div className="flex flex-col items-start gap-1">
-      <button onClick={run} disabled={state === 'running'}
-        className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold border transition-all disabled:opacity-60 ${
-          state === 'ok'      ? 'bg-emerald-500/20 border-emerald-500/30 text-emerald-300' :
-          state === 'fail'    ? 'bg-red-500/20 border-red-500/30 text-red-300' :
-          state === 'running' ? 'bg-[var(--bg-surface-hover)] border-[var(--border-subtle)] text-[var(--text-muted)]' :
-                                `${onColor} border-transparent text-[var(--text-main)] hover:opacity-90`
-        }`}>
-        {state === 'running' ? <><span className="animate-spin inline-block">⟳</span> Sending…</> :
-         state === 'ok'      ? <>✓ Email Delivered!</> :
-         state === 'fail'    ? <>✕ Failed</> :
-         channelKey === 'email' ? <>📧 Send Test Email</> :
-                                  <>📱 Send Test SMS</>}
-      </button>
+    <div className="flex flex-col items-end gap-1">
+      <div className="flex items-center gap-2">
+        {channelKey === 'email' && (
+          <input
+            type="email"
+            value={testTo}
+            onChange={e => setTestTo(e.target.value)}
+            placeholder="Test recipient email (optional)"
+            className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-main)] text-xs rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500/50 placeholder-[var(--text-faint)] w-52"
+          />
+        )}
+        <button onClick={run} disabled={state === 'running'}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold border transition-all disabled:opacity-60 ${
+            state === 'ok'      ? 'bg-emerald-500/20 border-emerald-500/30 text-emerald-300' :
+            state === 'fail'    ? 'bg-red-500/20 border-red-500/30 text-red-300' :
+            state === 'running' ? 'bg-[var(--bg-surface-hover)] border-[var(--border-subtle)] text-[var(--text-muted)]' :
+                                  `${onColor} border-transparent text-[var(--text-main)] hover:opacity-90`
+          }`}>
+          {state === 'running' ? <><span className="animate-spin inline-block">⟳</span> Sending…</> :
+           state === 'ok'      ? (channelKey === 'email' ? <>✓ Email Delivered!</> : <>✓ SMS Verified!</>) :
+           state === 'fail'    ? <>✕ Failed</> :
+           channelKey === 'email' ? <>📧 Send Test Email</> :
+                                    <>📱 Send Test SMS</>}
+        </button>
+      </div>
       {state === 'fail' && errMsg && (
-        <p className="text-xs text-red-400 max-w-xs leading-snug">{errMsg}</p>
+        <p className="text-xs text-red-400 max-w-xs leading-snug text-right">{errMsg}</p>
       )}
-      {state === 'ok' && (
-        <p className="text-xs text-emerald-400">Check your inbox at {settings['email_from_address'] || settings['smtp_username']}</p>
+      {state === 'ok' && channelKey === 'email' && sentRecipient && (
+        <p className="text-xs text-emerald-400">Check your inbox at {sentRecipient}</p>
       )}
     </div>
   );
@@ -184,8 +213,20 @@ function TestBtn({ channelKey, settings, onColor }: {
 /* ─────────────────────────────────────────────────────────────
    Channel Field Row
 ───────────────────────────────────────────────────────────── */
-function FieldRow({ field, value, onChange }: {
-  field: ChannelField; value: string; onChange: (k: string, v: string) => void;
+function FieldRow({
+  field,
+  value,
+  onChange,
+  secretConfigured,
+  markedForClear,
+  onToggleClear,
+}: {
+  field: ChannelField;
+  value: string;
+  onChange: (k: string, v: string) => void;
+  secretConfigured?: boolean;
+  markedForClear?: boolean;
+  onToggleClear?: (k: string, clear: boolean) => void;
 }) {
   const base = 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-main)] text-sm rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500/50 placeholder-[var(--text-faint)] w-full';
 
@@ -224,8 +265,41 @@ function FieldRow({ field, value, onChange }: {
             onChange={e => onChange(field.key, e.target.value)} className={base} />
         )}
         {field.type === 'password' && (
-          <PasswordInput value={value} onChange={v => onChange(field.key, v)}
-            placeholder={field.placeholder} className={base} />
+          <div className="space-y-1.5">
+            {secretConfigured && (
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-emerald-400 font-medium">
+                  {markedForClear ? 'Will be cleared on save' : 'Configured (redacted)'}
+                </span>
+                {onToggleClear && (
+                  <label className="inline-flex items-center gap-1 text-[var(--text-muted)] cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={!!markedForClear}
+                      onChange={e => onToggleClear(field.key, e.target.checked)}
+                      className="w-3.5 h-3.5 rounded text-rose-600 focus:ring-rose-500 cursor-pointer"
+                    />
+                    <span>Remove</span>
+                  </label>
+                )}
+              </div>
+            )}
+            <PasswordInput
+              value={markedForClear ? '' : value}
+              onChange={v => {
+                if (markedForClear && onToggleClear) onToggleClear(field.key, false);
+                onChange(field.key, v);
+              }}
+              placeholder={
+                markedForClear
+                  ? 'Saved secret will be removed on save'
+                  : secretConfigured
+                  ? 'Configured — leave blank to preserve'
+                  : field.placeholder
+              }
+              className={`${base} ${markedForClear ? 'opacity-50 pointer-events-none' : ''}`}
+            />
+          </div>
         )}
       </div>
     </div>
@@ -236,12 +310,31 @@ function FieldRow({ field, value, onChange }: {
    Email / SMS Channel Card
    (reads & writes platform_settings)
 ───────────────────────────────────────────────────────────── */
-function ChannelCard({ channelKey, label, icon, gradient, borderColor, fields, settings, onChange, onSave, saving, saved, testMode }: {
+function ChannelCard({
+  channelKey,
+  label,
+  icon,
+  gradient,
+  borderColor,
+  fields,
+  settings,
+  configuredSecrets,
+  clearSecrets,
+  onChange,
+  onToggleClear,
+  onSave,
+  saving,
+  saved,
+  testMode,
+}: {
   channelKey: 'email' | 'sms';
   label: string; icon: string; gradient: string; borderColor: string;
   fields: ChannelField[];
   settings: Settings;
+  configuredSecrets: Record<string, boolean>;
+  clearSecrets: Record<string, boolean>;
   onChange: (k: string, v: string) => void;
+  onToggleClear: (k: string, clear: boolean) => void;
   onSave: () => void;
   saving: boolean; saved: boolean;
   testMode: string;
@@ -288,13 +381,33 @@ function ChannelCard({ channelKey, label, icon, gradient, borderColor, fields, s
         </div>
       </div>
 
+      {/* Resend quick setup banner */}
+      {channelKey === 'email' && provider === 'resend' && (
+        <div className="mx-6 mt-4 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-4 py-3 text-xs text-[var(--text-muted)] leading-relaxed">
+          <strong className="text-[var(--text-main)]">Resend HTTPS API setup:</strong> Set{' '}
+          <span className="font-mono text-[var(--text-main)]">From Email</span> to an address on your verified Resend domain
+          (or <span className="font-mono text-[var(--text-main)]">onboarding@resend.dev</span> for testing to your Resend account email),
+          paste your <span className="font-mono text-[var(--text-main)]">re_…</span> key under{' '}
+          <strong className="text-[var(--text-main)]">API Keys → API Key</strong>, save, and enter your inbox in the test recipient box below.
+          SMTP fields are ignored when Resend API is active.
+        </div>
+      )}
+
       {/* Field groups */}
       <div className="divide-y divide-white/5">
         {groups.map(grp => (
           <div key={grp.name} className="px-6 py-1">
             <p className="text-[10px] font-bold text-[var(--text-faint)] uppercase tracking-widest pt-4 pb-1">{grp.name}</p>
             {grp.fields.map(f => (
-              <FieldRow key={f.key} field={f} value={settings[f.key] ?? ''} onChange={onChange} />
+              <FieldRow
+                key={f.key}
+                field={f}
+                value={settings[f.key] ?? ''}
+                onChange={onChange}
+                secretConfigured={f.type === 'password' ? Boolean(configuredSecrets[f.key]) : undefined}
+                markedForClear={f.type === 'password' ? Boolean(clearSecrets[f.key]) : undefined}
+                onToggleClear={f.type === 'password' ? onToggleClear : undefined}
+              />
             ))}
           </div>
         ))}
@@ -672,6 +785,7 @@ function WhatsAppCard() {
 interface HealthAlertState {
   enabled: boolean;
   minSeverity: 'degraded' | 'unhealthy';
+  webhookConfigured?: boolean;
   webhookUrl: string;
   webhookEnabled: boolean;
   email: string;
@@ -686,12 +800,14 @@ function HealthAlertCard() {
   const [config, setConfig] = useState<HealthAlertState>({
     enabled: true,
     minSeverity: 'degraded',
+    webhookConfigured: false,
     webhookUrl: '',
     webhookEnabled: true,
     email: '',
     emailEnabled: true,
     cooldownMinutes: 15,
   });
+  const [clearWebhookUrl, setClearWebhookUrl] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
@@ -702,11 +818,33 @@ function HealthAlertCard() {
       .then((r) => r.json())
       .then((data) => {
         if (data.config) {
-          setConfig(data.config);
+          setConfig({
+            ...data.config,
+            webhookConfigured: Boolean(data.config.webhookConfigured),
+            webhookUrl: '',
+          });
+          setClearWebhookUrl(false);
         }
       })
       .catch(() => {});
   }, []);
+
+  const buildPayload = () => {
+    const trimmedWebhook = config.webhookUrl.trim();
+    return {
+      enabled: config.enabled,
+      minSeverity: config.minSeverity,
+      webhookEnabled: clearWebhookUrl ? false : config.webhookEnabled,
+      email: config.email,
+      emailEnabled: config.emailEnabled,
+      cooldownMinutes: config.cooldownMinutes,
+      ...(clearWebhookUrl
+        ? { clearWebhookUrl: true }
+        : trimmedWebhook
+        ? { webhookUrl: trimmedWebhook }
+        : {}),
+    };
+  };
 
   const save = async () => {
     setSaving(true);
@@ -715,10 +853,19 @@ function HealthAlertCard() {
       const res = await fetch('/api/admin/health/alerts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'save', config }),
+        body: JSON.stringify({ action: 'save', config: buildPayload() }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to save');
+      if (data.config) {
+        setConfig((p) => ({
+          ...p,
+          ...data.config,
+          webhookConfigured: Boolean(data.config.webhookConfigured),
+          webhookUrl: '',
+        }));
+      }
+      setClearWebhookUrl(false);
       setSaveMsg('Saved!');
       setTimeout(() => setSaveMsg(''), 3000);
     } catch {
@@ -735,7 +882,7 @@ function HealthAlertCard() {
       const res = await fetch('/api/admin/health/alerts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'test', config }),
+        body: JSON.stringify({ action: 'test', config: buildPayload() }),
       });
       const data = await res.json();
       setTestResult({
@@ -835,12 +982,46 @@ function HealthAlertCard() {
           </div>
 
           <div className="grid grid-cols-1 gap-2">
+            {config.webhookConfigured && (
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="inline-flex items-center gap-1.5 text-emerald-400 font-medium">
+                  {clearWebhookUrl
+                    ? 'Stored webhook URL marked for removal on save'
+                    : 'Stored webhook configured (redacted) — leave blank to preserve'}
+                </span>
+                <label className="inline-flex items-center gap-1.5 text-[var(--text-muted)] cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={clearWebhookUrl}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setClearWebhookUrl(next);
+                      if (next) {
+                        setConfig((p) => ({ ...p, webhookUrl: '', webhookEnabled: false }));
+                      }
+                    }}
+                    className="w-3.5 h-3.5 rounded text-rose-600 focus:ring-rose-500 cursor-pointer"
+                  />
+                  <span>Remove stored webhook URL</span>
+                </label>
+              </div>
+            )}
             <input
               type="url"
               value={config.webhookUrl}
-              onChange={(e) => setConfig((p) => ({ ...p, webhookUrl: e.target.value }))}
-              placeholder="https://hooks.slack.com/services/... or https://discord.com/api/webhooks/..."
-              className={baseInput}
+              disabled={clearWebhookUrl}
+              onChange={(e) => {
+                setClearWebhookUrl(false);
+                setConfig((p) => ({ ...p, webhookUrl: e.target.value }));
+              }}
+              placeholder={
+                clearWebhookUrl
+                  ? 'Stored webhook URL will be removed on save'
+                  : config.webhookConfigured
+                  ? 'Configured (redacted) — enter a new URL to replace'
+                  : 'https://hooks.slack.com/services/... or https://discord.com/api/webhooks/...'
+              }
+              className={`${baseInput} disabled:opacity-50`}
             />
             <p className="text-[11px] text-[var(--text-faint)]">
               Auto-detects Slack incoming webhooks, Discord channel webhooks, or generic JSON HTTP endpoints.
@@ -917,7 +1098,10 @@ function HealthAlertCard() {
           <button
             type="button"
             onClick={testProbe}
-            disabled={testing || (!config.webhookUrl && !config.email)}
+            disabled={
+              testing ||
+              (!config.webhookUrl.trim() && !(config.webhookConfigured && !clearWebhookUrl) && !config.email.trim())
+            }
             className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold border border-rose-500/30 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20 disabled:opacity-50 transition-all"
           >
             {testing ? (
@@ -967,6 +1151,8 @@ function HealthAlertCard() {
 
 export default function NotificationChannelsPage() {
   const [settings, setSettings] = useState<Settings>({});
+  const [configuredSecrets, setConfiguredSecrets] = useState<Record<string, boolean>>({});
+  const [clearSecrets, setClearSecrets] = useState<Record<string, boolean>>({});
   const [loading, setLoading]   = useState(true);
   const [emailSaving, setEmailSaving] = useState(false);
   const [emailSaved,  setEmailSaved]  = useState(false);
@@ -978,6 +1164,9 @@ export default function NotificationChannelsPage() {
   const EMAIL_KEYS = EMAIL_FIELDS.map(f => f.key);
   /* SMS keys */
   const SMS_KEYS = SMS_FIELDS.map(f => f.key);
+  const SECRET_FIELD_KEYS = new Set(
+    [...EMAIL_FIELDS, ...SMS_FIELDS].filter(f => f.type === 'password').map(f => f.key),
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -985,6 +1174,8 @@ export default function NotificationChannelsPage() {
       const res = await fetch('/api/admin/platform-settings');
       const data = await res.json();
       setSettings(data.settings ?? {});
+      setConfiguredSecrets(data.configuredSecrets ?? {});
+      setClearSecrets({});
     } catch { setError('Failed to load settings'); }
     finally { setLoading(false); }
   }, []);
@@ -994,23 +1185,71 @@ export default function NotificationChannelsPage() {
   const handleChange = (k: string, v: string) =>
     setSettings(s => ({ ...s, [k]: v }));
 
+  const handleToggleClear = (k: string, clear: boolean) => {
+    setClearSecrets(prev => ({ ...prev, [k]: clear }));
+    if (clear) {
+      setSettings(s => ({ ...s, [k]: '' }));
+    }
+  };
+
   const saveKeys = async (
     keys: string[],
     setSaving: (b: boolean) => void,
     setSaved: (b: boolean) => void,
   ) => {
     setSaving(true);
-    const payload: Settings = {};
-    keys.forEach(k => { payload[k] = settings[k] ?? ''; });
+    const payload: Record<string, unknown> = {};
+    const keysToClear: string[] = [];
+    keys.forEach(k => {
+      if (SECRET_FIELD_KEYS.has(k)) {
+        if (clearSecrets[k]) {
+          keysToClear.push(k);
+        } else {
+          const trimmed = (settings[k] ?? '').trim();
+          if (trimmed.length > 0) {
+            payload[k] = trimmed;
+          }
+        }
+      } else {
+        payload[k] = settings[k] ?? '';
+      }
+    });
+    if (keysToClear.length > 0) {
+      payload.clearSecrets = keysToClear;
+    }
+    setError('');
     try {
       const res = await fetch('/api/admin/platform-settings', {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      if (!res.ok) throw new Error();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(typeof data?.error === 'string' && data.error.trim() ? data.error : 'Failed to save — please try again');
+      }
+      if (data.configuredSecrets) {
+        setConfiguredSecrets(data.configuredSecrets);
+      }
+      // Clear submitted secret inputs from browser state after saving
+      setSettings(prev => {
+        const next = { ...prev };
+        for (const k of keys) {
+          if (SECRET_FIELD_KEYS.has(k)) next[k] = '';
+        }
+        return next;
+      });
+      setClearSecrets(prev => {
+        const next = { ...prev };
+        for (const k of keys) {
+          if (SECRET_FIELD_KEYS.has(k)) delete next[k];
+        }
+        return next;
+      });
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
-    } catch { setError('Failed to save — please try again'); }
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : 'Failed to save — please try again');
+    }
     finally { setSaving(false); }
   };
 
@@ -1047,7 +1286,10 @@ export default function NotificationChannelsPage() {
         borderColor="border-indigo-500/25"
         fields={EMAIL_FIELDS}
         settings={settings}
+        configuredSecrets={configuredSecrets}
+        clearSecrets={clearSecrets}
         onChange={handleChange}
+        onToggleClear={handleToggleClear}
         onSave={() => saveKeys(EMAIL_KEYS, setEmailSaving, setEmailSaved)}
         saving={emailSaving}
         saved={emailSaved}
@@ -1063,7 +1305,10 @@ export default function NotificationChannelsPage() {
         borderColor="border-purple-500/25"
         fields={SMS_FIELDS}
         settings={settings}
+        configuredSecrets={configuredSecrets}
+        clearSecrets={clearSecrets}
         onChange={handleChange}
+        onToggleClear={handleToggleClear}
         onSave={() => saveKeys(SMS_KEYS, setSmsSaving, setSmsSaved)}
         saving={smsSaving}
         saved={smsSaved}

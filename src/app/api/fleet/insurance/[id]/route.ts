@@ -24,7 +24,7 @@ export async function GET(_: NextRequest, props: { params: Promise<{ id: string 
   await ensureFleetSchema();
   return withTenantRls(prisma, tenantId, async (tx) => {
       try {
-        const rows = await tx.$queryRawUnsafe<any[]>(
+        const rows = await tx.$queryRawUnsafe<Record<string, unknown>[]>(
           "SELECT * FROM fleet_vehicle_insurance WHERE id::text = $1", params.id
         );
         if (!rows.length) return NextResponse.json({ error: 'Not found' }, { status: 404 });
@@ -67,7 +67,7 @@ export async function PUT(req: NextRequest, props: { params: Promise<{ id: strin
           notes: 'notes',
         };
         const sets: string[] = [`updated_at = $1::timestamptz`];
-        const vals: any[] = [now];
+        const vals: unknown[] = [now];
         let idx = 2;
         for (const [key, col] of Object.entries(fieldMap)) {
           if (key in body) { sets.push(`${col} = $${idx++}${sqlCast('fleet_vehicle_insurance', col)}`); vals.push(body[key]); }
@@ -78,7 +78,7 @@ export async function PUT(req: NextRequest, props: { params: Promise<{ id: strin
         );
         // Sync vehicle expiry if endDate provided
         if (body.endDate) {
-          const insRows = await tx.$queryRawUnsafe<any[]>(
+          const insRows = await tx.$queryRawUnsafe<Array<{ vehicle_id: unknown }>>(
             "SELECT vehicle_id FROM fleet_vehicle_insurance WHERE id::text = $1", params.id
           );
           if (insRows.length) {
@@ -91,7 +91,7 @@ export async function PUT(req: NextRequest, props: { params: Promise<{ id: strin
             );
           }
         }
-        const rows = await tx.$queryRawUnsafe<any[]>(
+        const rows = await tx.$queryRawUnsafe<Record<string, unknown>[]>(
           "SELECT * FROM fleet_vehicle_insurance WHERE id::text = $1", params.id
         );
         return NextResponse.json(rows[0]);

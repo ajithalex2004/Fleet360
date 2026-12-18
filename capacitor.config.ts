@@ -24,7 +24,7 @@ const config: CapacitorConfig = {
   server: {
     androidScheme: 'https',
     hostname: 'localhost2',
-    cleartext: true,
+    cleartext: false,
   },
   plugins: {
     Camera: {},

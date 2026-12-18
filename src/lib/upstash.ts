@@ -12,6 +12,7 @@
  */
 
 import { Redis } from '@upstash/redis/cloudflare';
+export { getUpstashKeyPrefix, upstashKey } from '@/lib/upstash-key';
 
 let _redis: Redis | null | undefined; // undefined = not yet initialised
 

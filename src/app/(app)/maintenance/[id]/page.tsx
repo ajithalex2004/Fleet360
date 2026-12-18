@@ -3,7 +3,7 @@
 import { useEffect, useState, use } from 'react';
 import { useRouter } from 'next/navigation';
 import { MaintenanceRequest, Vehicle, MaintenanceStatus, Garage, AttachmentType, Driver } from '@/types/maintenance';
-import { getMaintenanceRequests, getVehicleById, updateMaintenanceRequest, getGarages, getDriverById } from '@/services/mockData';
+import { getMaintenanceRequests, getVehicleById, updateMaintenanceRequest, getGarages, getDriverById } from '@/services/maintenance-api';
 import WorkflowStepper from '@/components/ui/WorkflowStepper';
 import StatusBadge from '@/components/ui/StatusBadge';
 import { BACK_BUTTON } from '@/lib/ui/toggle';

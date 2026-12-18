@@ -106,12 +106,23 @@ async function publishRealtimeRedis(msg: RealtimeMessage) {
   const body = JSON.stringify(msg);
   const ch = redisChannelName(msg.tenantId, msg.channel);
 
+  // Upstash REST cannot psubscribe — only a process with REALTIME_REDIS_URL or
+  // REDIS_URL runs `ensureRedisSubscriber()`. Skip publishing to Upstash when
+  // no Redis subscriber transport is configured (unless explicitly opted in
+  // via REALTIME_REDIS=1/true) so single-instance mutations don't burn Upstash
+  // request quota publishing into an empty channel.
+  const hasSubscriberTransport = Boolean(
+    process.env.REALTIME_REDIS_URL ||
+    process.env.REDIS_URL ||
+    process.env.REALTIME_REDIS === '1' ||
+    process.env.REALTIME_REDIS === 'true',
+  );
+  if (!hasSubscriberTransport) return;
+
   try {
-    const upstashUrl = process.env.UPSTASH_REDIS_REST_URL;
-    const upstashToken = process.env.UPSTASH_REDIS_REST_TOKEN;
-    if (upstashUrl && upstashToken) {
-      const { Redis } = await import('@upstash/redis');
-      const redis = new Redis({ url: upstashUrl, token: upstashToken });
+    const { getRedis } = await import('@/lib/upstash');
+    const redis = getRedis();
+    if (redis) {
       await redis.publish(ch, body);
       return;
     }

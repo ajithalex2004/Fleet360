@@ -295,7 +295,8 @@ export const arabicLabels: Record<string, string> = {
   'AI platform':            'منصة الذكاء الاصطناعي',
   'AI Platform':            'منصة الذكاء الاصطناعي',
   'Predictive maintenance': 'الصيانة التنبؤية',
-  'Service tickets':        'تذاكر الخدمة',
+  'Service requests':       'طلبات الخدمة',
+  'Service tickets':        'طلبات الخدمة',
   'Staff transport':        'نقل الموظفين',
   'Staff Transportation':   'نقل الموظفين',
   'School bus':             'الحافلات المدرسية',
@@ -523,7 +524,12 @@ export const arabicLabels: Record<string, string> = {
   'Autonomous Transport & Fleet Operations': 'عمليات النقل والأسطول الذاتية',
   'Fleet360 Platform Command': 'مركز قيادة منصة فليت 360',
   'Multi-modal transport operations, predictive maintenance, staff dispatch, and ESG fleet intelligence in one unified system.': 'عمليات النقل متعددة الوسائط والصيانة التنبؤية وترحيل الموظفين وذكاء أسطول الاستدامة في نظام موحد.',
-  'Service & Support Ticket Hub': 'مركز تذاكر الخدمة والدعم',
+  'Service & Support Request Hub': 'مركز طلبات الخدمة والدعم',
+  'Service & Support Ticket Hub': 'مركز طلبات الخدمة والدعم',
+  'Field Service Management': 'إدارة الخدمات الميدانية',
+  'Field Service Requests': 'طلبات الخدمة الميدانية',
+  'Open Requests': 'الطلبات المفتوحة',
+  'Service Tickets': 'طلبات الخدمة',
 
   // ── Platform Flagship & Module Cards ───────────────────────
   'AI Agent Ecosystem & Copilot': 'منظومة وكلاء الذكاء الاصطناعي والمساعد الآلي',
@@ -1099,6 +1105,22 @@ export const arabicLabels: Record<string, string> = {
   'Download CSV':           'تحميل CSV',
   'Export CSV':             'تصدير CSV',
   'Export PDF':             'تصدير PDF',
+  // ── Module names shown in the shared top bar (src/lib/nav/module-chrome.ts) ──
+  'Assets & Inventory':     'الأصول والمخزون',
+  'Booking Portal':         'بوابة الحجز',
+  'Customer Management':    'إدارة العملاء',
+  'Dispatch Control':       'التحكم في الإرسال',
+  'Driver Feedback':        'ملاحظات السائقين',
+  'Driver Management':      'إدارة السائقين',
+  'Finance & Billing':      'المالية والفوترة',
+  'Outsourcing Partners':   'شركاء الإسناد الخارجي',
+  'Rent-a-Car':             'تأجير السيارات',
+  'Reports & Analytics':    'التقارير والتحليلات',
+  'Vendors':                'الموردون',
+  'Incident & Ambulance':   'الحوادث والإسعاف',
+  'Compliance & Regulatory':'الامتثال والتنظيم',
+  'Open menu':              'فتح القائمة',
+  'Close menu':             'إغلاق القائمة',
 };
 
 // Normalized lowercase map for case-insensitive lookup

@@ -15,6 +15,12 @@ import { requireDriverSession } from '@/lib/driver-session';
 import { privateCacheControl } from '@/lib/server-cache';
 import { requireAuthorizedTenant } from '@/lib/tenant-context';
 import { toDriverTripStatus } from '@/lib/trip-state';
+import {
+  doesDrayageJobRequireInspection,
+  resolveDrayageInspectionStatus,
+  resolveDrayagePodStatus,
+  getTenantAutomationConfig,
+} from '@/lib/logistics/drayage-domain';
 
 interface TripRow {
   id: string;
@@ -99,6 +105,15 @@ type DrayageJobRow = {
   pcsSlotStart?: Date | string | null;
   pcsSlotEnd?: Date | string | null;
   customsInspection?: boolean;
+  municipalityInspection?: boolean;
+  cpipInspection?: boolean;
+  mercInspection?: boolean;
+  boxcareInspection?: boolean;
+  podRequired?: boolean;
+  /** Remain Coupled: truck stays coupled to the container at the customer. */
+  remainCoupled?: boolean | null;
+  /** Remain Coupled phase 2: the L1 planned to follow this job after Return to Port. */
+  plannedNextL1Id?: string | null;
   inspectionStatus?: string | null;
   doStatus?: string | null;
   warehouseId: string | null;
@@ -183,34 +198,25 @@ export async function GET(req: NextRequest) {
     const ctx = await requireDriverSession(req);
     if (ctx instanceof NextResponse) return ctx;
 
-    // Resolve driver identity (name / email prefix) so jobs matched by ID or name are returned accurately
-    let driverFullName = '';
-    let driverNameToken = '';
+    // The caller's own driver profile ids: the session id and any profile in
+    // this tenant linked to it. Jobs and vehicles are matched by these ids
+    // only; matching by driver name showed a driver every job assigned to
+    // anyone whose name equals or contains theirs.
+    let driverIds: string[] = [ctx.userId];
     try {
-      const userRows = await tx.$queryRawUnsafe<
-        Array<{ email: string | null; firstName: string | null; lastName: string | null }>
-      >(
-        `SELECT email, "firstName", "lastName" FROM "User" WHERE id = $1 LIMIT 1`,
+      const profileRows = await tx.$queryRawUnsafe<Array<{ id: string }>>(
+        `SELECT id::text AS id FROM drivers
+          WHERE tenant_id::text = $1 AND deleted_at IS NULL
+            AND (id::text = $2 OR user_id = $2)`,
+        tenantId,
         ctx.userId,
       );
-      if (userRows[0]) {
-        const first = (userRows[0].firstName || '').trim();
-        const last = (userRows[0].lastName || '').trim();
-        driverFullName = `${first} ${last}`.trim();
-        const emailPrefix = (userRows[0].email || '').split('@')[0]?.trim() || '';
-        driverNameToken = first || emailPrefix;
-      }
-      if (!driverFullName) {
-        const drvRows = await tx.$queryRawUnsafe<Array<{ name: string | null; first_name: string | null }>>(
-          `SELECT name, first_name FROM drivers WHERE id = $1 LIMIT 1`,
-          ctx.userId,
-        );
-        if (drvRows[0]) {
-          driverFullName = (drvRows[0].name || drvRows[0].first_name || '').trim();
-          driverNameToken = (drvRows[0].first_name || driverFullName.split(' ')[0] || '').trim();
-        }
-      }
+      driverIds = [...new Set([ctx.userId, ...profileRows.map((r) => r.id)])];
+    } catch {
+      // keep the session id only
+    }
 
+    try {
       // Sync 1-minute telemetry heartbeat for the driver's logged-in vehicle on poll
       const qLat = Number(req.nextUrl.searchParams.get('lat'));
       const qLng = Number(req.nextUrl.searchParams.get('lng'));
@@ -245,15 +251,14 @@ export async function GET(req: NextRequest) {
             WHERE v.tenant_id = $1
               AND v.deleted_at IS NULL
               AND (
-                v.assigned_driver_id = $2
-                OR d.user_id = $2
-                OR ($3 <> '' AND LOWER(COALESCE(d.name, '')) = LOWER($3))
+                v.assigned_driver_id::text = ANY($2::text[])
+                OR d.user_id = $3
               )
             ORDER BY v.updated_at DESC
             LIMIT 1`,
           tenantId,
+          driverIds,
           ctx.userId,
-          driverFullName,
         )
         .catch(() => []);
 
@@ -377,6 +382,11 @@ export async function GET(req: NextRequest) {
               pcs_slot_start AS "pcsSlotStart",
               pcs_slot_end AS "pcsSlotEnd",
               customs_inspection AS "customsInspection",
+              municipality_inspection AS "municipalityInspection",
+              cpip_inspection AS "cpipInspection",
+              merc_inspection AS "mercInspection",
+              boxcare_inspection AS "boxcareInspection",
+              pod_required AS "podRequired",
               inspection_status AS "inspectionStatus",
               do_status AS "doStatus",
               warehouse_id AS "warehouseId",
@@ -387,6 +397,9 @@ export async function GET(req: NextRequest) {
               assigned_trailer_plate AS "assignedTrailerPlate",
               placement_location AS "placementLocation",
               trailer_detached AS "trailerDetached",
+              -- read through to_jsonb so this query also works before the Remain Coupled migration
+              COALESCE((to_jsonb(logistics_drayage_jobs.*) ->> 'remain_coupled')::boolean, FALSE) AS "remainCoupled",
+              (to_jsonb(logistics_drayage_jobs.*) ->> 'planned_next_l1_id') AS "plannedNextL1Id",
               etc_time AS "etcTime",
               etc_alert_status AS "etcAlertStatus",
               rate_amount_aed AS "rateAmountAed",
@@ -400,24 +413,20 @@ export async function GET(req: NextRequest) {
             WHERE tenant_id = $1
               AND status NOT IN ('PENDING', 'CANCELLED')
               AND (
-                assigned_driver_id = $2
-                OR ($3 <> '' AND LOWER(COALESCE(assigned_driver_name, '')) = LOWER($3))
-                OR ($4 <> '' AND LOWER(COALESCE(assigned_driver_name, '')) LIKE '%' || LOWER($4) || '%')
+                assigned_driver_id::text = ANY($2::text[])
               )
             ORDER BY
               CASE
                 WHEN job_phase = 'L2' AND status NOT IN ('COMPLETED', 'EMPTY_DEPOSITED', 'CONTAINER_DROPPED') THEN 0
-                WHEN status IN ('RE-ASSIGNED', 'TRAILER_ATTACHED', 'REASSIGN_PLACED_AT_RAMP', 'REASSIGN_PLACED_AT_YARD') THEN 1
-                WHEN status IN ('ASSIGNED', 'ACCEPTED', 'CONTAINER_PICKED', 'AT_PORT', 'UNDER_INSPECTION', 'LOADED', 'IN_TRANSIT', 'EN_ROUTE_WAREHOUSE', 'EN_ROUTE_TERMINAL', 'ARRIVED_AT_PORT', 'PLACED_AT_RAMP', 'PLACED_AT_YARD') THEN 2
+                WHEN status IN ('RE-ASSIGNED', 'TRAILER_ATTACHED', 'REASSIGN_PLACED_AT_RAMP', 'REASSIGN_PLACED_AT_YARD', 'UNLOAD_LOAD_COMPLETE', 'SHUNTING_TO_YARD', 'SHUNTING_TO_RAMP') THEN 1
+                WHEN status IN ('ASSIGNED', 'ACCEPTED', 'AWAITING_CONTAINER', 'CONTAINER_PICKED', 'AT_PORT', 'UNDER_INSPECTION', 'LOADED', 'IN_TRANSIT', 'EN_ROUTE_WAREHOUSE', 'EN_ROUTE_TERMINAL', 'ARRIVED_AT_PORT', 'PLACED_AT_RAMP', 'PLACED_AT_YARD') THEN 2
                 ELSE 3
               END,
               updated_at DESC
             LIMIT 50
           `,
           tenantId,
-          ctx.userId,
-          driverFullName,
-          driverNameToken,
+          driverIds,
         ),
         tx
           .$queryRawUnsafe<DrayageGeofenceRow[]>(
@@ -494,6 +503,39 @@ export async function GET(req: NextRequest) {
           ackedBroadcastIds.add(key.slice('BROADCAST_ACK:'.length));
         }
       }
+
+      // Remain Coupled phase 2: the planned next job is shown to the driver before Return to Port
+      const plannedIds = Array.from(
+        new Set(drayageRows.map((j) => (j.plannedNextL1Id ? String(j.plannedNextL1Id) : '')).filter(Boolean)),
+      );
+      const plannedRows =
+        plannedIds.length > 0
+          ? await tx
+              .$queryRawUnsafe<
+                Array<{
+                  id: string;
+                  job_code: string;
+                  container_number: string | null;
+                  terminal_name: string | null;
+                  warehouse_name: string | null;
+                  pcs_slot_start: Date | string | null;
+                  pcs_slot_end: Date | string | null;
+                }>
+              >(
+                `SELECT id, job_code, container_number, terminal_name, warehouse_name, pcs_slot_start, pcs_slot_end
+                   FROM logistics_drayage_jobs
+                  WHERE tenant_id = $1 AND id = ANY($2::text[])`,
+                tenantId,
+                plannedIds,
+              )
+              .catch(() => [])
+          : [];
+      const plannedById = new Map(plannedRows.map((p) => [String(p.id), p]));
+      const toIso = (v: Date | string | null) => {
+        if (!v) return null;
+        const d = new Date(v);
+        return Number.isNaN(d.getTime()) ? null : d.toISOString();
+      };
 
       const parseGeofenceCoords = (raw?: string | null): Array<{ lat: number; lng: number }> => {
         if (!raw) return [];
@@ -642,9 +684,61 @@ export async function GET(req: NextRequest) {
             ? `${formatUaeSlotTime(resolvedSlotStartIso)} – ${formatUaeSlotTime(resolvedSlotEndIso)}`
             : null;
 
+        const resolvedInspectionStatus = resolveDrayageInspectionStatus({
+          inspectionStatus: j.inspectionStatus ?? null,
+          customsInspection: Boolean(j.customsInspection),
+          municipalityInspection: Boolean(j.municipalityInspection),
+          cpipInspection: Boolean(j.cpipInspection),
+          mercInspection: Boolean(j.mercInspection),
+          boxcareInspection: Boolean(j.boxcareInspection),
+          status: normalizedStatus,
+          jobPhase: j.jobPhase,
+          jobCode: j.jobCode,
+          trailerDetached: Boolean(j.trailerDetached),
+        });
+        const requiresInspection = doesDrayageJobRequireInspection({
+          inspectionStatus: resolvedInspectionStatus,
+          customsInspection: Boolean(j.customsInspection),
+          municipalityInspection: Boolean(j.municipalityInspection),
+          cpipInspection: Boolean(j.cpipInspection),
+          mercInspection: Boolean(j.mercInspection),
+          boxcareInspection: Boolean(j.boxcareInspection),
+          status: normalizedStatus,
+          jobPhase: j.jobPhase,
+          jobCode: j.jobCode,
+          trailerDetached: Boolean(j.trailerDetached),
+        });
+
         return {
           ...j,
           status: normalizedStatus,
+          customsInspection: Boolean(j.customsInspection),
+          municipalityInspection: Boolean(j.municipalityInspection),
+          cpipInspection: Boolean(j.cpipInspection),
+          mercInspection: Boolean(j.mercInspection),
+          boxcareInspection: Boolean(j.boxcareInspection),
+          inspectionStatus: resolvedInspectionStatus,
+          requiresInspection,
+          podRequired: Boolean(j.podRequired),
+          remainCoupled: Boolean(j.remainCoupled),
+          plannedNextJob: (() => {
+            const p = j.plannedNextL1Id ? plannedById.get(String(j.plannedNextL1Id)) : undefined;
+            return p
+              ? {
+                  jobId: String(p.id),
+                  jobCode: String(p.job_code),
+                  containerNumber: p.container_number ? String(p.container_number) : '',
+                  terminalName: p.terminal_name ? String(p.terminal_name) : '',
+                  warehouseName: p.warehouse_name ? String(p.warehouse_name) : '',
+                  slotStart: toIso(p.pcs_slot_start),
+                  slotEnd: toIso(p.pcs_slot_end),
+                }
+              : null;
+          })(),
+          podStatus: resolveDrayagePodStatus({
+            podRequired: Boolean(j.podRequired),
+            podSignedAt: j.podSignedAt ? String(j.podSignedAt) : null,
+          }),
           tokenNumber: resolvedToken,
           pcsTokenNumber: resolvedToken,
           pcsSlotStart: resolvedSlotStartIso,
@@ -678,9 +772,17 @@ export async function GET(req: NextRequest) {
       console.warn('[today/assignments] Drayage query skipped or failed:', drayageErr);
     }
 
+    // Company setting: may drivers reject a newly assigned job? (off by default)
+    let driverJobRejectEnabled = false;
+    try {
+      driverJobRejectEnabled = Boolean((await getTenantAutomationConfig(tx, ctx.tenantId)).driverJobRejectEnabled);
+    } catch {
+      driverJobRejectEnabled = false;
+    }
+
     if (trips.length === 0) {
       return NextResponse.json(
-        { trips: [], drayageJobs, broadcastMessages, generatedAt: new Date().toISOString() },
+        { trips: [], drayageJobs, broadcastMessages, driverJobRejectEnabled, generatedAt: new Date().toISOString() },
         { headers: { 'Cache-Control': privateCacheControl(5, 5) } },
       );
     }
@@ -732,7 +834,7 @@ export async function GET(req: NextRequest) {
     });
 
     return NextResponse.json(
-      { trips: result, drayageJobs, broadcastMessages, generatedAt: new Date().toISOString() },
+      { trips: result, drayageJobs, broadcastMessages, driverJobRejectEnabled, generatedAt: new Date().toISOString() },
       { headers: { 'Cache-Control': privateCacheControl(5, 5) } },
     );
   });

@@ -8,7 +8,8 @@ import UserSwitcher from '@/components/UserSwitcher';
 import BranchSelector from '@/components/BranchSelector';
 import LanguageSwitcher from '@/components/LanguageSwitcher';
 import ThemeToggle from '@/components/ThemeToggle';
-import { ArrowLeft, LayoutGrid, Search } from 'lucide-react';
+import PushNotificationToggle from '@/components/PushNotificationToggle';
+import { ArrowLeft, LayoutGrid } from 'lucide-react';
 import { BACK_BUTTON } from '@/lib/ui/toggle';
 
 interface Props {
@@ -67,16 +68,10 @@ export default function PlatformHomeBar({
     }
   };
 
-  const openPalette = () => {
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new Event('fleet360:open-command-palette'));
-    }
-  };
-
   return (
-    <div className="flex items-center justify-between px-4 py-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] z-50 backdrop-blur-md flex-shrink-0 transition-colors">
-      {/* Left: Back button + FLEET360 platform home + Command Palette */}
-      <div className="flex items-center gap-2">
+    <div className="flex min-w-0 flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-2 sm:px-4 py-2 bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] relative z-50 backdrop-blur-md flex-shrink-0 transition-colors">
+      {/* Left: Back button + FLEET360 platform home */}
+      <div className="flex flex-shrink-0 items-center gap-2">
         <button
           type="button"
           onClick={handleBack}
@@ -93,44 +88,40 @@ export default function PlatformHomeBar({
         >
           <LayoutGrid className="w-3.5 h-3.5 flex-shrink-0 transition-transform" />
           <span className="hidden lg:inline whitespace-nowrap">FLEET360</span>
-          <span className="lg:hidden">{tLabel('Home')}</span>
+          <span className="hidden sm:inline lg:hidden">{tLabel('Home')}</span>
         </Link>
-
-        {/* Global ⌘K Omni-Search Button */}
-        <button
-          onClick={openPalette}
-          className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-[var(--text-muted)] hover:text-[var(--text-main)] text-xs transition-all cursor-pointer group"
-          title={tLabel('Search...')}
-        >
-          <Search className="w-3.5 h-3.5 text-[var(--text-muted)] group-hover:text-emerald-500 transition-colors" />
-          <span className="hidden sm:inline">{tLabel('Search...')}</span>
-          <kbd className="hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] font-mono text-[10px] text-[var(--text-muted)] group-hover:border-emerald-500/40">
-            <span>⌘</span>K
-          </kbd>
-        </button>
       </div>
 
-      {/* Centre: current module breadcrumb */}
-      <div className="flex items-center gap-2 mx-4">
+      {/* Centre: current module breadcrumb. Narrow screens keep just the
+          badge; the tenant crumb only shows when there is room, since the
+          tenant switcher on the right already names the tenant. */}
+      <div className="hidden sm:flex min-w-0 flex-1 items-center gap-2 sm:mx-2">
         <div
           className={`w-6 h-6 rounded-lg bg-gradient-to-br ${accentColor} flex items-center justify-center text-white text-xs font-extrabold flex-shrink-0 shadow-md`}
         >
           {moduleIcon}
         </div>
-        <span className="text-[var(--text-faint)] text-xs">/</span>
-        <span className="text-[var(--text-main)] text-sm font-bold tracking-tight whitespace-nowrap">{tLabel(moduleName)}</span>
+        <span className="text-[var(--text-faint)] text-xs hidden md:inline">/</span>
+        <span className="hidden md:inline min-w-0 truncate text-[var(--text-main)] text-sm font-bold tracking-tight whitespace-nowrap" title={tLabel(moduleName)}>{tLabel(moduleName)}</span>
         {tenant && (
           <>
-            <span className="text-[var(--text-faint)] text-xs hidden md:inline">/</span>
-            <span className="text-[var(--text-faint)] text-xs font-medium hidden md:inline truncate max-w-32">{tLabel(tenant.name)}</span>
+            <span className="text-[var(--text-faint)] text-xs hidden 2xl:inline">/</span>
+            <span className="min-w-0 shrink-[10] text-[var(--text-faint)] text-xs font-medium hidden 2xl:inline truncate max-w-48">{tLabel(tenant.name)}</span>
           </>
         )}
       </div>
 
-      {/* Right: theme + language switcher + branch selector + user switcher */}
-      <div className="flex items-center gap-2 flex-shrink-0">
-        <ThemeToggle />
-        <LanguageSwitcher />
+      {/* Right: push alerts + theme + language switcher + branch selector + user switcher */}
+      {/* Below xl the theme and language toggles drop their text labels and
+          keep only the icon / flag, so the tenant switcher stays on screen. */}
+      <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 sm:gap-2 min-w-0 sm:flex-shrink-0">
+        <PushNotificationToggle />
+        <div className="hidden sm:block [&_button_span]:hidden xl:[&_button_span]:inline">
+          <ThemeToggle />
+        </div>
+        <div className="[&_button_span:last-child]:hidden xl:[&_button_span:last-child]:inline">
+          <LanguageSwitcher />
+        </div>
         <BranchSelector compact />
         <AuthSlot />
       </div>

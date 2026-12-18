@@ -164,9 +164,11 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     });
 
     return NextResponse.json(result, { status: 200 });
-  } catch (e: any) {
-    const status = e?.status || 500;
+  } catch (e: unknown) {
+    const err = typeof e === 'object' && e !== null ? (e as { status?: number; message?: string }) : undefined;
+    const status = typeof err?.status === 'number' ? err.status : 500;
     if (status === 500) console.error(e);
-    return NextResponse.json({ error: e?.message || 'Internal server error' }, { status });
+    const message = e instanceof Error ? e.message : err?.message;
+    return NextResponse.json({ error: message || 'Internal server error' }, { status });
   }
 }

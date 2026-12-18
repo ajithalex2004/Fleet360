@@ -23,6 +23,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 import { prisma } from '@/lib/prisma';
 import { withTenantRls } from '@/lib/rls';
+import { getPublicOrigin } from '@/lib/public-origin';
 import {
   createPortalUser, listPortalUsersByCustomer,
 } from '@/lib/shipper-portal/portal-users-store';
@@ -76,6 +77,8 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
     const existing = (await listPortalUsersByCustomer(tenantId, customerId))
       .find(u => u.email.toLowerCase() === email);
 
+    // An account of this customer without Transport access (e.g. a Field
+    // Services user) is given it by createPortalUser — one account per person.
     let portalUser;
     if (existing) {
       portalUser = existing;
@@ -86,6 +89,7 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
           fullName: body.fullName,
           phone: body.phone,
           role: body.role ?? 'SHIPPER_USER',
+          invitedByUserId: userId,
         });
       } catch (e: unknown) {
         const err = e as { code?: string };
@@ -104,9 +108,7 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
     });
 
     // Send the email (non-fatal on SMTP failure — operator can copy the link).
-    const baseUrl = process.env.NEXT_PUBLIC_APP_URL
-      ?? req.headers.get('origin')
-      ?? `https://${req.headers.get('host') ?? 'localhost:3000'}`;
+    const baseUrl = getPublicOrigin(req);
     const emailResult = await sendInvitationEmail({
       tenantId,
       recipientEmail: portalUser.email,
@@ -131,7 +133,7 @@ async function handlePOST(req: NextRequest, { params }: { params: Promise<{ id: 
         expiresAt: invitation.expiresAt,
         // Raw token is returned ONLY here, ONLY to the operator that created
         // it, so they can copy the link if email fails. Never echoed elsewhere.
-        setupUrl: `${baseUrl.replace(/\/$/, '')}/shipper-portal/setup?token=${encodeURIComponent(invitation.rawToken)}`,
+        setupUrl: `${baseUrl.replace(/\/$/, '')}/customer-portal/setup?token=${encodeURIComponent(invitation.rawToken)}`,
       },
       emailSent: emailResult.ok,
       emailError: emailResult.ok ? null : (emailResult as { reason: string }).reason,

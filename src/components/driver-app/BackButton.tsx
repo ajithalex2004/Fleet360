@@ -14,10 +14,12 @@
  * Android Material minimum for primary touch targets.
  */
 'use client';
+import { useDriverTr } from '@/lib/i18n/use-driver-tr';
 
 import { useRouter } from 'next/navigation';
 
 export function BackButton({ fallbackHref = '/driver-app/menu' }: { fallbackHref?: string }) {
+  const tr = useDriverTr();
   const router = useRouter();
   const onClick = () => {
     if (typeof window !== 'undefined' && window.history.length > 1) {
@@ -30,7 +32,7 @@ export function BackButton({ fallbackHref = '/driver-app/menu' }: { fallbackHref
     <button
       type="button"
       onClick={onClick}
-      aria-label="Back"
+      aria-label={tr("Back")}
       className="flex h-11 w-11 items-center justify-center rounded-lg text-slate-300 transition hover:bg-white/5 active:bg-white/10"
     >
       <svg

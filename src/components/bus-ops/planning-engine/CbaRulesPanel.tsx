@@ -70,17 +70,6 @@ const UNITS: Record<string, string> = {
   HOURS: 'h', MINUTES: 'min', AED: 'AED', MULTIPLIER: '×', COUNT: '', PERCENT: '%',
 };
 
-function newRuleFromDefaults(rules: CbaRules, cat: CbaRuleCategory, value: number, unit: CbaRule['unit']): CbaRule {
-  const existing = rules.rules.find((r) => r.category === cat);
-  if (existing) return { ...existing, value, unit, enforced: true };
-  return {
-    id: `r-${cat.toLowerCase()}-${Date.now().toString(36)}`,
-    name: CATEGORY_LABELS[cat],
-    category: cat,
-    value, unit, enforced: true,
-  };
-}
-
 export interface CbaRulesPanelProps {
   /**
    * Fired after any mutation that could change what Planning Core would

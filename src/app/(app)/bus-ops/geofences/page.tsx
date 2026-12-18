@@ -13,7 +13,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { MapPin, Plus, Trash2, Circle as CircleIcon, Hexagon, X } from 'lucide-react';
+import { MapPin, Trash2, Circle as CircleIcon, Hexagon, X } from 'lucide-react';
 import { PageHeader } from '@/components/bus-ops/theme';
 import type { GeofenceRecord, GeofenceType, DrawResult } from '@/components/bus-ops/GeofenceMap';
 

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <application
         android:allowBackup="true"
@@ -7,7 +8,8 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:usesCleartextTraffic="true"
+        android:usesCleartextTraffic="false"
+        tools:replace="android:usesCleartextTraffic"
         android:theme="@style/AppTheme">
 
         <activity
@@ -31,6 +33,18 @@
             android:exported="false"
             android:stopWithTask="false"
             android:foregroundServiceType="dataSync|location" />
+
+        <service
+            android:name=".Fleet360FirebaseMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="fleet360_dispatch_alerts_v2" />
 
         <receiver
             android:name=".Fleet360BootReceiver"
@@ -61,9 +75,13 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- DVIR defect photos (pre-trip / post-trip) -->
+    <!-- DVIR defect photos, QR / Barcode asset scanning -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+
+    <!-- HF RFID / NFC asset tag scanning (ISO 14443 / ISO 15693 / NDEF) -->
+    <uses-permission android:name="android.permission.NFC" />
+    <uses-feature android:name="android.hardware.nfc" android:required="false" />
 
     <!-- One-shot geolocation (today page, stop arrival) -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />

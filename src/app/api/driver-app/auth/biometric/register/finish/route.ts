@@ -3,118 +3,196 @@ export const dynamic = 'force-dynamic';
 /**
  * src/app/api/driver-app/auth/biometric/register/finish/route.ts
  *
- * Finish the WebAuthn registration ceremony. The client posts the
- * attestation response from navigator.credentials.create(); we verify
- * the signature against the challenge, persist the credential, and
- * mark the user as biometric-capable.
- *
- * The credential is stored with a server-generated `name` (defaults to
- * the device's User-Agent + a short ID) so the driver can manage
- * multiple devices from a "My devices" page later.
+ * Finish biometric enrollment for the currently signed-in user:
+ *  - Standard WebAuthn: verifies attestation via `@simplewebauthn/server`
+ *  - Native Android: verifies hardware Keystore ECDSA P-256 signature over the
+ *    single-use server challenge before storing the SPKI public key
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
-import { getTenantContextOrNull } from '@/lib/tenant-session';
 import { verifyRegistrationResponse } from '@simplewebauthn/server';
+import { stripTenantOwnershipFields } from '@/lib/tenant-context';
+import {
+  BIOMETRIC_NO_STORE_HEADERS,
+  NATIVE_ANDROID_SPKI_PREFIX,
+  NATIVE_ANDROID_TRANSPORT,
+  isValidNativeKeyId,
+  resolveBiometricSession,
+  resolveCanonicalUserForSession,
+  resolveWebAuthnRpConfig,
+  verifyNativeAndroidSignature,
+} from '@/lib/auth/biometric';
 
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 export async function POST(req: NextRequest) {
-
-  const authz = requireAuthorizedTenant({ headers: req.headers, nextUrl: req.nextUrl });
-  if (!authz.ok) {
-    return NextResponse.json({ error: authz.error }, { status: authz.status });
+  const session = await resolveBiometricSession(req);
+  if (!session) {
+    return NextResponse.json(
+      { error: 'session required' },
+      { status: 401, headers: BIOMETRIC_NO_STORE_HEADERS },
+    );
   }
-  const { tenantId } = authz;
 
-  return withTenantRls(prisma, tenantId, async (tx) => {
-    const ctx = getTenantContextOrNull(req);
-      if (!ctx) {
-        return NextResponse.json({ error: 'session required' }, { status: 401 });
-      }
+  const bodyRaw = (await req.json().catch(() => ({}))) as {
+    mode?: 'webauthn' | 'native-android';
+    response?: unknown;
+    name?: string;
+    deviceName?: string;
+    keyId?: string;
+    publicKeySpkiBase64?: string;
+    signatureBase64?: string;
+  };
+  const body = stripTenantOwnershipFields(bodyRaw ?? {});
+  const mode = body?.mode === 'native-android' ? 'native-android' : 'webauthn';
+  const deviceName = (
+    (typeof body?.deviceName === 'string' && body.deviceName.trim()) ||
+    (typeof body?.name === 'string' && body.name.trim()) ||
+    `Device ${new Date().toISOString().slice(0, 10)}`
+  ).slice(0, 100);
 
-      const bodyRaw = await req.json() as { response: any; name?: string };
-        const body = stripTenantOwnershipFields(bodyRaw);
-      if (!body?.response) {
-        return NextResponse.json({ error: 'response required' }, { status: 400 });
-      }
+  return withTenantRls(prisma, session.tenantId, async (tx) => {
+    const user = await resolveCanonicalUserForSession(tx, session);
+    if (!user || !user.isActive) {
+      return NextResponse.json(
+        { error: 'active user session required' },
+        { status: 401, headers: BIOMETRIC_NO_STORE_HEADERS },
+      );
+    }
 
-      // Look up the challenge we issued.
-      const challenges = await tx.$queryRaw<Array<{ challenge: string }>>`
-        SELECT challenge FROM webauthn_challenges
-        WHERE user_id = ${ctx.userId}::uuid AND kind = 'register'
-        ORDER BY created_at DESC LIMIT 1
-      `;
-      const expectedChallenge = challenges[0]?.challenge;
-      if (!expectedChallenge) {
-        return NextResponse.json({ error: 'no challenge in flight' }, { status: 400 });
-      }
+    const challenges = await tx.$queryRaw<Array<{ challenge: string }>>`
+      SELECT challenge FROM webauthn_challenges
+      WHERE user_id = ${user.id}::uuid
+        AND kind = 'register'
+        AND expires_at > NOW()
+      ORDER BY created_at DESC LIMIT 1
+    `;
+    const expectedChallenge = challenges[0]?.challenge;
+    if (!expectedChallenge) {
+      return NextResponse.json(
+        { error: 'no active registration challenge in flight' },
+        { status: 400, headers: BIOMETRIC_NO_STORE_HEADERS },
+      );
+    }
 
-      const env = process.env.NEXT_PUBLIC_DRIVER_RP_ID
-        || (process.env.NODE_ENV === 'development' ? 'localhost' : null);
-      const origin = process.env.NEXT_PUBLIC_DRIVER_ORIGIN
-        || (process.env.NODE_ENV === 'development' ? 'http://localhost:3000' : null);
-      if (!env || !origin) {
-        return NextResponse.json({ error: 'server misconfigured' }, { status: 500 });
-      }
+    if (mode === 'native-android') {
+      const keyId = typeof body?.keyId === 'string' ? body.keyId.trim() : '';
+      const publicKeySpkiBase64 =
+        typeof body?.publicKeySpkiBase64 === 'string' ? body.publicKeySpkiBase64.trim() : '';
+      const signatureBase64 =
+        typeof body?.signatureBase64 === 'string' ? body.signatureBase64.trim() : '';
 
-      let verification;
-      try {
-        verification = await verifyRegistrationResponse({
-          response: body.response,
-          expectedChallenge,
-          expectedOrigin: origin,
-          expectedRPID: env,
-          requireUserVerification: true,
-        });
-        } catch (e) {
+      if (!isValidNativeKeyId(keyId) || !publicKeySpkiBase64 || !signatureBase64) {
         return NextResponse.json(
-          { error: `verification failed: ${e instanceof Error ? e.message : String(e)}` },
-          { status: 400 },
+          { error: 'keyId, publicKeySpkiBase64, and signatureBase64 required' },
+          { status: 400, headers: BIOMETRIC_NO_STORE_HEADERS },
         );
       }
 
-      if (!verification.verified || !verification.registrationInfo) {
-        return NextResponse.json({ error: 'verification failed' }, { status: 400 });
+      const storedPubKey = `${NATIVE_ANDROID_SPKI_PREFIX}${publicKeySpkiBase64}`;
+      const verified = verifyNativeAndroidSignature(expectedChallenge, storedPubKey, signatureBase64);
+      if (!verified) {
+        return NextResponse.json(
+          { error: 'native biometric key signature verification failed' },
+          { status: 400, headers: BIOMETRIC_NO_STORE_HEADERS },
+        );
       }
 
-      const regInfo = verification.registrationInfo;
-      if (!regInfo) {
-        return NextResponse.json({ error: 'no registration info returned' }, { status: 400 });
-      }
-      // v10 of @simplewebauthn/server flattens the credential fields onto
-      // registrationInfo directly (no nested `.credential` object).
-      const credentialId = regInfo.credentialID;
-      const publicKey = Buffer.from(regInfo.credentialPublicKey).toString('base64');
-      const counter = Number(regInfo.counter);
-      const deviceName = body.name || `Device ${new Date().toISOString().slice(0, 10)}`;
-
-      // v10 of @simplewebauthn/server flattens the credential fields onto
-      // registrationInfo directly (no nested `.credential` object), and the
-      // type no longer exposes `transports` — we store an empty array and
-      // populate it later if we add a "set device nickname" endpoint.
       await tx.$executeRaw`
         INSERT INTO webauthn_credentials
           (id, user_id, tenant_id, public_key, counter, device_name, transports, last_used_at, created_at)
         VALUES
-          (${credentialId}, ${ctx.userId}::uuid, ${ctx.tenantId}::uuid, ${publicKey}, ${counter}, ${deviceName}, ARRAY[]::text[], NOW(), NOW())
+          (${keyId}, ${user.id}::uuid, ${session.tenantId}::uuid, ${storedPubKey}, 0, ${deviceName}, ARRAY[${NATIVE_ANDROID_TRANSPORT}]::text[], NOW(), NOW())
         ON CONFLICT (id) DO UPDATE SET
-          counter = EXCLUDED.counter,
+          public_key = EXCLUDED.public_key,
+          device_name = EXCLUDED.device_name,
+          transports = EXCLUDED.transports,
           last_used_at = NOW()
+        WHERE webauthn_credentials.user_id = ${user.id}::uuid
+          AND webauthn_credentials.tenant_id = ${session.tenantId}::uuid
       `;
 
-      // Single-use challenge: delete after use.
       await tx.$executeRaw`
         DELETE FROM webauthn_challenges
-        WHERE user_id = ${ctx.userId}::uuid AND kind = 'register'
+        WHERE user_id = ${user.id}::uuid AND kind = 'register'
       `;
 
-      return NextResponse.json({
+      return NextResponse.json(
+        {
+          ok: true,
+          mode: 'native-android',
+          credentialId: keyId,
+          deviceName,
+          email: user.email,
+        },
+        { headers: BIOMETRIC_NO_STORE_HEADERS },
+      );
+    }
+
+    if (!body?.response) {
+      return NextResponse.json(
+        { error: 'response required' },
+        { status: 400, headers: BIOMETRIC_NO_STORE_HEADERS },
+      );
+    }
+
+    const { rpID, expectedOrigins } = resolveWebAuthnRpConfig(req);
+
+    let verification;
+    try {
+      verification = await verifyRegistrationResponse({
+        response: body.response as Parameters<typeof verifyRegistrationResponse>[0]['response'],
+        expectedChallenge,
+        expectedOrigin: expectedOrigins,
+        expectedRPID: rpID,
+        requireUserVerification: true,
+      });
+    } catch (e) {
+      return NextResponse.json(
+        { error: `verification failed: ${e instanceof Error ? e.message : String(e)}` },
+        { status: 400, headers: BIOMETRIC_NO_STORE_HEADERS },
+      );
+    }
+
+    if (!verification.verified || !verification.registrationInfo) {
+      return NextResponse.json(
+        { error: 'verification failed' },
+        { status: 400, headers: BIOMETRIC_NO_STORE_HEADERS },
+      );
+    }
+
+    const regInfo = verification.registrationInfo;
+    const credentialId = regInfo.credentialID;
+    const publicKey = Buffer.from(regInfo.credentialPublicKey).toString('base64');
+    const counter = Number(regInfo.counter);
+
+    await tx.$executeRaw`
+      INSERT INTO webauthn_credentials
+        (id, user_id, tenant_id, public_key, counter, device_name, transports, last_used_at, created_at)
+      VALUES
+        (${credentialId}, ${user.id}::uuid, ${session.tenantId}::uuid, ${publicKey}, ${counter}, ${deviceName}, ARRAY['internal']::text[], NOW(), NOW())
+      ON CONFLICT (id) DO UPDATE SET
+        counter = EXCLUDED.counter,
+        device_name = EXCLUDED.device_name,
+        last_used_at = NOW()
+      WHERE webauthn_credentials.user_id = ${user.id}::uuid
+        AND webauthn_credentials.tenant_id = ${session.tenantId}::uuid
+    `;
+
+    await tx.$executeRaw`
+      DELETE FROM webauthn_challenges
+      WHERE user_id = ${user.id}::uuid AND kind = 'register'
+    `;
+
+    return NextResponse.json(
+      {
         ok: true,
+        mode: 'webauthn',
         credentialId,
         deviceName,
-      });
+        email: user.email,
+      },
+      { headers: BIOMETRIC_NO_STORE_HEADERS },
+    );
   });
 }
-

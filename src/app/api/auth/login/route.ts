@@ -11,8 +11,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { residencySessionClaim } from '@/lib/data-residency';
 import crypto from 'crypto';
 import { isDbConnectionError, prisma } from '@/lib/prisma';
-import { withPlatformAdmin } from '@/lib/rls';
+import { withPlatformAdmin, withTenantRls } from '@/lib/rls';
 import { matchDriverProfileForUser } from '@/lib/drivers/driver-login-user';
+import { recordDrayageDriverLogin } from '@/lib/logistics/drayage-domain';
 import { signSession } from '@/lib/tenant-session';
 import { signJwtForBackend } from '@/lib/auth/jwt';
 import { verifyTotp, verifyRecoveryCode } from '@/lib/totp';
@@ -20,52 +21,111 @@ import { getEffectiveRole } from '@/lib/permissions/effective-role';
 import { effectivePermissions } from '@/lib/authz/session-permissions';
 import { tenantModulesFor } from '@/lib/module-policies';
 import { logAudit } from '@/lib/audit';
+import { trustedClientIp } from '@/lib/auth/setup-bootstrap';
+import {
+  consumeLoginAttempt,
+  consumeAliasAccountAttempt,
+  consumeMfaAttempt,
+  checkMfaThrottle,
+  releaseLoginIpSlotOnSuccess,
+  clearLoginFailures,
+} from '@/lib/auth/auth-rate-limit';
 
 // ── Password verification (matches the PBKDF2 format used in /api/tenants/provision) ──
 
-function verifySinglePassword(plaintext: string, stored: string): boolean {
+const NO_STORE_HEADERS = { 'Cache-Control': 'no-store' };
+const GENERIC_INVALID_CREDENTIALS = { error: 'Unauthorized', message: 'Invalid email or password' };
+
+// Pre-computed 100k-iteration PBKDF2 dummy digest used to equalize timing on
+// unknown, disabled, or passwordless accounts (anti-enumeration).
+const DUMMY_PASSWORD_STORED =
+  '00000000000000000000000000000000:' +
+  '0000000000000000000000000000000000000000000000000000000000000000' +
+  '0000000000000000000000000000000000000000000000000000000000000000';
+
+async function verifySinglePassword(plaintext: string, stored: string): Promise<boolean> {
   try {
     const [salt, hash] = stored.split(':');
     if (!salt || !hash) return false;
-    const derived = crypto.pbkdf2Sync(plaintext, salt, 100_000, 64, 'sha512').toString('hex');
-    const a = Buffer.from(derived, 'hex');
-    const b = Buffer.from(hash,    'hex');
-    if (a.length !== b.length) return false;
-    return crypto.timingSafeEqual(a, b);
+    const derivedBuf = await new Promise<Buffer>((resolve, reject) => {
+      crypto.pbkdf2(plaintext, salt, 100_000, 64, 'sha512', (err, key) => {
+        if (err) reject(err);
+        else resolve(key);
+      });
+    });
+    const b = Buffer.from(hash, 'hex');
+    if (derivedBuf.length !== b.length) return false;
+    return crypto.timingSafeEqual(derivedBuf, b);
   } catch {
     return false;
   }
 }
 
-function verifyPassword(plaintext: string, stored: string): boolean {
-  return stored.split('|').some((candidate) => verifySinglePassword(plaintext, candidate.trim()));
+async function verifyPassword(plaintext: string, stored: string): Promise<boolean> {
+  const candidates = stored.split('|');
+  for (const candidate of candidates) {
+    if (await verifySinglePassword(plaintext, candidate.trim())) {
+      return true;
+    }
+  }
+  return false;
 }
 
 const COOKIE_NAME = 'xl-session';
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
-    const { email, password, tenantId: preferredTenantId, mfaCode, recoveryCode } = body as {
-      email?: string;
-      password?: string;
-      tenantId?: string;
-      mfaCode?: string;
-      recoveryCode?: string;
-    };
+    let body: Record<string, unknown>;
+    try {
+      const parsed: unknown = await request.json();
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return NextResponse.json(
+          { error: 'Bad Request', message: 'Invalid request body' },
+          { status: 400, headers: NO_STORE_HEADERS },
+        );
+      }
+      body = parsed as Record<string, unknown>;
+    } catch {
+      return NextResponse.json(
+        { error: 'Bad Request', message: 'Invalid JSON body' },
+        { status: 400, headers: NO_STORE_HEADERS },
+      );
+    }
 
-    const ipAddress = request.headers.get('x-forwarded-for')?.split(',')[0].trim() || request.headers.get('x-real-ip') || '127.0.0.1';
+    const email = typeof body.email === 'string' ? body.email : undefined;
+    const password = typeof body.password === 'string' ? body.password : undefined;
+    const preferredTenantId = typeof body.tenantId === 'string' ? body.tenantId : undefined;
+    const mfaCode = typeof body.mfaCode === 'string' ? body.mfaCode : undefined;
+    const recoveryCode = typeof body.recoveryCode === 'string' ? body.recoveryCode : undefined;
+
+    const ipAddress = trustedClientIp(request);
     const userAgent = request.headers.get('user-agent') || '';
+    const normalizedIdent = email ? email.toLowerCase().trim() : '';
 
-    if (!email || !password) {
+    if (!normalizedIdent || !password) {
       return NextResponse.json(
         { error: 'Bad Request', message: 'Email and password are required' },
-        { status: 400 },
+        { status: 400, headers: NO_STORE_HEADERS },
+      );
+    }
+
+    if (password.length > 128) {
+      return NextResponse.json(
+        { error: 'Bad Request', message: 'Password is too long' },
+        { status: 400, headers: NO_STORE_HEADERS },
+      );
+    }
+
+    // Atomic increment-before-verify defeats concurrent burst (TOCTOU) attacks.
+    const rateCheck = await consumeLoginAttempt(ipAddress, normalizedIdent);
+    if (!rateCheck.allowed) {
+      return NextResponse.json(
+        { error: 'Too Many Requests', message: `Too many failed login attempts. Please retry after ${rateCheck.retryAfterSec}s.` },
+        { status: 429, headers: { ...NO_STORE_HEADERS, 'Retry-After': String(rateCheck.retryAfterSec) } },
       );
     }
 
     // 1. Find the user by email, username, employeeId, or driver email prefix
-    const normalizedIdent = email.toLowerCase().trim();
     let user = await prisma.user.findUnique({ where: { email: normalizedIdent } });
     if (!user) {
       user = await prisma.user.findFirst({
@@ -82,35 +142,42 @@ export async function POST(request: NextRequest) {
       });
     }
     if (!user) {
+      await verifySinglePassword(password, DUMMY_PASSWORD_STORED);
       void logAudit({
         entityType: 'User',
         action: 'LOGIN_FAILED',
         details: 'Invalid email or password (user not found)',
-        userEmail: email.toLowerCase().trim(),
+        userEmail: normalizedIdent,
         ipAddress,
         userAgent,
       });
-      // Same message for both "not found" and "wrong password" to prevent user enumeration
-      return NextResponse.json(
-        { error: 'Unauthorized', message: 'Invalid email or password' },
-        { status: 401 },
-      );
+      // Same message & status for not found, disabled, passwordless, and wrong password
+      return NextResponse.json(GENERIC_INVALID_CREDENTIALS, { status: 401, headers: NO_STORE_HEADERS });
+    }
+
+    const canonicalIdent = user.email ? user.email.toLowerCase().trim() : normalizedIdent;
+    if (canonicalIdent !== normalizedIdent) {
+      const canonicalCheck = await consumeAliasAccountAttempt(ipAddress, canonicalIdent);
+      if (!canonicalCheck.allowed) {
+        return NextResponse.json(
+          { error: 'Too Many Requests', message: `Too many failed login attempts. Please retry after ${canonicalCheck.retryAfterSec}s.` },
+          { status: 429, headers: { ...NO_STORE_HEADERS, 'Retry-After': String(canonicalCheck.retryAfterSec) } },
+        );
+      }
     }
 
     if (!user.isActive) {
+      await verifySinglePassword(password, DUMMY_PASSWORD_STORED);
       void logAudit({
         entityType: 'User',
         entityId: user.id,
         action: 'LOGIN_FAILED',
-        details: 'Your account has been disabled',
+        details: 'Account disabled',
         userEmail: user.email,
         ipAddress,
         userAgent,
       });
-      return NextResponse.json(
-        { error: 'Forbidden', message: 'Your account has been disabled. Contact your administrator.' },
-        { status: 403 },
-      );
+      return NextResponse.json(GENERIC_INVALID_CREDENTIALS, { status: 401, headers: NO_STORE_HEADERS });
     }
 
     // 2. Fetch password hash via raw SQL (column added outside Prisma schema).
@@ -124,6 +191,7 @@ export async function POST(request: NextRequest) {
     const passwordHash = rows[0]?.password_hash ?? null;
 
     if (!passwordHash) {
+      await verifySinglePassword(password, DUMMY_PASSWORD_STORED);
       void logAudit({
         entityType: 'User',
         entityId: user.id,
@@ -133,13 +201,10 @@ export async function POST(request: NextRequest) {
         ipAddress,
         userAgent,
       });
-      return NextResponse.json(
-        { error: 'Unauthorized', message: 'No password set for this account. Please contact your administrator.' },
-        { status: 401 },
-      );
+      return NextResponse.json(GENERIC_INVALID_CREDENTIALS, { status: 401, headers: NO_STORE_HEADERS });
     }
 
-    if (!verifyPassword(password, passwordHash)) {
+    if (!(await verifyPassword(password, passwordHash))) {
       void logAudit({
         entityType: 'User',
         entityId: user.id,
@@ -149,10 +214,7 @@ export async function POST(request: NextRequest) {
         ipAddress,
         userAgent,
       });
-      return NextResponse.json(
-        { error: 'Unauthorized', message: 'Invalid email or password' },
-        { status: 401 },
-      );
+      return NextResponse.json(GENERIC_INVALID_CREDENTIALS, { status: 401, headers: NO_STORE_HEADERS });
     }
 
     // 2.5 MFA gate (after password verification)
@@ -164,14 +226,42 @@ export async function POST(request: NextRequest) {
     );
     const mfaRow = mfaRows[0];
     if (mfaRow?.mfa_enabled) {
-      const code = mfaCode ? String(mfaCode).trim() : '';
-      const rec  = recoveryCode ? String(recoveryCode).trim() : '';
+      const code = mfaCode ? mfaCode.trim() : '';
+      const rec  = recoveryCode ? recoveryCode.trim() : '';
       if (!code && !rec) {
+        // Step-1 MFA challenge prompt: return 429 if already MFA-locked; otherwise
+        // release the per-IP slot so legitimate NAT office users don't accumulate ipOnly.
+        const mfaThrottle = await checkMfaThrottle(user.id);
+        if (!mfaThrottle.allowed) {
+          return NextResponse.json(
+            {
+              error: 'Too Many Requests',
+              mfaRequired: true,
+              message: `Too many failed verification attempts. Please retry after ${mfaThrottle.retryAfterSec}s.`,
+            },
+            { status: 429, headers: { ...NO_STORE_HEADERS, 'Retry-After': String(mfaThrottle.retryAfterSec) } },
+          );
+        }
+        await releaseLoginIpSlotOnSuccess(ipAddress);
         return NextResponse.json(
           { error: 'MFA required', mfaRequired: true, message: 'Enter your authenticator code.' },
-          { status: 401 },
+          { status: 401, headers: NO_STORE_HEADERS },
         );
       }
+
+      // Atomic per-user MFA increment-before-verify across all IPs (defeats parallel bursts).
+      const mfaAttempt = await consumeMfaAttempt(user.id);
+      if (!mfaAttempt.allowed) {
+        return NextResponse.json(
+          {
+            error: 'Too Many Requests',
+            mfaRequired: true,
+            message: `Too many failed verification attempts. Please retry after ${mfaAttempt.retryAfterSec}s.`,
+          },
+          { status: 429, headers: { ...NO_STORE_HEADERS, 'Retry-After': String(mfaAttempt.retryAfterSec) } },
+        );
+      }
+
       let ok = false;
       let consumedHash: string | null = null;
       if (code && mfaRow.mfa_secret && verifyTotp(mfaRow.mfa_secret, code)) {
@@ -193,16 +283,38 @@ export async function POST(request: NextRequest) {
         });
         return NextResponse.json(
           { error: 'Unauthorized', mfaRequired: true, message: 'Invalid authenticator or recovery code.' },
-          { status: 401 },
+          { status: 401, headers: NO_STORE_HEADERS },
         );
       }
-      // Recovery code consumed → remove it from the list (single-use).
+      // Atomic single-use recovery code consumption: prevents concurrent replay.
       if (consumedHash) {
-        const remaining = (mfaRow.mfa_recovery_codes ?? []).filter(h => h !== consumedHash);
-        await prisma.$executeRawUnsafe(
-          `UPDATE "User" SET mfa_recovery_codes = $1::jsonb, "updatedAt" = NOW() WHERE id = $2`,
-          JSON.stringify(remaining), user.id,
+        const affected = await prisma.$executeRawUnsafe(
+          `UPDATE "User"
+              SET mfa_recovery_codes = COALESCE(
+                    (SELECT jsonb_agg(elem) FROM jsonb_array_elements_text(mfa_recovery_codes) AS elem WHERE elem <> $1),
+                    '[]'::jsonb
+                  ),
+                  "updatedAt" = NOW()
+            WHERE id = $2
+              AND mfa_recovery_codes IS NOT NULL
+              AND mfa_recovery_codes @> jsonb_build_array($1::text)`,
+          consumedHash, user.id,
         );
+        if (Number(affected) !== 1) {
+          void logAudit({
+            entityType: 'User',
+            entityId: user.id,
+            action: 'LOGIN_FAILED',
+            details: 'Recovery code replay rejected',
+            userEmail: user.email,
+            ipAddress,
+            userAgent,
+          });
+          return NextResponse.json(
+            { error: 'Unauthorized', mfaRequired: true, message: 'Invalid authenticator or recovery code.' },
+            { status: 401, headers: NO_STORE_HEADERS },
+          );
+        }
       }
     }
 
@@ -244,7 +356,7 @@ export async function POST(request: NextRequest) {
     if (userTenants.length === 0) {
       return NextResponse.json(
         { error: 'Forbidden', message: 'No active tenant access found for this account.' },
-        { status: 403 },
+        { status: 403, headers: NO_STORE_HEADERS },
       );
     }
 
@@ -256,7 +368,7 @@ export async function POST(request: NextRequest) {
     if (!userTenant.tenant.isActive) {
       return NextResponse.json(
         { error: 'Forbidden', message: 'This tenant account is inactive.' },
-        { status: 403 },
+        { status: 403, headers: NO_STORE_HEADERS },
       );
     }
 
@@ -276,8 +388,9 @@ export async function POST(request: NextRequest) {
       console.error('[auth/login] effective-role resolution failed; signing in with no permissions:', e);
     }
 
-    // 4. Sign session cookie (include role + residency so middleware can inject
-    //    x-user-role / x-data-residency without extra DB lookups per request)
+    // 4. Sign session cookie (include role + residency + shared sid so middleware can inject
+    //    x-user-role / x-data-residency / x-session-id and logout revokes all paired tokens atomically)
+    const sessionId = crypto.randomUUID();
     const plan = userTenant.tenant.plan ?? 'TRIAL';
     const residencyClaims = residencySessionClaim(userTenant.tenant.dataResidency);
     const token = await signSession({
@@ -286,6 +399,7 @@ export async function POST(request: NextRequest) {
       plan,
       role:     userTenant.role.code,
       permissions,
+      sid:      sessionId,
       // Residency claim from the tenant record, whatever the plan: middleware
       // refuses tenants whose region this deployment does not serve.
       ...residencyClaims,
@@ -309,23 +423,30 @@ export async function POST(request: NextRequest) {
           tenantId: userTenant.tenantId,
           plan: 'DRIVER',
           role: 'DRIVER',
-          permissions: [],
+          permissions,
+          sid: sessionId,
           ttlMs: 24 * 60 * 60 * 1000,
           ...residencyClaims,
         });
+
+        // Immediately mark Driver as Online from the time of login (opens ACTIVE shift)
+        const driverDisplayName =
+          [user.firstName, user.lastName].filter(Boolean).join(' ') || user.username || user.email;
+        await withTenantRls(prisma, userTenant.tenantId, (tx) =>
+          recordDrayageDriverLogin(tx, {
+            tenantId: userTenant.tenantId,
+            driverId: linkedDriverId,
+            driverName: driverDisplayName,
+          }),
+        ).catch(() => {});
       }
     } catch {
       // Non-fatal if driver lookup fails
     }
 
     // 4b. Sign a JWT for the Go backend (Authorization: Bearer <token>).
-    // This is independent of the xl-session cookie above — that cookie is
-    // for the Next.js side (HMAC-signed JSON, ~Edge-runtime-friendly),
-    // while the JWT below is the standard HS256-signed format the Go
-    // backend validates via golang-jwt/jwt (backend/auth/jwt.go).
-    // Missing JWT_SECRET is non-fatal for login itself — the user can
-    // still use Next.js-side features that don't hit the Go backend. We
-    // log the failure but don't 500 the login.
+    // Paired via the same `sid` (`jti`) as `xl-session` so single-device logout
+    // durably invalidates both Next.js and Go tokens simultaneously.
     let backendToken: string | null = null;
     try {
       backendToken = await signJwtForBackend({
@@ -335,6 +456,7 @@ export async function POST(request: NextRequest) {
         // Go enforces the same permissions (backend/authz).
         permissions,
         plan,
+        sid:      sessionId,
       });
     } catch (err) {
       console.warn('[auth/login] backend JWT sign failed (Go-backend features unavailable):', err);
@@ -405,7 +527,7 @@ export async function POST(request: NextRequest) {
     });
     void prisma.$executeRaw`UPDATE "User" SET last_login_at = NOW() WHERE id = ${user.id}`.catch(() => {});
 
-    const response = NextResponse.json(responseBody, { status: 200 });
+    const response = NextResponse.json(responseBody, { status: 200, headers: NO_STORE_HEADERS });
     response.cookies.set(COOKIE_NAME, token, {
       httpOnly: true,
       sameSite: 'lax',
@@ -440,6 +562,11 @@ export async function POST(request: NextRequest) {
       path:     '/',
     });
 
+    await clearLoginFailures(ipAddress, normalizedIdent, user.id);
+    if (canonicalIdent !== normalizedIdent) {
+      await clearLoginFailures(ipAddress, canonicalIdent, user.id);
+    }
+    await releaseLoginIpSlotOnSuccess(ipAddress);
     return response;
   } catch (err) {
     console.error('[auth/login]', err);
@@ -449,12 +576,12 @@ export async function POST(request: NextRequest) {
           error: 'Service Unavailable',
           message: 'Database connection unavailable. Please check Neon/network connectivity and try again.',
         },
-        { status: 503 },
+        { status: 503, headers: NO_STORE_HEADERS },
       );
     }
     return NextResponse.json(
       { error: 'Internal Server Error', message: 'Login failed. Please try again.' },
-      { status: 500 },
+      { status: 500, headers: NO_STORE_HEADERS },
     );
   }
 }

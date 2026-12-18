@@ -69,7 +69,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
         await writeRequiredAudit({ tenantId, userId: authz.userId ?? undefined, entityType: 'TripSchedule', entityId: params.id, action: 'CANCEL', details: 'Trip cancel command committed' }, tx);
         return NextResponse.json(updated);
     });
-  } catch (e) {
+  } catch {
     return NextResponse.json({ error: 'Failed to cancel' }, { status: 500 });
   }
 }

@@ -63,6 +63,7 @@ export function MobileLanguageProvider({
   defaultLanguage?: MobileLanguage;
 }) {
   const [language, setLanguageState] = useState<MobileLanguage>(defaultLanguage);
+  const [hasLoadedSaved, setHasLoadedSaved] = useState(false);
 
   useEffect(() => {
     try {
@@ -75,15 +76,18 @@ export function MobileLanguageProvider({
     } catch {
       setLanguageState('en');
     }
+    setHasLoadedSaved(true);
   }, []);
 
   useEffect(() => {
+    // Wait until the saved language has been read, so the default never overwrites it
+    if (!hasLoadedSaved) return;
     try {
       document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';
       document.documentElement.lang = language;
       localStorage.setItem('fleet360_mobile_lang', language);
     } catch {}
-  }, [language]);
+  }, [language, hasLoadedSaved]);
 
   const setLanguage = useCallback((lang: MobileLanguage) => {
     setLanguageState(lang);

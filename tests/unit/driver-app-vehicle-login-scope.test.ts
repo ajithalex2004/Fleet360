@@ -90,6 +90,25 @@ describe('driver vehicle login stays in the caller\'s tenant', () => {
     expect(String(sql)).not.toMatch(/SPLIT_PART|license_number|first_name|username/);
   });
 
+  it('rejects an odometer reading below the vehicle\'s last recorded value', async () => {
+    h.vehicleFindFirst.mockResolvedValue({ id: 'veh-1', vehicleCode: 'TRX-01', licensePlate: null, plateNumber: null, registrationNo: null, deviceId: '', odometerReading: 125000n, assignedDriverId: null });
+    const res = await loginPOST(
+      post('http://localhost/api/driver-app/auth/vehicle-login', { vehicleIdentifier: 'TRX-01', odometerReading: 124999 }),
+    );
+    expect(res.status).toBe(400);
+    const json = await res.json();
+    expect(json.code).toBe('ODOMETER_BELOW_CURRENT');
+    expect(json.currentOdometer).toBe(125000);
+  });
+
+  it('accepts an odometer reading equal to the last recorded value', async () => {
+    h.vehicleFindFirst.mockResolvedValue({ id: 'veh-1', vehicleCode: 'TRX-01', licensePlate: null, plateNumber: null, registrationNo: null, deviceId: '', odometerReading: 125000n, assignedDriverId: null });
+    const res = await loginPOST(
+      post('http://localhost/api/driver-app/auth/vehicle-login', { vehicleIdentifier: 'TRX-01', odometerReading: 125000 }),
+    );
+    expect(res.status).not.toBe(400);
+  });
+
   it('lists only the caller\'s tenant\'s vehicles', async () => {
     await loginGET(get('http://localhost/api/driver-app/auth/vehicle-login?list=true'));
     for (const [args] of h.vehicleFindMany.mock.calls) {
@@ -97,7 +116,7 @@ describe('driver vehicle login stays in the caller\'s tenant', () => {
     }
   });
 
-  it('returns only the assigned vehicle when a vehicle is assigned to the logged-in driver', async () => {
+  it('lists the assigned vehicle first, with the other vehicles still selectable', async () => {
     h.driverFindFirst.mockResolvedValue({
       id: 'drv-1',
       name: 'Biju',
@@ -144,9 +163,11 @@ describe('driver vehicle login stays in the caller\'s tenant', () => {
     const json = await res.json();
     expect(json.hasSession).toBe(true);
     expect(json.driver.assignedVehicleId).toBe('veh-assigned');
-    expect(json.vehicles).toHaveLength(1);
+    expect(json.vehicles).toHaveLength(2);
     expect(json.vehicles[0].id).toBe('veh-assigned');
     expect(json.vehicles[0].licensePlate).toBe('DXB-41087');
     expect(json.vehicles[0].isAssignedToMe).toBe(true);
+    expect(json.vehicles[1].id).toBe('veh-other');
+    expect(json.vehicles[1].isAssignedToMe).toBe(false);
   });
 });

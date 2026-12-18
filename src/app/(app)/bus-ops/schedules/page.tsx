@@ -13,7 +13,7 @@ interface Schedule {
   vehicleId?: string; driverId?: string; departureTime: string; arrivalTime?: string;
   frequency?: string; shiftType?: string; direction?: string; capacity?: number;
   confirmedCount?: number; status?: string; notes?: string;
-  passengers?: any[]; tripLogs?: any[];
+  passengers?: unknown[]; tripLogs?: unknown[];
 }
 interface Route { id: string; name: string; isActive?: boolean; estimatedDurationMins?: number | null }
 interface Vehicle { id: string; licensePlate?: string | null; make?: string | null; model?: string | null; vehicleUsage?: string | null }

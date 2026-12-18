@@ -1168,6 +1168,62 @@ export async function getMemberEmailById(tenantId: string, userId: string): Prom
   return email && EMAIL_RE.test(email) ? email.toLowerCase() : null;
 }
 
+export interface TenantMemberContact {
+  userId: string;
+  email: string | null;
+  mobileNumber: string | null;
+  name?: string;
+}
+
+/** Active members holding `roleCode` in `tenantId`, with email, mobile, and userId for omnichannel delivery. */
+export async function getRoleHoldersWithContacts(
+  tenantId: string,
+  roleCode: string,
+  limit = MAX_STEP_APPROVER_EMAILS,
+): Promise<TenantMemberContact[]> {
+  const rows = await runOutsideRlsScope(() => withPlatformAdmin(prisma, (tx) => tx.userTenant.findMany({
+    where: {
+      tenantId,
+      isActive: { not: false },
+      role: { code: { equals: roleCode, mode: 'insensitive' } },
+    },
+    select: {
+      userId: true,
+      user: { select: { email: true, mobileNumber: true, firstName: true, lastName: true } },
+    },
+    take: limit,
+  })));
+  return rows.map((r) => ({
+    userId: r.userId,
+    email: r.user.email && EMAIL_RE.test(r.user.email) ? r.user.email.toLowerCase() : null,
+    mobileNumber: r.user.mobileNumber?.trim() || null,
+    name: [r.user.firstName, r.user.lastName].filter(Boolean).join(' ') || undefined,
+  }));
+}
+
+/** Active member contact record for `userId` in `tenantId`; null if not an active member of that tenant. */
+export async function getMemberContactById(
+  tenantId: string,
+  userId: string,
+): Promise<TenantMemberContact | null> {
+  const rows = await runOutsideRlsScope(() => withPlatformAdmin(prisma, (tx) => tx.userTenant.findMany({
+    where: { tenantId, userId, isActive: { not: false } },
+    select: {
+      userId: true,
+      user: { select: { email: true, mobileNumber: true, firstName: true, lastName: true } },
+    },
+    take: 1,
+  })));
+  const r = rows[0];
+  if (!r) return null;
+  return {
+    userId: r.userId,
+    email: r.user.email && EMAIL_RE.test(r.user.email) ? r.user.email.toLowerCase() : null,
+    mobileNumber: r.user.mobileNumber?.trim() || null,
+    name: [r.user.firstName, r.user.lastName].filter(Boolean).join(' ') || undefined,
+  };
+}
+
 /**
  * Whether `email` is a member of `tenantId`: ACTIVE, INACTIVE (every
  * membership deactivated) or NONE (no account there, e.g. an outside
@@ -1326,6 +1382,29 @@ async function notifyStepApprovers(args: {
         console.warn(`[Workflow] Approval email for ${args.referenceNumber} not sent (${result.reason ?? 'unknown'})${
           result.reason === 'smtp_not_configured' ? ': set up SMTP in Admin > Settings > Notifications.' : ''}`);
       }
+    }
+    // Instant push notification to approvers across all devices (best-effort)
+    try {
+      const { sendPushToEmails } = await import('@/lib/push/unified-dispatcher');
+      await sendPushToEmails(
+        tenantId,
+        approvers.map((a) => a.email),
+        {
+          title: `Approval Required: ${args.referenceNumber}`,
+          body: `${workflow.name} (${step.stepName}) submitted by ${args.submittedBy}`,
+          url: '/approvals',
+          tag: `approval-${args.instanceId}-${step.stepOrder}`,
+          data: {
+            type: 'WORKFLOW_APPROVAL',
+            instanceId: args.instanceId,
+            referenceNumber: args.referenceNumber,
+            module: workflow.module,
+          },
+        },
+        { module: 'approvals' },
+      );
+    } catch {
+      // Best-effort push — never disrupt workflow email/state
     }
   } catch (e) {
     console.error('Workflow email error:', e instanceof Error ? e.message : e);

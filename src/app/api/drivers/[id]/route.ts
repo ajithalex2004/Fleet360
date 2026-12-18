@@ -426,16 +426,22 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
     try {
       const { id } = await params;
       if (permanent) {
-        await tx.driver.update({
-          where: { id },
+        const res = await tx.driver.updateMany({
+          where: { id, tenantId },
           data:  { status: 'RETIRING', deletedAt: new Date() },
         });
+        if (res.count === 0) {
+          return NextResponse.json({ error: 'Driver not found' }, { status: 404 });
+        }
         return NextResponse.json({ success: true, message: 'Driver permanently deleted' });
       }
-      await tx.driver.update({
-        where: { id },
+      const res = await tx.driver.updateMany({
+        where: { id, tenantId },
         data:  { status: 'INACTIVE', deletedAt: null },
       });
+      if (res.count === 0) {
+        return NextResponse.json({ error: 'Driver not found' }, { status: 404 });
+      }
       return NextResponse.json({ success: true, message: 'Driver deactivated (Status set to INACTIVE)' });
     } catch (e) {
       console.error('[Driver Hub] DELETE /api/drivers/[id]:', e);

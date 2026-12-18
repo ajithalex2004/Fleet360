@@ -15,6 +15,10 @@ const SubscriptionBanner = dynamic(() => import('@/components/SubscriptionBanner
   ssr: false,
   loading: () => null,
 });
+const NativePushBridgeSync = dynamic(() => import('@/components/NativePushBridgeSync'), {
+  ssr: false,
+  loading: () => null,
+});
 export default function GlobalDeferredWidgets() {
   const [enabled, setEnabled] = useState(false);
 
@@ -36,6 +40,7 @@ export default function GlobalDeferredWidgets() {
       <BrandingProvider />
       <ImpersonationBanner />
       <SubscriptionBanner />
+      <NativePushBridgeSync />
     </>
   );
 }

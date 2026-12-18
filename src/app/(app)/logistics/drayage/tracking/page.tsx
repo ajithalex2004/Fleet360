@@ -1,8 +1,11 @@
 'use client';
 
+import { ContainerNo } from '@/components/logistics/drayage/ContainerNo';
+import { formatDrayageStatusLabel } from '@/lib/logistics/drayage-driver-status';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
+import { formatAbuDhabiDate, formatAbuDhabiDateTime, formatAbuDhabiTime } from '@/lib/time/abu-dhabi';
 import {
   Radio, Compass, Truck, Layers,
 } from 'lucide-react';
@@ -52,6 +55,7 @@ import {
   DEFAULT_DRAYAGE_AUTOMATION_CONFIG,
   canChangeDrayageReturnTerminal,
   evaluateDispatcherJobReassignState,
+  isDrayageJobCoupled,
   isDrayageReassignStatus,
   resolveDirectionalReassignStatus,
   resolveOperationalMilestoneLocation,
@@ -121,6 +125,9 @@ interface DrayageJob {
   cpipInspection?: boolean;
   mercInspection?: boolean;
   boxcareInspection?: boolean;
+  podRequired?: boolean;
+  podStatus?: 'NOT_REQUIRED' | 'PENDING' | 'CAPTURED' | string;
+  inspectionStatus?: string | null;
   currentLat?: number | null;
   currentLng?: number | null;
   routePath?: Array<{
@@ -223,21 +230,8 @@ interface StatusLog {
 
 function formatTimelineDateTime(iso: string): string {
   if (!iso) return '—';
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return iso;
-  const datePart = d.toLocaleDateString('en-GB', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    timeZone: 'Asia/Dubai',
-  });
-  const timePart = d.toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-    timeZone: 'Asia/Dubai',
-  });
-  return `${datePart}, ${timePart}`;
+  const formatted = formatAbuDhabiDateTime(iso);
+  return formatted === '—' ? iso : formatted;
 }
 
 interface DispatchMessage {
@@ -254,16 +248,21 @@ interface DispatchMessage {
 function getOperationalStageIndex(status: string, trailerDetached?: boolean, isL2?: boolean): number {
   const s = (status || '').toUpperCase();
   if (isL2) {
+    // Mirrors DRAYAGE_L2_STAGE in drayage-domain: 1 Picked → 2 Awaiting POD (optional) → 3 En Route
+    // → 4 At Port → 5 Under Inspection (optional) → 6 Dropped
     if (['EMPTY_DEPOSITED', 'CONTAINER_DROPPED', 'CONTAINER_DELIVERED', 'COMPLETED', 'STREET_TURNED'].includes(s)) {
-      return 5;
+      return 6;
     }
     if (s === 'UNDER_INSPECTION') {
-      return 4;
+      return 5;
     }
     if (['AT_PORT', 'ARRIVED_AT_PORT', 'EMPTY_AT_PORT'].includes(s)) {
-      return 3;
+      return 4;
     }
     if (['IN_TRANSIT', 'EN_ROUTE_TERMINAL', 'EN_ROUTE_WAREHOUSE'].includes(s)) {
+      return 3;
+    }
+    if (s === 'AWAITING_POD') {
       return 2;
     }
     if (['LOADED', 'CONTAINER_PICKED', 'TRAILER_ATTACHED'].includes(s)) {
@@ -289,18 +288,23 @@ function getOperationalStageIndex(status: string, trailerDetached?: boolean, isL
       'WAITING_MT_RETURN',
     ].includes(s)
   ) {
-    return 6;
+    return 7;
   }
+  // L1 mirrors DRAYAGE_L1_STAGE in drayage-domain: 1 Accepted → 2 Awaiting Container → 3 Picked
+  // → 4 Under Inspection (optional) → 5 En Route → 6 Placed @ Ramp/Yard → 7 Trailer Detached
   if (['PLACED_AT_RAMP', 'REASSIGN_PLACED_AT_RAMP', 'PLACED_AT_YARD', 'REASSIGN_PLACED_AT_YARD'].includes(s)) {
-    return trailerDetached ? 6 : 5;
+    return trailerDetached ? 7 : 6;
   }
   if (['IN_TRANSIT', 'EN_ROUTE_WAREHOUSE', 'EN_ROUTE_TERMINAL', 'EMPTY_AT_PORT'].includes(s)) {
-    return 4;
+    return 5;
   }
   if (s === 'UNDER_INSPECTION') {
-    return 3;
+    return 4;
   }
   if (['LOADED', 'CONTAINER_PICKED', 'AT_PORT', 'ARRIVED_AT_PORT', 'TRAILER_ATTACHED'].includes(s)) {
+    return 3;
+  }
+  if (s === 'AWAITING_CONTAINER') {
     return 2;
   }
   if (s === 'ACCEPTED') {
@@ -693,11 +697,13 @@ export default function DrayageJobTrackingPage() {
     );
     const driverStageSet = new Set([
       'ACCEPTED',
+      'AWAITING_CONTAINER',
       'CONTAINER_PICKED',
       'TRAILER_ATTACHED',
       'ARRIVED_AT_PORT',
       'AT_PORT',
       'UNDER_INSPECTION',
+      'AWAITING_POD',
       'EN_ROUTE_WAREHOUSE',
       'EN_ROUTE_TERMINAL',
       'IN_TRANSIT',
@@ -815,6 +821,7 @@ export default function DrayageJobTrackingPage() {
     placement?: 'RAMP' | 'YARD',
     detach?: boolean,
     etcTime?: string | null,
+    notes?: string,
   ) => {
     if (!activeJob) return;
     try {
@@ -829,7 +836,9 @@ export default function DrayageJobTrackingPage() {
           placementLocation: placement,
           detachTrailer: detach,
           etcTime: etcTime || undefined,
+          notes: notes || undefined,
           actor: user?.username || undefined,
+          operatorOverride: true,
         }),
       });
       const data = await res.json();
@@ -867,7 +876,7 @@ export default function DrayageJobTrackingPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to extend ETC');
       delete alertedEtcJobsRef.current[jobIdToExtend];
-      showToast('success', `ETC extended by +${minutesToAdd}m (New ETC: ${new Date(data.etcTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai' })})`);
+      showToast('success', `ETC extended by +${minutesToAdd}m (New ETC: ${formatAbuDhabiTime(data.etcTime)})`);
       await loadData();
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : 'Error extending ETC');
@@ -1402,9 +1411,9 @@ export default function DrayageJobTrackingPage() {
                           {job.jobCode}
                         </span>
                         <span className="font-mono text-xs font-semibold text-blue-400">
-                          {job.containerNumber} ({job.containerSize})
+                          <ContainerNo value={job.containerNumber} /> ({job.containerSize})
                         </span>
-                        <StatusPill status={displayStatus} label={displayStatus} />
+                        <StatusPill status={displayStatus} label={formatDrayageStatusLabel(displayStatus, job.shipmentType)} />
                       </div>
                       <div className="text-[11px] text-[var(--text-muted)] mt-1">
                         <strong className="text-[var(--text-main)]">{job.warehouseName}</strong> ({job.placementLocation || (isYardReassign ? 'YARD' : 'RAMP')}) · Customer: {job.customerName}
@@ -1416,7 +1425,7 @@ export default function DrayageJobTrackingPage() {
                           </span>
                         ) : job.etcTime ? (
                           <span className={isExpired ? 'text-rose-300 font-bold' : 'text-amber-300 font-bold'}>
-                            ETC: {new Date(job.etcTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Dubai' })}
+                            ETC: {formatAbuDhabiTime(job.etcTime)}
                             {' · '}
                             {isExpired
                               ? minsLeft !== null && minsLeft < 0
@@ -1568,7 +1577,10 @@ export default function DrayageJobTrackingPage() {
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5">
-                      <StatusPill status={jobEval.displayStatus} label={jobEval.displayStatus} />
+                      <StatusPill
+                        status={jobEval.displayStatus}
+                        label={formatDrayageStatusLabel(jobEval.displayStatus, job.shipmentType)}
+                      />
                       <button
                         type="button"
                         onClick={(e) => {
@@ -1599,7 +1611,7 @@ export default function DrayageJobTrackingPage() {
                   )}
 
                   <div className="font-mono font-semibold text-xs text-[var(--text-main)] flex items-center gap-2">
-                    <span>{job.containerNumber}</span>
+                    <span><ContainerNo value={job.containerNumber} /></span>
                     <span className="text-[10px] font-normal text-[var(--text-muted)]">({job.containerSize})</span>
                   </div>
 
@@ -1648,7 +1660,10 @@ export default function DrayageJobTrackingPage() {
                       </span>
                       <StatusPill
                         status={evaluateDispatcherJobReassignState(activeJob, nowTickMs).displayStatus}
-                        label={evaluateDispatcherJobReassignState(activeJob, nowTickMs).displayStatus}
+                        label={formatDrayageStatusLabel(
+                          evaluateDispatcherJobReassignState(activeJob, nowTickMs).displayStatus,
+                          activeJob.shipmentType,
+                        )}
                       />
                     </div>
                     <p className="text-xs text-[var(--text-muted)] mt-1">
@@ -1721,10 +1736,10 @@ export default function DrayageJobTrackingPage() {
                           onClick={() => handleOpenChangeReturnTerminal(activeJob)}
                           title={
                             canChangeRet
-                              ? 'Unlocked: Change L2 Empty Return Terminal (Post-Port Exit through L2 - PENDING)'
+                              ? 'Unlocked: Change L2 Empty Return Terminal (from Container Picked on L1 through L2 - PENDING)'
                               : activeJob.jobPhase === 'L2'
                               ? 'Locked: L2 Return Terminal is locked after L2 - PENDING (Vehicle Assigned)'
-                              : 'Locked: Change Return Terminal unlocks starting at EN_ROUTE_WAREHOUSE (after exiting the port)'
+                              : 'Locked: Change Return Terminal unlocks once the container is picked up at the port (Container Picked)'
                           }
                           className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-bold transition-colors ${
                             canChangeRet
@@ -1754,7 +1769,7 @@ export default function DrayageJobTrackingPage() {
                       const isInitialYardDrop =
                         activeEval.originLocation === 'YARD' &&
                         (activeEval.canReassign || ['PLACED_AT_YARD'].includes((activeJob.status || '').toUpperCase()));
-                      const canTriggerL2 = currentStage >= 5 && !isInitialYardDrop;
+                      const canTriggerL2 = currentStage >= 6 && !isInitialYardDrop;
                       return (
                         <button
                           onClick={handleTriggerL2}
@@ -1782,7 +1797,7 @@ export default function DrayageJobTrackingPage() {
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
                   <div className="p-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-subtle)]">
                     <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] block">Container</span>
-                    <strong className="font-mono text-[var(--text-main)] text-sm">{activeJob.containerNumber}</strong>
+                    <strong className="font-mono text-[var(--text-main)] text-sm"><ContainerNo value={activeJob.containerNumber} /></strong>
                     <div className="text-[10px] text-[var(--text-muted)]">{activeJob.containerSize} · {activeJob.containerType}</div>
                   </div>
 
@@ -1969,7 +1984,7 @@ export default function DrayageJobTrackingPage() {
                               : `${activeJob.riskRadar.doHoursRemaining}h left`}
                           </strong>
                           <div className="text-[9px] text-[var(--text-muted)]">
-                            {new Date(activeJob.riskRadar.doExpiryDate).toLocaleDateString()}
+                            {formatAbuDhabiDate(activeJob.riskRadar.doExpiryDate)}
                           </div>
                         </div>
                       </div>
@@ -2194,10 +2209,7 @@ export default function DrayageJobTrackingPage() {
                                 <>
                                   Expected Completion:{' '}
                                   <strong className="text-[var(--text-main)] font-mono">
-                                    {new Date(activeJob.etcTime).toLocaleTimeString([], {
-                                      hour: '2-digit',
-                                      minute: '2-digit',
-                                    })}
+                                    {formatAbuDhabiTime(activeJob.etcTime)}
                                   </strong>
                                   {' · '}
                                   <span
@@ -2342,6 +2354,102 @@ export default function DrayageJobTrackingPage() {
                     (['RE-ASSIGNED', 'TRAILER_ATTACHED'].includes(statusUpper) &&
                       (activeJob.placementLocation || '').toUpperCase() === 'YARD');
 
+                  // Remain Coupled: the same truck stays on the container; its own steps replace the stepper
+                  if (!isL2Job && isDrayageJobCoupled(activeJob)) {
+                    const isExport = activeJob.shipmentType === 'EXPORT';
+                    const work = isExport ? 'Loading' : 'Unloading';
+                    const returnLabel = isExport ? 'Return FCL to Port' : 'Return Empty to Port';
+                    const stateLabel =
+                      statusUpper === 'PLACED_AT_RAMP' || statusUpper === 'REASSIGN_PLACED_AT_RAMP'
+                        ? `Coupled, ${work} in Progress`
+                        : statusUpper === 'PLACED_AT_YARD'
+                        ? 'Coupled at Yard'
+                        : statusUpper === 'REASSIGN_PLACED_AT_YARD'
+                        ? 'Coupled at Yard, Awaiting Return'
+                        : statusUpper === 'UNLOAD_LOAD_COMPLETE'
+                        ? `${work} Complete, Awaiting Return`
+                        : statusUpper === 'SHUNTING_TO_YARD'
+                        ? 'Shunting to Yard (same driver)'
+                        : 'Shunting to Ramp (same driver)';
+                    const returnToPort = () => {
+                      if (
+                        window.confirm(
+                          `${returnLabel}: ${activeJob.jobCode} becomes its L2 on the same truck (${activeJob.assignedVehiclePlate || 'assigned truck'}) at Container Picked. Continue?`,
+                        )
+                      ) {
+                        void handleUpdateStatus('RETURN_TO_PORT');
+                      }
+                    };
+                    const moveToYard = () => {
+                      const reason = window.prompt('Reason for moving the container to the yard (required)', '');
+                      if (reason === null) return;
+                      if (!reason.trim()) {
+                        showToast('error', 'A reason is required to move the container to the yard.');
+                        return;
+                      }
+                      void handleUpdateStatus('SHUNTING_TO_YARD', undefined, undefined, undefined, reason.trim());
+                    };
+                    const coupledActions: Array<{ key: string; label: string; onClick: () => void }> =
+                      statusUpper === 'PLACED_AT_RAMP' || statusUpper === 'REASSIGN_PLACED_AT_RAMP'
+                        ? [{ key: 'rc-complete', label: `${work} Complete`, onClick: () => void handleUpdateStatus('UNLOAD_LOAD_COMPLETE') }]
+                        : statusUpper === 'UNLOAD_LOAD_COMPLETE'
+                        ? [
+                            { key: 'rc-return', label: returnLabel, onClick: returnToPort },
+                            { key: 'rc-move-yard', label: 'Move to Yard', onClick: moveToYard },
+                          ]
+                        : statusUpper === 'SHUNTING_TO_YARD'
+                        ? [
+                            {
+                              key: 'rc-placed-yard',
+                              label: 'Placed @ Yard',
+                              onClick: () => void handleUpdateStatus('REASSIGN_PLACED_AT_YARD', 'YARD', false),
+                            },
+                          ]
+                        : statusUpper === 'PLACED_AT_YARD'
+                        ? [{ key: 'rc-move-ramp', label: 'Move to Ramp', onClick: () => void handleUpdateStatus('SHUNTING_TO_RAMP') }]
+                        : statusUpper === 'SHUNTING_TO_RAMP'
+                        ? [
+                            {
+                              key: 'rc-placed-ramp',
+                              label: 'Placed @ Ramp',
+                              onClick: () => {
+                                setTargetStatusForEtc('REASSIGN_PLACED_AT_RAMP');
+                                setEtcModalOpen(true);
+                              },
+                            },
+                          ]
+                        : statusUpper === 'REASSIGN_PLACED_AT_YARD'
+                        ? [{ key: 'rc-return', label: returnLabel, onClick: returnToPort }]
+                        : [];
+                    return (
+                      <div className="pt-2" data-testid="remain-coupled-actions">
+                        <div className="text-[11px] font-bold text-[var(--text-main)] mb-2 flex items-center justify-between gap-2">
+                          <span>Operational Stage Actions (Remain Coupled):</span>
+                          <span className="px-2 py-0.5 rounded-md border border-teal-500/40 bg-teal-500/15 text-teal-300 text-[10px] font-bold">
+                            🔗 {stateLabel}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-[var(--text-muted)] mb-2">
+                          {activeJob.assignedVehiclePlate || 'The truck'} stays coupled on this job: the ETC does not free it,
+                          and it leaves the customer with the same driver.
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {coupledActions.map((a) => (
+                            <button
+                              key={a.key}
+                              type="button"
+                              onClick={a.onClick}
+                              disabled={updatingStatus}
+                              className="px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all inline-flex items-center gap-1.5 bg-amber-100 hover:bg-amber-200 text-amber-900 border-amber-300 dark:bg-amber-400/20 dark:hover:bg-amber-400/30 dark:text-amber-200 dark:border-amber-400/50 shadow-sm cursor-pointer disabled:opacity-50"
+                            >
+                              {a.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  }
+
                   const currentStage = isReassignFlow
                     ? getReassignStageIndex(activeJob.status, activeJob.trailerDetached)
                     : getOperationalStageIndex(
@@ -2349,18 +2457,48 @@ export default function DrayageJobTrackingPage() {
                         activeJob.trailerDetached,
                         isL2Job,
                       );
-                  const totalStages = isL2Job ? 5 : isReassignFlow ? 3 : 6;
+                  const totalStages = isL2Job ? 6 : isReassignFlow ? 3 : 7;
                   const chosenPlacementIsYard =
                     statusUpper === 'PLACED_AT_YARD' ||
                     statusUpper.includes('TO RAMP') ||
                     statusUpper.includes('TO_RAMP') ||
                     (activeJob.placementLocation || '').toUpperCase() === 'YARD';
+                  const hasInspectionFlags = Boolean(
+                    activeJob.customsInspection ||
+                      activeJob.municipalityInspection ||
+                      activeJob.cpipInspection ||
+                      activeJob.mercInspection ||
+                      activeJob.boxcareInspection,
+                  );
+                  const requiresInspection =
+                    hasInspectionFlags ||
+                    ['HOLD_PENDING', 'INSPECTION_BOOKED', 'REJECTED'].includes(
+                      String(activeJob.inspectionStatus || '').toUpperCase(),
+                    );
+                  const requiresPod = isL2Job && Boolean(activeJob.podRequired);
+                  const podCaptured = Boolean(activeJob.podSignedAt);
+                  const podBlocksDeparture = requiresPod && !podCaptured;
+                  const hadAwaitingPodLog = statusLogs.some(
+                    (l) =>
+                      (l.jobId === activeJob.id || l.jobCode === activeJob.jobCode) &&
+                      String(l.status || '').toUpperCase() === 'AWAITING_POD',
+                  );
+                  const hadUnderInspectionLog = statusLogs.some(
+                    (l) =>
+                      (l.jobId === activeJob.id || l.jobCode === activeJob.jobCode) &&
+                      String(l.status || '').toUpperCase() === 'UNDER_INSPECTION',
+                  );
 
                   const stages: Array<{
                     key: string;
                     stageNum: number;
                     label: string;
                     isUnchosenBranch?: boolean;
+                    isBypassedStage?: boolean;
+                    isOptionalInspection?: boolean;
+                    isGreenChannelNext?: boolean;
+                    optionalHint?: string;
+                    lockedReason?: string;
                     onClick: () => void;
                   }> = isL2Job
                     ? [
@@ -2373,25 +2511,55 @@ export default function DrayageJobTrackingPage() {
                         {
                           key: 'l2-2',
                           stageNum: 2,
-                          label: '2. En Route to Terminal',
-                          onClick: () => handleUpdateStatus('EN_ROUTE_TERMINAL'),
+                          label:
+                            !requiresPod && currentStage >= 3 && !hadAwaitingPodLog
+                              ? '2. Awaiting POD (Bypassed)'
+                              : !requiresPod && currentStage <= 1
+                              ? '2. Awaiting POD (Optional)'
+                              : requiresPod && podCaptured
+                              ? '2. Awaiting POD (✓ Captured)'
+                              : '2. Awaiting POD',
+                          isBypassedStage: !requiresPod && currentStage >= 3 && !hadAwaitingPodLog,
+                          isOptionalInspection: !requiresPod && currentStage === 1,
+                          optionalHint:
+                            'POD not required for this container — click ONLY if the ramp is holding the empty for a POD',
+                          onClick: () => handleUpdateStatus('AWAITING_POD'),
                         },
                         {
                           key: 'l2-3',
                           stageNum: 3,
-                          label: '3. Arrived at Port',
-                          onClick: () => handleUpdateStatus('ARRIVED_AT_PORT'),
+                          label: '3. En Route to Terminal',
+                          isGreenChannelNext: !requiresPod && currentStage === 1,
+                          lockedReason:
+                            podBlocksDeparture && currentStage <= 2
+                              ? 'POD required — capture the POD (driver ePOD / consignee portal) before departing the ramp, or untick "POD Required" in Edit Job'
+                              : undefined,
+                          onClick: () => handleUpdateStatus('EN_ROUTE_TERMINAL'),
                         },
                         {
                           key: 'l2-4',
                           stageNum: 4,
-                          label: '4. Under Inspection',
-                          onClick: () => handleUpdateStatus('UNDER_INSPECTION'),
+                          label: '4. Arrived at Port',
+                          onClick: () => handleUpdateStatus('ARRIVED_AT_PORT'),
                         },
                         {
                           key: 'l2-5',
                           stageNum: 5,
-                          label: '5. Container Dropped (Complete)',
+                          label:
+                            !requiresInspection && currentStage >= 6 && !hadUnderInspectionLog
+                              ? '5. Under Inspection (Bypassed)'
+                              : !requiresInspection && currentStage <= 4
+                              ? '5. Under Inspection (Optional)'
+                              : '5. Under Inspection',
+                          isBypassedStage: !requiresInspection && currentStage >= 6 && !hadUnderInspectionLog,
+                          isOptionalInspection: !requiresInspection && currentStage === 4,
+                          onClick: () => handleUpdateStatus('UNDER_INSPECTION'),
+                        },
+                        {
+                          key: 'l2-6',
+                          stageNum: 6,
+                          label: '6. Container Dropped (Complete)',
+                          isGreenChannelNext: !requiresInspection && currentStage === 4,
                           onClick: () => handleUpdateStatus('CONTAINER_DROPPED', undefined, true),
                         },
                       ]
@@ -2427,10 +2595,10 @@ export default function DrayageJobTrackingPage() {
                               onClick: () => handleUpdateStatus('REASSIGN_TRAILER_DETACHED', 'RAMP', true),
                             }
                           : {
-                              key: 're-3-ready',
+                              key: 're-3-yard-detach',
                               stageNum: 3,
-                              label: '3. Ready for Pickup',
-                              onClick: () => handleUpdateStatus('READY_FOR_PICKUP', 'YARD', true),
+                              label: '3. Trailer Detached @ Yard',
+                              onClick: () => handleUpdateStatus('REASSIGN_TRAILER_DETACHED', 'YARD', true),
                             },
                       ]
                     : [
@@ -2443,42 +2611,56 @@ export default function DrayageJobTrackingPage() {
                         {
                           key: 'l1-2',
                           stageNum: 2,
-                          label: '2. Container Picked',
-                          onClick: () => handleUpdateStatus('CONTAINER_PICKED'),
+                          label: '2. Awaiting Container @ Terminal',
+                          onClick: () => handleUpdateStatus('AWAITING_CONTAINER'),
                         },
                         {
                           key: 'l1-3',
                           stageNum: 3,
-                          label: '3. Under Inspection',
-                          onClick: () => handleUpdateStatus('UNDER_INSPECTION'),
+                          label: '3. Container Picked',
+                          onClick: () => handleUpdateStatus('CONTAINER_PICKED'),
                         },
                         {
                           key: 'l1-4',
                           stageNum: 4,
-                          label: '4. En Route to Warehouse',
+                          label:
+                            !requiresInspection && currentStage >= 5 && !hadUnderInspectionLog
+                              ? '4. Under Inspection (Bypassed)'
+                              : !requiresInspection && currentStage <= 3
+                              ? '4. Under Inspection (Optional)'
+                              : '4. Under Inspection',
+                          isBypassedStage: !requiresInspection && currentStage >= 5 && !hadUnderInspectionLog,
+                          isOptionalInspection: !requiresInspection && currentStage === 3,
+                          onClick: () => handleUpdateStatus('UNDER_INSPECTION'),
+                        },
+                        {
+                          key: 'l1-5',
+                          stageNum: 5,
+                          label: '5. En Route to Warehouse',
+                          isGreenChannelNext: !requiresInspection && currentStage === 3,
                           onClick: () => handleUpdateStatus('EN_ROUTE_WAREHOUSE'),
                         },
                         {
-                          key: 'l1-5a',
-                          stageNum: 5,
-                          label: '5a. Placed @ Ramp',
-                          isUnchosenBranch: currentStage >= 5 && chosenPlacementIsYard,
+                          key: 'l1-6a',
+                          stageNum: 6,
+                          label: '6a. Placed @ Ramp',
+                          isUnchosenBranch: currentStage >= 6 && chosenPlacementIsYard,
                           onClick: () => {
                             setTargetStatusForEtc('PLACED_AT_RAMP');
                             setEtcModalOpen(true);
                           },
                         },
                         {
-                          key: 'l1-5b',
-                          stageNum: 5,
-                          label: '5b. Placed @ Yard',
-                          isUnchosenBranch: currentStage >= 5 && !chosenPlacementIsYard,
+                          key: 'l1-6b',
+                          stageNum: 6,
+                          label: '6b. Placed @ Yard',
+                          isUnchosenBranch: currentStage >= 6 && !chosenPlacementIsYard,
                           onClick: () => handleUpdateStatus('PLACED_AT_YARD', 'YARD', false),
                         },
                         {
-                          key: 'l1-6',
-                          stageNum: 6,
-                          label: '6. Trailer Detached',
+                          key: 'l1-7',
+                          stageNum: 7,
+                          label: '7. Trailer Detached',
                           onClick: () => {
                             const placement: 'RAMP' | 'YARD' = chosenPlacementIsYard ? 'YARD' : 'RAMP';
                             if (placement === 'RAMP' && !activeJob.etcTime) {
@@ -2490,6 +2672,12 @@ export default function DrayageJobTrackingPage() {
                           },
                         },
                       ];
+
+                  const isAtPodBypassPoint = isL2Job && !requiresPod && currentStage === 1;
+                  const isAtGreenChannelBypassPoint =
+                    !isReassignFlow &&
+                    !requiresInspection &&
+                    ((!isL2Job && currentStage === 3) || (isL2Job && currentStage === 4));
 
                   return (
                     <div className="pt-2">
@@ -2503,39 +2691,71 @@ export default function DrayageJobTrackingPage() {
                         <span className="text-[10px] text-[var(--text-muted)]">
                           {currentStage >= totalStages
                             ? 'Workflow completed'
+                            : isAtPodBypassPoint
+                            ? `Current Stage: ${currentStage}/${totalStages} · POD not required — Stage ${currentStage + 2} unlocked`
+                            : podBlocksDeparture && currentStage === 2
+                            ? `Current Stage: ${currentStage}/${totalStages} · POD pending — capture the POD to unlock Stage 3`
+                            : isAtGreenChannelBypassPoint
+                            ? `Current Stage: ${currentStage}/${totalStages} · Green Channel (No Inspection Flags) — Stage ${currentStage + 2} unlocked`
                             : `Current Stage: ${currentStage}/${totalStages} · Only Stage ${currentStage + 1} is enabled`}
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
                         {stages.map((st) => {
                           const isUnchosen = Boolean(st.isUnchosenBranch);
-                          const isPast = !isUnchosen && st.stageNum < currentStage;
+                          const isBypassed = Boolean(st.isBypassedStage);
+                          const isOptionalInspect = Boolean(st.isOptionalInspection);
+                          const isPast = !isUnchosen && !isBypassed && st.stageNum < currentStage;
                           const isCurrent = !isUnchosen && st.stageNum === currentStage;
-                          const isNext = st.stageNum === currentStage + 1;
-                          const isFuture = st.stageNum > currentStage + 1 || isUnchosen;
+                          const isNext =
+                            (st.stageNum === currentStage + 1 && !isOptionalInspect) ||
+                            Boolean(st.isGreenChannelNext);
+                          const isLocked = Boolean(st.lockedReason);
+                          const isClickable = (isNext || isOptionalInspect) && !isLocked;
+                          const isFuture =
+                            (!isClickable && st.stageNum > currentStage) || isUnchosen || isLocked;
 
                           let btnClass =
                             'px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all inline-flex items-center gap-1.5 ';
-                          if (isPast) {
+                          if (isBypassed) {
+                            btnClass +=
+                              'bg-emerald-500/5 border-emerald-500/25 text-emerald-500/75 opacity-60 cursor-not-allowed';
+                          } else if (isPast) {
                             btnClass +=
                               'bg-slate-500/5 border-[var(--border-subtle)] text-[var(--text-muted)] opacity-45 cursor-not-allowed line-through';
                           } else if (isCurrent) {
                             btnClass +=
                               'bg-blue-700 text-white border-blue-800 shadow-sm cursor-default';
-                          } else if (isNext) {
+                          } else if (isNext && !isLocked) {
                             btnClass +=
                               'bg-amber-100 hover:bg-amber-200 text-amber-900 border-amber-300 dark:bg-amber-400/20 dark:hover:bg-amber-400/30 dark:text-amber-200 dark:border-amber-400/50 shadow-sm cursor-pointer';
+                          } else if (isOptionalInspect) {
+                            btnClass +=
+                              'bg-purple-500/10 hover:bg-purple-500/20 text-purple-700 border-purple-400/40 dark:text-purple-300 dark:border-purple-400/40 cursor-pointer';
                           } else if (isFuture) {
                             btnClass +=
                               'bg-[var(--bg-main)] border-[var(--border-subtle)] text-[var(--text-muted)] opacity-35 cursor-not-allowed';
                           }
 
-                          const tooltip = isUnchosen
+                          const tooltip = st.lockedReason
+                            ? st.lockedReason
+                            : isUnchosen
                             ? 'Alternate placement branch (not selected for this container)'
+                            : isBypassed
+                            ? st.key === 'l2-2'
+                              ? 'Bypassed (POD not required for this container)'
+                              : 'Bypassed (Green Channel — no regulatory inspection flags were enabled)'
                             : isPast
                             ? 'Completed stage (locked — cannot revert to a previous status)'
                             : isCurrent
                             ? 'Current active stage'
+                            : st.isGreenChannelNext
+                            ? st.key === 'l2-3'
+                              ? 'POD not required — click to advance directly past Awaiting POD'
+                              : 'Green Channel (no inspection flags) — click to advance directly past Under Inspection'
+                            : isOptionalInspect
+                            ? st.optionalHint ||
+                              'No regulatory inspection flags set — click ONLY if randomly held for gate inspection'
                             : isNext
                             ? 'Click to advance to the immediate next stage'
                             : `Locked: Complete Stage ${currentStage + 1} first`;
@@ -2543,11 +2763,12 @@ export default function DrayageJobTrackingPage() {
                           return (
                             <button
                               key={st.key}
-                              onClick={isNext ? st.onClick : undefined}
-                              disabled={updatingStatus || !isNext}
+                              onClick={isClickable ? st.onClick : undefined}
+                              disabled={updatingStatus || !isClickable}
                               title={tooltip}
                               className={btnClass}
                             >
+                              {isBypassed && <span aria-hidden="true">↷</span>}
                               {isPast && <span aria-hidden="true">✓</span>}
                               {isCurrent && <span aria-hidden="true">●</span>}
                               <span>{st.label}</span>
@@ -2555,6 +2776,24 @@ export default function DrayageJobTrackingPage() {
                           );
                         })}
                       </div>
+                      {!isL2Job &&
+                        !activeJob.trailerDetached &&
+                        ['PLACED_AT_RAMP', 'PLACED_AT_YARD', 'REASSIGN_PLACED_AT_RAMP', 'REASSIGN_PLACED_AT_YARD'].includes(
+                          statusUpper,
+                        ) && (
+                          <div className="mt-2 flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              data-testid="remain-coupled-button"
+                              disabled={updatingStatus}
+                              onClick={() => void handleUpdateStatus('REMAIN_COUPLED')}
+                              title="Keep the trailer coupled (live unload / load): the truck, driver and chassis stay on this job and the ETC does not free them"
+                              className="px-3 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 bg-teal-500/10 hover:bg-teal-500/20 text-teal-700 border-teal-400/40 dark:text-teal-300 cursor-pointer disabled:opacity-50"
+                            >
+                              🔗 Remain Coupled (instead of Trailer Detached)
+                            </button>
+                          </div>
+                        )}
                     </div>
                   );
                 })()}
@@ -3074,7 +3313,9 @@ export default function DrayageJobTrackingPage() {
                                       : 'text-[var(--text-main)]'
                                   }`}
                                 >
-                                  {isPodEvent ? `✍️ ${log.status}` : log.status}
+                                  {isPodEvent
+                                    ? `✍️ ${log.status}`
+                                    : formatDrayageStatusLabel(log.status, activeJob?.shipmentType)}
                                 </span>
                                 <span className="text-[10px] text-[var(--text-muted)] font-mono">
                                   {formatTimelineDateTime(log.timestamp)} · {log.actor}
@@ -3151,7 +3392,7 @@ export default function DrayageJobTrackingPage() {
                         EDI Electronic Clearance Received ({ediResult.providerLabel})
                       </span>
                       <span className="font-mono text-[10px] text-[var(--text-muted)]">
-                        {new Date(ediResult.verifiedAt).toLocaleTimeString()}
+                        {formatAbuDhabiTime(ediResult.verifiedAt, { includeSeconds: true })}
                       </span>
                     </div>
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-2 pt-2 text-[11px]">
@@ -3288,7 +3529,7 @@ export default function DrayageJobTrackingPage() {
               <div className="p-3.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-subtle)] space-y-1.5">
                 <div className="flex justify-between text-[var(--text-muted)]">
                   <span className="font-semibold">Container:</span>
-                  <span className="font-mono font-bold text-[var(--text-main)]">{activeJob.containerNumber}</span>
+                  <span className="font-mono font-bold text-[var(--text-main)]"><ContainerNo value={activeJob.containerNumber} /></span>
                 </div>
                 <div className="flex justify-between text-[var(--text-muted)]">
                   <span className="font-semibold">Facility / Ramp:</span>
@@ -3379,7 +3620,7 @@ export default function DrayageJobTrackingPage() {
                   <span>Change L2 Empty Return Terminal ({changingReturnTerminalJob.jobCode})</span>
                 </h4>
                 <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                  Container <strong className="font-mono text-[var(--text-main)]">{changingReturnTerminalJob.containerNumber}</strong> ({changingReturnTerminalJob.containerSize}) · Consignee: <strong className="text-[var(--text-main)]">{changingReturnTerminalJob.warehouseName}</strong>
+                  Container <strong className="font-mono text-[var(--text-main)]"><ContainerNo value={changingReturnTerminalJob.containerNumber} /></strong> ({changingReturnTerminalJob.containerSize}) · Consignee: <strong className="text-[var(--text-main)]">{changingReturnTerminalJob.warehouseName}</strong>
                 </p>
               </div>
               <button

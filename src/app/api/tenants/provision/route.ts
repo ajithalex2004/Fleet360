@@ -18,6 +18,17 @@ import { prisma } from '@/lib/prisma';
 import { withTenantRls } from '@/lib/rls';
 import { appUrl, sendTemplatedEmail } from '@/lib/email-templates';
 import { signSession } from '@/lib/tenant-session';
+import { normalizeTenantModules } from '@/lib/modules';
+import { getPriceId, isStripeConfigured, startTrialForTenant } from '@/lib/billing';
+import {
+  ONBOARDING_EDITION_BY_ID,
+  defaultCurrencyForCountry,
+  type OnboardingEditionId,
+} from '@/lib/onboarding/templates';
+import {
+  bootstrapOnboardingWorkspace,
+  type WorkspaceBootstrapSummary,
+} from '@/lib/onboarding/bootstrap-workspace';
 import {
   attachmentFileProblem,
   insertTenantAttachments,
@@ -57,7 +68,7 @@ const ProvisionSchema = z.object({
   selectedModules:       z.array(z.string()).min(0),
   adminFirstName:        z.string().min(1),
   adminLastName:         z.string().min(1),
-  adminPassword:         z.string().min(8),
+  adminPassword:         z.string().min(8).max(128),
   trn:                   z.string().optional(),
   corporateTaxTrn:       z.string().optional(),
   tradeLicenseNo:        z.string().optional(),
@@ -70,6 +81,42 @@ const ProvisionSchema = z.object({
   address:               z.string().optional(),
   attachments:           z.array(OnboardingAttachmentSchema).optional(),
   preVerificationId:     z.string().optional(), // from pre-registration domain verification
+  /** Optional commercial edition template (Edition A / B / C / All-in-One). */
+  editionId:             z.enum(['edition-a-drayage', 'edition-b-fsm', 'edition-c-mobility', 'enterprise-all']).optional(),
+  /** Preferred Stripe subscription billing currency (defaults to AED for GCC, USD otherwise). */
+  billingCurrency:       z.enum(['aed', 'usd']).optional(),
+  /** Optional initial Departments imported via CSV or Edition starter template. */
+  departments:           z.array(z.object({
+    name: z.string().min(1).max(80),
+    code: z.string().max(24).optional().default(''),
+  })).max(100).optional(),
+  /** Optional initial Customer Entities / Sites imported via CSV or template. */
+  sites:                 z.array(z.object({
+    customerName:  z.string().min(1).max(120),
+    siteName:      z.string().min(1).max(120),
+    siteCode:      z.string().max(24).optional().default(''),
+    address:       z.string().max(200).optional().default(''),
+    city:          z.string().max(80).optional().default('Dubai'),
+    contactPerson: z.string().max(100).optional().default(''),
+    contactMobile: z.string().max(40).optional().default(''),
+    contactEmail:  z.string().max(160).optional().default(''),
+  })).max(100).optional(),
+  /** Optional Staff invitations to dispatch right after workspace creation. */
+  staffInvites:          z.array(z.object({
+    email:          z.string().email().max(254),
+    firstName:      z.string().max(80).optional().default(''),
+    lastName:       z.string().max(80).optional().default(''),
+    roleCode:       z.string().max(48).optional().default('OPERATIONS_MANAGER'),
+    departmentName: z.string().max(80).optional().default(''),
+  })).max(50).optional(),
+  /** Optional Customer Portal invitations to dispatch right after workspace creation. */
+  customerInvites:       z.array(z.object({
+    customerName: z.string().min(1).max(120),
+    email:        z.string().email().max(254),
+    fullName:     z.string().max(120).optional().default(''),
+    phone:        z.string().max(40).optional().default(''),
+    portalScope:  z.enum(['FSM', 'TRANSPORT', 'BOTH']).optional().default('FSM'),
+  })).max(50).optional(),
   /**
    * ENTERPRISE data-residency region. Only honoured when plan = ENTERPRISE.
    * Defaults to GLOBAL (shared primary DB).
@@ -255,16 +302,40 @@ async function persistPostCommitCompanyProfileAndAttachments(
   }
 }
 
+// In-memory IP rate limiter for public tenant provisioning (10 attempts per hour)
+const PROVISION_RATE_LIMITS = new Map<string, number[]>();
+function checkProvisionRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const windowMs = 60 * 60 * 1000;
+  const timestamps = (PROVISION_RATE_LIMITS.get(ip) || []).filter((ts) => now - ts < windowMs);
+  if (timestamps.length >= 10) return false;
+  timestamps.push(now);
+  PROVISION_RATE_LIMITS.set(ip, timestamps);
+  return true;
+}
+
 // ── POST handler ──────────────────────────────────────────────────────────────
 
 export async function POST(request: NextRequest) {
+  const clientIp = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+  if (!checkProvisionRateLimit(clientIp)) {
+    return NextResponse.json(
+      { error: 'Too Many Requests', message: 'Registration rate limit exceeded. Please try again later.' },
+      { status: 429 },
+    );
+  }
+
   const [userTable, domainVerifColumnsExist] = await Promise.all([
     detectUserTableName(),
     detectDomainVerifColumnsExist(),
   ]);
   console.log(`[provision] userTable=${userTable} domainVerifCols=${domainVerifColumnsExist}`);
 
-  const deferred: { run: (() => Promise<void>) | null } = { run: null };
+  const deferred: {
+    run: (() => Promise<WorkspaceBootstrapSummary | null>) | null;
+    payload: Record<string, unknown> | null;
+    sessionToken: string | null;
+  } = { run: null, payload: null, sessionToken: null };
 
   const bootstrapResponse = await tenantBootstrapHandler(request, 'create_pending_tenant', async ({ tx, rescopeToTenant }) => {
     try {
@@ -354,12 +425,20 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      // Prepare IDs
+      // Prepare IDs & resolve edition + always-on canonical modules
       const tenantId          = crypto.randomUUID();
       const userId            = crypto.randomUUID();
       const passwordHash      = hashPassword(data.adminPassword);
       const verificationToken = crypto.randomBytes(32).toString('hex');
-      const allModules        = Array.from(new Set(['admin', 'platform', ...data.selectedModules]));
+      const editionDefaults   = data.editionId
+        ? ONBOARDING_EDITION_BY_ID[data.editionId as OnboardingEditionId]?.defaultModules ?? []
+        : [];
+      const requestedMods     = data.selectedModules.length > 0 ? data.selectedModules : [...editionDefaults];
+      const normalizedMods    = normalizeTenantModules(requestedMods);
+      const allModules        = normalizedMods.ok
+        ? normalizedMods.modules
+        : Array.from(new Set(['admin', 'platform', ...requestedMods]));
+      const billingCurrency   = data.billingCurrency ?? defaultCurrencyForCountry(data.country);
 
       // ── DB transaction ────────────────────────────────────────────────────────
       const { tenant, user } = await (async (tx, rescopeToTenant) => {
@@ -373,10 +452,10 @@ export async function POST(request: NextRequest) {
             contactName:   data.contactName,
             contactPhone:  data.contactPhone,
             address:       data.address || undefined,
-            plan:          data.plan,
+            plan:          'TRIAL',
             isActive:      true,
             code:          generateCode(data.companyName),
-            dataResidency: data.plan === 'ENTERPRISE' ? data.dataResidency : 'GLOBAL',
+            dataResidency: 'GLOBAL',
           },
         });
 
@@ -472,6 +551,11 @@ export async function POST(request: NextRequest) {
         return { tenant, user };
       })(tx, rescopeToTenant);
 
+      const stripeReadyForPlan =
+        data.plan !== 'TRIAL' &&
+        isStripeConfigured() &&
+        Boolean(getPriceId(data.plan, billingCurrency));
+
       deferred.run = async () => {
         await persistPostCommitCompanyProfileAndAttachments(tenant.id, user.id, data);
         if (!domainPreVerified) {
@@ -482,7 +566,33 @@ export async function POST(request: NextRequest) {
             tenantId: tenant.id,
           }).catch(() => {});
         }
-        void import('@/lib/billing').then(m => m.startTrialForTenant(tenant.id)).catch(() => {});
+        let setupSummary: WorkspaceBootstrapSummary | null = null;
+        if (
+          (data.departments && data.departments.length > 0) ||
+          (data.sites && data.sites.length > 0) ||
+          (data.staffInvites && data.staffInvites.length > 0) ||
+          (data.customerInvites && data.customerInvites.length > 0)
+        ) {
+          try {
+            setupSummary = await bootstrapOnboardingWorkspace({
+              tenantId: tenant.id,
+              actorUserId: user.id,
+              actorName: `${data.adminFirstName} ${data.adminLastName}`.trim(),
+              actorEmail: data.contactEmail,
+              country: data.country,
+              departments: data.departments,
+              sites: data.sites,
+              staffInvites: data.staffInvites,
+              customerInvites: data.customerInvites,
+            });
+          } catch (bootErr) {
+            console.warn('[provision] Workspace CSV/invites bootstrap warning:', bootErr);
+          }
+        }
+        if (data.plan === 'TRIAL' || !stripeReadyForPlan) {
+          void startTrialForTenant(tenant.id, billingCurrency).catch(() => {});
+        }
+        return setupSummary;
       };
 
       // Set session cookie — newly provisioned users always start as TENANT_ADMIN
@@ -503,10 +613,21 @@ export async function POST(request: NextRequest) {
         verificationRequired: !domainPreVerified,
         domainVerified:       domainPreVerified,
         domain:               normalizedDomain,
+        editionId:            data.editionId ?? null,
+        enabledModules:       allModules,
+        billing: {
+          requestedPlan:     data.plan,
+          currency:          billingCurrency,
+          stripeConfigured:  isStripeConfigured(),
+          checkoutAvailable: stripeReadyForPlan,
+        },
       };
       if (process.env.NODE_ENV !== 'production') {
         payload.verificationToken = verificationToken;
       }
+
+      deferred.payload = payload;
+      deferred.sessionToken = sessionToken;
 
       const isSecure = process.env.NODE_ENV === 'production';
       const response = NextResponse.json(payload, { status: 201 });
@@ -536,8 +657,23 @@ export async function POST(request: NextRequest) {
     }
   });
 
-  if (deferred.run) {
-    await deferred.run();
+  if (deferred.run && deferred.payload && deferred.sessionToken) {
+    const setupSummary = await deferred.run();
+    const finalPayload = {
+      ...deferred.payload,
+      ...(setupSummary ? { setupSummary } : {}),
+    };
+    const isSecure = process.env.NODE_ENV === 'production';
+    const finalRes = NextResponse.json(finalPayload, { status: 201 });
+    finalRes.cookies.delete('xl-session');
+    finalRes.cookies.set('xl-session', deferred.sessionToken, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure:   isSecure,
+      maxAge:   86_400,
+      path:     '/',
+    });
+    return finalRes;
   }
   return bootstrapResponse;
 }

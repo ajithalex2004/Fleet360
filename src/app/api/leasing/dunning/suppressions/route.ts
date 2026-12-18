@@ -98,9 +98,10 @@ export async function POST(req: NextRequest) {
       }),
     );
     return NextResponse.json(row, { status: 201 });
-  } catch (e: any) {
+  } catch (e: unknown) {
     console.error(e);
-    return NextResponse.json({ error: e?.message || 'Internal server error' }, { status: 500 });
+    const message = e instanceof Error ? e.message : undefined;
+    return NextResponse.json({ error: message || 'Internal server error' }, { status: 500 });
   }
 }
 

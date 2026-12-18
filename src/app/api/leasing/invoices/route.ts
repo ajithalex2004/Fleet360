@@ -8,6 +8,7 @@ import { withAudit } from '@/lib/with-audit';
 import { lockSerialSeries } from '@/lib/leasing/serial-lock';
 import type { Prisma } from '@prisma/client';
 import { mirrorLeaseInvoiceToFinance } from '@/lib/finance/module-ledger';
+import { postLeaseInvoiceToGl } from '@/lib/leasing/leasing-gl-posting';
 
 /**
  * Lease invoice list (GET) + issue (POST).
@@ -17,6 +18,33 @@ import { mirrorLeaseInvoiceToFinance } from '@/lib/finance/module-ledger';
  * surface. The schema-side tenantId column is set by the migration
  * `20260627000001_add_tenant_id_to_leasing_tables`.
  */
+interface InvoiceLineInput {
+  contractId?: string | null;
+  vehicleRef?: string | null;
+  description?: string;
+  lineType?: string;
+  quantity?: number | string;
+  unitAmount?: number | string;
+  totalAmount?: number | string | null;
+  currency?: string;
+  [key: string]: unknown;
+}
+
+interface InvoiceCreateBody {
+  lines?: InvoiceLineInput[];
+  contractId?: string;
+  vatRate?: number | string | null;
+  lesseeId?: string;
+  currency?: string;
+  vatPct?: number | string | null;
+  issueDate?: string | number | Date;
+  dueDate?: string | number | Date;
+  billingPeriod?: string;
+  status?: string;
+  notes?: string | null;
+  [key: string]: unknown;
+}
+
 export async function GET(req: NextRequest) {
 
   const authz = requireAuthorizedTenant(req);
@@ -60,7 +88,7 @@ export const POST = withAudit(
       const body = stripTenantOwnershipFields(
         (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>,
       );
-      const { lines = [], contractId: topContractId, vatRate, ...invoiceData } = body as Record<string, any>;
+      const { lines = [], contractId: topContractId, vatRate, ...invoiceData } = body as InvoiceCreateBody;
 
       if (!invoiceData.lesseeId) {
         return NextResponse.json({ error: 'lesseeId is required' }, { status: 400 });
@@ -70,10 +98,10 @@ export const POST = withAudit(
         return Math.round((val + Number.EPSILON) * 100) / 100;
       };
 
-      const contractId = topContractId || (Array.isArray(lines) && lines[0]?.contractId);
+      const contractId = topContractId || (Array.isArray(lines) ? lines[0]?.contractId : undefined);
 
       // Validated monetary computation with 2-decimal rounding
-      const linesWithTotals = (Array.isArray(lines) ? lines : []).map((l: any) => {
+      const linesWithTotals = (Array.isArray(lines) ? lines : []).map((l: InvoiceLineInput) => {
         const quantity = Math.max(1, Number(l.quantity ?? 1));
         const unitAmount = roundMoney(Number(l.unitAmount ?? 0));
         const totalAmount = l.totalAmount != null && l.totalAmount !== ''
@@ -88,7 +116,7 @@ export const POST = withAudit(
         };
       });
 
-      const subTotal = roundMoney(linesWithTotals.reduce((s: number, l: any) => s + l.totalAmount, 0));
+      const subTotal = roundMoney(linesWithTotals.reduce((s, l) => s + l.totalAmount, 0));
       const rawVat = invoiceData.vatPct !== undefined && invoiceData.vatPct !== null && invoiceData.vatPct !== ''
         ? Number(invoiceData.vatPct)
         : (vatRate !== undefined && vatRate !== null && vatRate !== '' ? Number(vatRate) : 5);
@@ -104,7 +132,7 @@ export const POST = withAudit(
 
       const invoice = await withTenantRls(prisma, tenantId, async (tx) => {
         const lessee = await tx.lessee.findFirst({
-          where: { id: invoiceData.lesseeId, tenantId, deletedAt: null },
+          where: { id: String(invoiceData.lesseeId), tenantId, deletedAt: null },
           select: { id: true },
         });
         if (!lessee) {
@@ -156,7 +184,7 @@ export const POST = withAudit(
         const count = await tx.leaseInvoice.count({ where: { tenantId } });
         const invoiceNo = `INV-${String(count + 1).padStart(6, '0')}`;
 
-        return tx.leaseInvoice.create({
+        const createdInvoice = await tx.leaseInvoice.create({
           data: {
             ...invoiceData,
             tenantId,
@@ -169,7 +197,7 @@ export const POST = withAudit(
             totalAmount,
             status: invoiceData.status || 'ISSUED',
             lines: {
-              create: linesWithTotals.map((l: any) => ({
+              create: linesWithTotals.map((l) => ({
                 ...l,
                 lineType: l.lineType || 'RENTAL',
                 tenantId,
@@ -179,16 +207,46 @@ export const POST = withAudit(
           } as Prisma.LeaseInvoiceUncheckedCreateInput,
           include: { lines: true, lessee: { select: { name: true } } },
         });
+
+        if ((invoiceData.status || 'ISSUED') !== 'DRAFT') {
+          await tx.$executeRawUnsafe('SAVEPOINT sp_lease_inv_gl');
+          try {
+            const glEntry = await postLeaseInvoiceToGl(tx, {
+              invoiceId: createdInvoice.id,
+              tenantId,
+              preparedBy: req.headers.get('x-user-id') ?? 'leasing-api',
+            });
+            if (!glEntry) {
+              await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT sp_lease_inv_gl');
+              await tx.$executeRawUnsafe('RELEASE SAVEPOINT sp_lease_inv_gl').catch(() => {});
+              console.warn('[leasing/invoices] postLeaseInvoiceToGl returned null; rolled back to savepoint', {
+                invoiceId: createdInvoice.id,
+                tenantId,
+              });
+            } else {
+              await tx.$executeRawUnsafe('RELEASE SAVEPOINT sp_lease_inv_gl');
+            }
+          } catch (err) {
+            await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT sp_lease_inv_gl').catch(() => {});
+            await tx.$executeRawUnsafe('RELEASE SAVEPOINT sp_lease_inv_gl').catch(() => {});
+            console.warn('[leasing/invoices] postLeaseInvoiceToGl warning (rolled back to savepoint):', err);
+          }
+        }
+
+        return createdInvoice;
       });
 
       await mirrorLeaseInvoiceToFinance(invoice.id, tenantId, 'leasing-api').catch((err) =>
         console.warn('[leasing/invoices] mirror failed:', err),
       );
       return NextResponse.json(invoice, { status: 201 });
-    } catch (e: any) {
+    } catch (e: unknown) {
       console.error('POST /api/leasing/invoices error:', e);
-      const status = e?.status || 500;
-      return NextResponse.json({ error: e?.message || 'Failed' }, { status });
+      const err = typeof e === 'object' && e !== null ? (e as { status?: number; message?: string }) : undefined;
+      const status = typeof err?.status === 'number' ? err.status : 500;
+      const message = e instanceof Error ? e.message : err?.message;
+      return NextResponse.json({ error: message || 'Failed' }, { status });
+
     }
   },
   {

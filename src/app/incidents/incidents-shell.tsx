@@ -2,7 +2,6 @@
 
 import React from 'react';
 import { usePathname } from 'next/navigation';
-import PlatformHomeBar from '@/components/PlatformHomeBar';
 import ModuleGuard from '@/components/ModuleGuard';
 import AppShell from '@/components/nav/AppShell';
 
@@ -21,12 +20,10 @@ export default function IncidentsShell({ children }: { children: React.ReactNode
 
   return (
     <ModuleGuard moduleId="incidents" moduleName="Incident & Ambulance" moduleIcon="🚨">
-      <div className="flex h-screen flex-col overflow-hidden bg-[var(--bg-canvas)] text-[var(--text-main)]">
-        <PlatformHomeBar moduleName="Incident & Ambulance" moduleIcon="🚨" accentColor="from-red-500 to-rose-600" />
-        <AppShell>
-          <div className="p-6">{children}</div>
-        </AppShell>
-      </div>
+      {/* AppShell renders the top bar (PlatformHomeBar) and the page scroll area. */}
+      <AppShell>
+        <div className="p-6 text-[var(--text-main)]">{children}</div>
+      </AppShell>
     </ModuleGuard>
   );
 }

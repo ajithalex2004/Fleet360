@@ -2,16 +2,9 @@
 
 import { useState, useEffect } from 'react';
 import { useParams, useRouter } from 'next/navigation';
-import {
-    EnhancedMaintenanceRequest,
-    EnhancedInvoice,
-    EnhancedInvoiceLineItem,
-    PaymentStatus,
-    PartSource,
-    MaintenanceStatus
-} from '@/types/maintenance';
-import { getMaintenanceRequests } from '@/services/mockData';
-import { formatCurrency, calculateTax, addTax } from '@/utils/currency';
+import { EnhancedMaintenanceRequest, EnhancedInvoiceLineItem, PartSource } from '@/types/maintenance';
+import { getMaintenanceRequests } from '@/services/maintenance-api';
+import { formatCurrency, calculateTax } from '@/utils/currency';
 
 export default function InvoiceEntryPage() {
     const router = useRouter();
@@ -162,34 +155,31 @@ export default function InvoiceEntryPage() {
 
         const totals = calculateTotals();
 
-        const invoice: EnhancedInvoice = {
-            id: `inv-${Date.now()}`,
-            invoiceNumber,
-            requestId: request!.id,
-            workOrderNumber: `WO-${request!.id.toUpperCase()}`,
-            garageId: request!.garageId || 'unknown',
-            garageName: 'Selected Garage', // TODO: Get from request
-            invoiceDate,
-            dueDate,
-            lineItems,
-            partsTotal: totals.partsTotal,
-            laborTotal: totals.laborTotal,
-            otherCharges: totals.otherCharges,
-            subtotal: totals.subtotal,
-            taxRate,
-            taxAmount: totals.taxAmount,
-            grandTotal: totals.grandTotal,
-            currency: 'AED',
-            invoiceDocument: '', // TODO: Upload document
-            paidAmount: 0,
-            paymentStatus: PaymentStatus.UNPAID,
-            createdAt: new Date().toISOString(),
-            createdBy: 'operations-user'
-        };
-
-        // TODO: Save to backend
-        alert('Invoice submitted successfully!');
-        router.push(`/maintenance/requests/${request!.id}`);
+        try {
+            const res = await fetch(`/api/maintenance-requests/${request!.id}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    status: 'INVOICE_SUBMITTED',
+                    actualCost: totals.grandTotal,
+                    actualPartsCost: totals.partsTotal,
+                    actualLaborCost: totals.laborTotal,
+                    actualOtherCost: totals.otherCharges,
+                    completionDate: new Date().toISOString(),
+                    historyNote: `Invoice ${invoiceNumber} submitted for AED ${totals.grandTotal.toFixed(2)}`,
+                }),
+            });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                alert(err.error || 'Failed to submit invoice');
+                return;
+            }
+            alert('Invoice submitted successfully!');
+            router.push(`/maintenance/requests/${request!.id}`);
+        } catch (err) {
+            console.error('Failed to submit invoice:', err);
+            alert('Failed to submit invoice');
+        }
     };
 
     if (loading) return <div className="p-8 text-center text-[var(--text-faint)]">Loading...</div>;
@@ -410,7 +400,7 @@ export default function InvoiceEntryPage() {
                                 <label className="block text-sm font-medium text-[var(--text-muted)] mb-2">Item Type</label>
                                 <select
                                     value={itemForm.type}
-                                    onChange={(e) => setItemForm({ ...itemForm, type: e.target.value as any })}
+                                    onChange={(e) => setItemForm({ ...itemForm, type: e.target.value as 'PART' | 'LABOR' | 'OTHER' })}
                                     className="w-full rounded-lg border border-[var(--border-subtle)] px-3 py-2 bg-[var(--bg-surface)] text-[var(--text-main)]"
                                 >
                                     <option value="PART">Part</option>

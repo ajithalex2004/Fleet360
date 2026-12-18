@@ -11,13 +11,16 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { withTenantRls } from '@/lib/rls';
-import { signSession, verifySession } from '@/lib/tenant-session';
+import { signSession } from '@/lib/tenant-session';
+import { bearerToken } from '@/lib/secure-compare';
+import { isSessionRevokedInPostgres, verifySessionDurable } from '@/lib/auth/durable-session-revocation';
 import { residencyClaimForTenant } from '@/lib/db-router';
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 import { getDriverTenantContext } from '@/lib/driver-session';
 import { matchDriverProfileForUser } from '@/lib/drivers/driver-login-user';
-import { recordDrayageDriverLocationPing } from '@/lib/logistics/drayage-domain';
+import { recordDrayageDriverLocationPing, recordDrayageDriverLogin } from '@/lib/logistics/drayage-domain';
 import { emitDrayageEvent } from '@/lib/logistics/drayage-events';
+import { sessionPermissionsFor } from '@/lib/authz/session-permissions';
 
 const VEHICLE_SELECT = {
   id: true,
@@ -44,7 +47,9 @@ type DriverRef = {
   assignedVehicleId?: string | null;
 };
 
-type CallerAuth = { ok: true; tenantId: string; userId: string } | { ok: false; status: number };
+type CallerAuth =
+  | { ok: true; tenantId: string; userId: string; permissions?: string[] | null; sid?: string }
+  | { ok: false; status: number };
 
 /**
  * The caller: a signed driver token (the APK sends it as a Bearer token or
@@ -55,14 +60,50 @@ async function resolveCallerAuth(
   req: NextRequest,
   authz: ReturnType<typeof requireAuthorizedTenant>,
 ): Promise<CallerAuth> {
+  const candidateTokens = [
+    bearerToken(req.headers),
+    req.cookies.get('xl-driver-session')?.value,
+    req.cookies.get('xl-session')?.value,
+  ].filter((t): t is string => Boolean(t));
+  const hasSuppliedToken = candidateTokens.length > 0;
   const driverCtx = await getDriverTenantContext(req);
   if (driverCtx?.userId && driverCtx?.tenantId) {
-    return { ok: true, tenantId: driverCtx.tenantId, userId: driverCtx.userId };
+    let verified: Awaited<ReturnType<typeof verifySessionDurable>> = null;
+    for (const tok of candidateTokens) {
+      verified = await verifySessionDurable(tok).catch(() => null);
+      if (verified) break;
+    }
+    return {
+      ok: true,
+      tenantId: driverCtx.tenantId,
+      userId: driverCtx.userId,
+      permissions: verified?.permissions ?? null,
+      sid: verified?.sid,
+    };
+  }
+  // Never fall back to Edge-injected headers when the caller supplied a token
+  // that failed durable verification (prevents resurrecting a revoked session
+  // after a Redis outage/flush!).
+  if (hasSuppliedToken) {
+    return { ok: false, status: 401 };
   }
   if (!authz.ok || !authz.userId) {
     return { ok: false, status: authz.ok ? 401 : authz.status };
   }
-  return { ok: true, tenantId: authz.tenantId, userId: authz.userId };
+  const sid = req.headers.get('x-session-id')?.trim() || undefined;
+  const rawIat = req.headers.get('x-session-iat');
+  const parsedIat = rawIat ? Number(rawIat) : NaN;
+  const issuedAtMs = Number.isFinite(parsedIat) && parsedIat > 0 ? parsedIat : 0;
+  const rev = await isSessionRevokedInPostgres({
+    sid,
+    userId: authz.userId,
+    tenantId: authz.tenantId,
+    issuedAtMs,
+  });
+  if (rev.revoked) {
+    return { ok: false, status: 401 };
+  }
+  return { ok: true, tenantId: authz.tenantId, userId: authz.userId, sid };
 }
 
 /**
@@ -187,6 +228,12 @@ export async function POST(req: NextRequest) {
       const validOdo =
         odoNum !== null && !Number.isNaN(odoNum) && odoNum > 0 ? odoNum : null;
 
+      // The odometer can only move forward: reject a reading below the vehicle's last recorded value
+      const currentOdo = vehicle.odometerReading != null ? Number(vehicle.odometerReading) : null;
+      if (validOdo !== null && currentOdo !== null && validOdo < currentOdo) {
+        return { kind: 'odometer-too-low' as const, currentOdo };
+      }
+
       const rawLat = body.latitude != null ? Number(body.latitude) : (body.lat != null ? Number(body.lat) : NaN);
       const rawLng = body.longitude != null ? Number(body.longitude) : (body.lng != null ? Number(body.lng) : NaN);
       const isDummyDubai =
@@ -255,14 +302,12 @@ export async function POST(req: NextRequest) {
                 AND (
                   assigned_vehicle_id = $2
                   OR assigned_driver_id = $3
-                  OR LOWER(TRIM(COALESCE(assigned_driver_name, ''))) = LOWER(TRIM($4))
                 )
               ORDER BY updated_at DESC
               LIMIT 1`,
             tenantId,
             vehicle.id,
             driver.id,
-            displayName(driver),
           )
           .catch(() => []);
 
@@ -271,6 +316,15 @@ export async function POST(req: NextRequest) {
           effectiveLng = Number(recentRealRows[0].lng);
         }
       }
+
+      // Immediately ensure an ACTIVE driver shift bound to this vehicle so Telematics & Dispatch show Online
+      await recordDrayageDriverLogin(prisma, {
+        tenantId,
+        driverId: driver.id,
+        driverName: displayName(driver),
+        vehicleId: vehicle.id,
+        vehiclePlate: effectivePlate(vehicle),
+      }).catch(() => {});
 
       if (!Number.isNaN(effectiveLat) && !Number.isNaN(effectiveLng) && (effectiveLat !== 0 || effectiveLng !== 0)) {
         await recordDrayageDriverLocationPing(prisma, {
@@ -317,10 +371,20 @@ export async function POST(req: NextRequest) {
         }
       }
 
+      const driverLinkRows = await prisma
+        .$queryRawUnsafe<Array<{ user_id: string | null }>>(
+          `SELECT user_id FROM drivers WHERE id::text = $1 AND tenant_id = $2 AND deleted_at IS NULL LIMIT 1`,
+          driver.id,
+          tenantId,
+        )
+        .catch(() => []);
+      const driverUserId = driverLinkRows[0]?.user_id?.trim() || null;
+
       return {
         kind: 'ok' as const,
         vehicle,
         driver,
+        driverUserId,
         trimmedDeviceId,
         canActivateMobileTracking,
         validOdo,
@@ -338,6 +402,16 @@ export async function POST(req: NextRequest) {
         { status: 404 },
       );
     }
+    if (outcome.kind === 'odometer-too-low') {
+      return NextResponse.json(
+        {
+          error: `Odometer cannot be less than the last recorded reading: ${outcome.currentOdo.toLocaleString('en-US')} km`,
+          code: 'ODOMETER_BELOW_CURRENT',
+          currentOdometer: outcome.currentOdo,
+        },
+        { status: 400 },
+      );
+    }
     if (outcome.kind === 'no-driver') {
       return NextResponse.json(
         { error: 'Your account is not linked to a driver profile in this organisation.' },
@@ -345,7 +419,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { vehicle, driver, trimmedDeviceId, canActivateMobileTracking, validOdo, hasLiveLoginCoords, rawLat, rawLng } = outcome;
+    const { vehicle, driver, driverUserId, trimmedDeviceId, canActivateMobileTracking, validOdo, hasLiveLoginCoords, rawLat, rawLng } = outcome;
 
     if (hasLiveLoginCoords) {
       emitDrayageEvent(tenantId, {
@@ -357,12 +431,24 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    let driverPermissions: string[] = Array.isArray(authz.permissions) ? [...authz.permissions] : [];
+    try {
+      const resolvedUserId = driverUserId || userId;
+      const freshPermissions = await sessionPermissionsFor(resolvedUserId, tenantId);
+      if (freshPermissions.length > 0) {
+        driverPermissions = freshPermissions;
+      }
+    } catch {
+      // Keep existing caller permissions (or []) when lookup is unavailable.
+    }
+
     const sessionToken = await signSession({
       userId: driver.id,
       tenantId,
       plan: 'DRIVER',
       role: 'DRIVER',
-      permissions: [],
+      permissions: driverPermissions,
+      ...(authz.sid ? { sid: authz.sid } : {}),
       ttlMs: 24 * 60 * 60 * 1000,
       ...(await residencyClaimForTenant(tenantId)),
     });
@@ -510,21 +596,25 @@ export async function GET(req: NextRequest) {
           };
         });
 
-        const assignedOnly = mappedVehicles.filter((v) => v.isAssignedToMe);
+        // Assigned vehicle(s) first so the app pre-selects them, but the driver can still pick another.
+        const orderedVehicles = [
+          ...mappedVehicles.filter((v) => v.isAssignedToMe),
+          ...mappedVehicles.filter((v) => !v.isAssignedToMe),
+        ];
 
         return NextResponse.json({
           hasSession: true,
           userId,
           tenantId,
           driver: resolvedDriverJson,
-          vehicles: assignedOnly.length > 0 ? assignedOnly : mappedVehicles,
+          vehicles: orderedVehicles,
         });
       }
 
       // Only trust xl-driver-vehicle-id cookie if xl-driver-session cookie matches the active caller
       const rawDriverCookie = req.cookies.get('xl-driver-session')?.value;
       const verifiedDriverCookie = rawDriverCookie
-        ? await verifySession(rawDriverCookie).catch(() => null)
+        ? await verifySessionDurable(rawDriverCookie).catch(() => null)
         : null;
       const isDriverCookieForCaller = Boolean(
         verifiedDriverCookie &&

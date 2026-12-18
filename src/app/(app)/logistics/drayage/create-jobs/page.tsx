@@ -1,5 +1,7 @@
 'use client';
 
+import { ContainerNo } from '@/components/logistics/drayage/ContainerNo';
+
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -75,6 +77,7 @@ interface ContainerItem {
   cpipInspection: boolean;
   mercInspection: boolean;
   boxcareInspection: boolean;
+  podRequired: boolean;
 }
 
 interface ExtractionSummary {
@@ -112,6 +115,7 @@ function createEmptyContainerRow(
     cpipInspection: false,
     mercInspection: false,
     boxcareInspection: false,
+    podRequired: false,
   };
 }
 
@@ -614,6 +618,7 @@ export default function DrayageCreateJobsPage() {
           cpipInspection: Boolean(c.cpipInspection),
           mercInspection: Boolean(c.mercInspection),
           boxcareInspection: Boolean(c.boxcareInspection),
+          podRequired: false,
         };
       });
 
@@ -767,6 +772,7 @@ export default function DrayageCreateJobsPage() {
               cpipInspection: Boolean(c.cpipInspection),
               mercInspection: Boolean(c.mercInspection),
               boxcareInspection: Boolean(c.boxcareInspection),
+              podRequired: Boolean(c.podRequired),
             };
           }),
         }),
@@ -1223,7 +1229,7 @@ export default function DrayageCreateJobsPage() {
                     </span>
                     {c.containerNumber ? (
                       <span className="font-mono text-xs px-2 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-blue-400 font-bold tracking-wide">
-                        {c.containerNumber}
+                        <ContainerNo value={c.containerNumber} />
                       </span>
                     ) : null}
                     {containerWarehouse ? (
@@ -1564,6 +1570,28 @@ export default function DrayageCreateJobsPage() {
                         className="rounded border-[var(--border-subtle)] text-blue-600 focus:ring-0 cursor-pointer"
                       />
                       <span className="font-medium text-[var(--text-main)]">Boxcare Seal Audit</span>
+                    </label>
+                  </div>
+                </div>
+
+                {/* ── Tier 4: Proof of Delivery (separate from regulatory inspections) ── */}
+                <div className="pt-2 border-t border-[var(--border-subtle)]">
+                  <div className="text-[10px] uppercase tracking-wider font-semibold text-[var(--text-muted)] mb-2 flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-violet-400" />
+                    <span>Proof of Delivery (L2 Ramp Pickup):</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                    <label
+                      className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-violet-500/40 hover:border-violet-500/70 cursor-pointer transition-colors"
+                      title="The empty must not leave the ramp on L2 until a POD is captured"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={c.podRequired}
+                        onChange={(e) => updateContainer(c.id, { podRequired: e.target.checked })}
+                        className="rounded border-[var(--border-subtle)] text-violet-600 focus:ring-0 cursor-pointer"
+                      />
+                      <span className="font-medium text-[var(--text-main)]">POD Required</span>
                     </label>
                   </div>
                 </div>

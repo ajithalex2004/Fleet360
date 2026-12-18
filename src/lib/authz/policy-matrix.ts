@@ -33,7 +33,7 @@
  */
 import type { ModuleKey } from '@/lib/modules';
 
-export const POLICY_VERSION = '2026-10-13.1';
+export const POLICY_VERSION = '2026-12-14.4';
 
 export type Rule =
   | { kind: 'module'; module: ModuleKey; action?: 'view' | 'create' | 'edit' | 'delete' | 'approve' | 'export' }
@@ -57,6 +57,7 @@ export const AREAS: Readonly<Record<string, AreaRule>> = {
   admin: { kind: 'admin-level' },
   debug: { kind: 'platform' },
   billing: TENANT_ADMIN,
+  onboarding: TENANT_ADMIN,
   'tenant-subscriptions': TENANT_ADMIN,
   'tenant-branches': { read: SELF, write: TENANT_ADMIN },
   tenant: { read: SELF, write: TENANT_ADMIN },
@@ -75,6 +76,7 @@ export const AREAS: Readonly<Record<string, AreaRule>> = {
   notifications: SELF,
   push: SELF,
   'my-approvals': SELF,
+  'platform/metrics': SELF,
   search: SELF,
   chat: SELF,
   operations: SELF,        // assistant chat
@@ -90,6 +92,9 @@ export const AREAS: Readonly<Record<string, AreaRule>> = {
   // ── Own credential (portals, devices, schedulers, webhooks, public) ──
   'driver-app': EXTERNAL,
   'leasing-portal': EXTERNAL,
+  'rac-portal': EXTERNAL,
+  // Customer Portal (FSM / Transport): own session; requireCustomerPortal() guards every route.
+  'customer-portal': EXTERNAL,
   'carrier-portal': EXTERNAL,
   'shipper-portal': EXTERNAL,
   public: EXTERNAL,
@@ -112,8 +117,14 @@ export const AREAS: Readonly<Record<string, AreaRule>> = {
   'integrations/enterprise/webhook': EXTERNAL,
   'bus-ops/gateway': EXTERNAL,
   'assets/ble/ingest': EXTERNAL,
+  'telematics/ingest': EXTERNAL,
+  'finance/peppol/webhook': EXTERNAL,
+  'service-tickets/iot-ingest': EXTERNAL,
+  'service-tickets/email-ingest': EXTERNAL,
+  'service-tickets/track': EXTERNAL,
   'push/run-scheduler': EXTERNAL,
   'documents/intelligence/cron': EXTERNAL,
+  'esign/verify': EXTERNAL,
 
   // ── Modules ───────────────────────────────────────────────────────────
   leasing: m('leasing'),
@@ -122,6 +133,10 @@ export const AREAS: Readonly<Record<string, AreaRule>> = {
   'leasing/documents/upload': { read: m('leasing'), write: SELF },
   esign: m('leasing'),
   rental: m('rental'),
+  'rental/rates/calculate': { read: m('rental'), write: { kind: 'module', module: 'rental', action: 'view' } },
+  'rental/rates/yield': { read: m('rental'), write: { kind: 'module', module: 'rental', action: 'view' } },
+  'rental/bookings/copilot': { read: m('rental'), write: { kind: 'module', module: 'rental', action: 'view' } },
+  'rental/damage-claims/classify': { read: m('rental'), write: { kind: 'module', module: 'rental', action: 'view' } },
   'bus-ops': m('bus-ops'),
   // Leasing and rental branch staff (module LEASING | RENTAL | BOTH). The
   // module is in the query or body, so the handler checks it
@@ -130,10 +145,13 @@ export const AREAS: Readonly<Record<string, AreaRule>> = {
   'route-optimizer': m('bus-ops'),
   'school-bus': m('school-bus'),
   logistics: m('logistics'),
-  // Drayage job execution updates (/api/driver/jobs/[id]/status) — staff
-  // session, not the driver-app device session; part of the drayage /
-  // logistics workflow, so logistics edit is required to change a job.
-  driver: m('logistics'),
+  // Drayage job execution updates (/api/driver/jobs/[id]/status) — called by
+  // the Driver Mobile App with its signed driver session (Bearer token or
+  // xl-driver-session cookie, role DRIVER) and optionally by logistics staff.
+  // Middleware verifies the signed session & tenant; the handler enforces
+  // assigned-driver ownership under RLS for DRIVER callers and requires
+  // logistics:create:* via loadModuleAccess for non-driver staff callers.
+  driver: SELF,
   // A price calculation for the caller's tenant, also asked by shipper-portal
   // tokens (no staff permissions); the Go handler scopes to the tenant.
   'logistics/rates/quote': SELF,
@@ -157,8 +175,15 @@ export const AREAS: Readonly<Record<string, AreaRule>> = {
   reports: m('reports'),
   powerbi: m('reports'),
   'service-tickets': m('service-tickets'),
+  // FSM Service Catalog & SLA master: module users read, tenant admins edit.
+  'service-tickets/catalog': { read: m('service-tickets'), write: TENANT_ADMIN },
   'service-requests': m('service-tickets'),
   customers: m('customer-mgmt'),
+  // Customer Portal onboarding: module users read, tenant admins grant access and invite users.
+  'customers/portal-access': { read: m('customer-mgmt'), write: TENANT_ADMIN },
+  'customers/portal-users': { read: m('customer-mgmt'), write: TENANT_ADMIN },
+  'customers/transport-catalog': { read: m('customer-mgmt'), write: TENANT_ADMIN },
+  'customers/rental-links': { read: m('customer-mgmt'), write: TENANT_ADMIN },
   'customer-hierarchy': m('customer-mgmt'),
   kyc: m('customer-mgmt'),
   'booking-portal': m('booking-portal'),

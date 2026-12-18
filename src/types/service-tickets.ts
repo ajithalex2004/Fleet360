@@ -11,8 +11,8 @@
  * per-type configuration table.
  */
 
-/** All seven ticket types supported by the module. */
-export type TicketType =
+/** The seven built-in (system) ticket types seeded for every tenant. */
+export type SystemTicketType =
   | 'MAINTENANCE'
   | 'RENEWAL'
   | 'CLEANING'
@@ -21,7 +21,18 @@ export type TicketType =
   | 'TOWING'
   | 'COMPLAINT';
 
-export const TICKET_TYPES_ORDER: TicketType[] = [
+/**
+ * A ticket type key. Any `service_types.key` in the tenant's catalogue that is
+ * linked to the SERVICE_TICKETING module is a valid ticket type — the seven
+ * system types plus tenant-defined ones (e.g. the Field Service Management catalogue).
+ * `(string & {})` keeps editor autocompletion for the system keys.
+ */
+export type TicketType = SystemTicketType | (string & {});
+
+/** Shape of a catalogue key: upper-case letters, digits, underscore. */
+export const TICKET_TYPE_KEY_RE = /^[A-Z][A-Z0-9_]{0,63}$/;
+
+export const TICKET_TYPES_ORDER: SystemTicketType[] = [
   'MAINTENANCE',
   'RENEWAL',
   'CLEANING',
@@ -31,8 +42,8 @@ export const TICKET_TYPES_ORDER: TicketType[] = [
   'COMPLAINT',
 ];
 
-/** Canonical departments for the Operations team forwarding workflow. */
-export type TicketDepartment =
+/** The six system departments for the Operations forwarding workflow. */
+export type SystemTicketDepartment =
   | 'OPERATIONS_TRIAGE'
   | 'WORKSHOP_MAINTENANCE'
   | 'RECOVERY_DISPATCH'
@@ -40,18 +51,33 @@ export type TicketDepartment =
   | 'CUSTOMER_SERVICE'
   | 'FACILITIES_CLEANING';
 
-export const TICKET_DEPARTMENTS: Array<{
+/** A department key — a system department or a tenant-defined one
+ *  (stored in `service_departments`). */
+export type TicketDepartment = SystemTicketDepartment | (string & {});
+
+/** Triage is the landing hopper every new ticket starts in. */
+export const TRIAGE_DEPARTMENT: SystemTicketDepartment = 'OPERATIONS_TRIAGE';
+
+export type DepartmentTone = 'slate' | 'amber' | 'rose' | 'emerald' | 'blue' | 'violet' | 'cyan' | 'gold';
+
+export interface TicketDepartmentDef {
   key: TicketDepartment;
   label: string;
   shortLabel: string;
   description: string;
-  tone: 'slate' | 'amber' | 'rose' | 'emerald' | 'blue' | 'violet';
-}> = [
+  tone: DepartmentTone;
+  /** True for the six built-in departments (cannot be deleted). */
+  isSystem?: boolean;
+}
+
+/** Built-in departments. Tenants can rename/hide these and add their own;
+ *  the resolved list comes from src/lib/service-tickets/departments.ts. */
+export const TICKET_DEPARTMENTS: TicketDepartmentDef[] = [
   {
     key: 'OPERATIONS_TRIAGE',
     label: 'Operations Triage',
     shortLabel: 'Triage',
-    description: 'Initial landing hopper for newly ingested field & support tickets',
+    description: 'Initial landing hopper for newly ingested field & support requests',
     tone: 'slate',
   },
   {
@@ -107,7 +133,14 @@ export type TicketStatus =
   | 'Rejected'
   | 'Closed';
 
-export type TicketPriority = 'Low' | 'Medium' | 'High';
+export type TicketPriority = 'Low' | 'Medium' | 'High' | 'Critical';
+
+/** Priorities in ascending order of urgency. */
+export const TICKET_PRIORITIES: TicketPriority[] = ['Low', 'Medium', 'High', 'Critical'];
+
+export function isTicketPriority(v: unknown): v is TicketPriority {
+  return typeof v === 'string' && (TICKET_PRIORITIES as string[]).includes(v);
+}
 
 /** Form field schema for per-type custom fields (1C). Renders dynamically
  *  in the create form and surfaces on the card. */
@@ -148,6 +181,8 @@ export interface TicketHistoryEntry {
   status: string;
   date: string;          // ISO
   actor?: string;
+  /** Display name for `actor` (resolved by the API when actor is a user id). */
+  actorName?: string;
   note?: string;
 }
 
@@ -158,6 +193,9 @@ export interface TicketAttachment {
   fileName: string;
   url: string;
   uploadedAt: string;
+  size?: number;
+  mimeType?: string;
+  uploadedBy?: string | null;
 }
 
 /** Comment — Phase 1B+ ships the comments engine. */
@@ -198,6 +236,25 @@ export interface ServiceTicket {
 
   /** Email or user ID of the assignee. */
   assignedTo?: string;
+  /** Optional linked FSM technician, team/squad, and service territory (Phase 1 PR 1). */
+  primaryTechnicianId?: string | null;
+  assignedTeamId?: string | null;
+  territoryId?: string | null;
+  /** Optional parent Service Order, scheduled dispatch window & FTFR flag (Phase 1 PR 2). */
+  parentTicketId?: string | null;
+  scheduledStartAt?: string | null;
+  scheduledEndAt?: string | null;
+  firstTimeFix?: boolean | null;
+  /** Optional linked AMC / Warranty contract & entitlement resolution snapshot (Phase 1 PR 3). */
+  contractId?: string | null;
+  entitlementResolution?: Record<string, unknown> | null;
+  /** Dynamic SLA clock pause state & 3-milestone timestamps (Phase 1 PR 4). */
+  slaPausedAt?: string | null;
+  slaPauseReason?: string | null;
+  slaTotalPausedMins?: number;
+  acknowledgedAt?: string | null;
+  arrivedOnSiteAt?: string | null;
+  resolvedAt?: string | null;
 
   /** Per-type custom field values (1C). Schema lives in
    *  TicketTypeConfig.formFields; values are keyed by FormFieldDef.key.
@@ -220,12 +277,24 @@ export interface ServiceTicket {
   /** Assigned department after triage forwarding. Defaults to 'OPERATIONS_TRIAGE'. */
   assignedDepartment?: TicketDepartment;
 
-  /** Ingestion source: DRIVER_APP, WHATSAPP, DVIR, WEB, TELEMATICS */
-  source?: 'DRIVER_APP' | 'WHATSAPP' | 'DVIR' | 'WEB' | 'TELEMATICS';
+  /** Ingestion source: DRIVER_APP, WHATSAPP, DVIR, WEB, TELEMATICS, BOOKING_PORTAL */
+  source?: 'DRIVER_APP' | 'WHATSAPP' | 'DVIR' | 'WEB' | 'TELEMATICS' | 'BOOKING_PORTAL';
 
   history?: TicketHistoryEntry[];
   attachments?: TicketAttachment[];
   comments?: TicketComment[];
+
+  /** Display name of the assignee (resolved by the API). */
+  assignedToName?: string | null;
+  // Field Service request (revamped Service Request form)
+  customerId?: string | null;
+  customerSiteId?: string | null;
+  assetId?: string | null;
+  /** CUSTOMER_PORTAL | WHATSAPP | EMAIL | IOT */
+  requestChannel?: string | null;
+  serviceNeededAt?: string | null;
+  /** AMC | WARRANTY | SLA_CONTRACT | CHARGEABLE | GOODWILL */
+  entitlementType?: string | null;
 }
 
 /** Per-tenant access toggle row. */

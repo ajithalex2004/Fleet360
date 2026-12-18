@@ -73,7 +73,7 @@ export function formatMoney(amount: number | string | undefined | null, currency
   return `${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`;
 }
 
-/** Format a date — short form, e.g. "05 May 2026". */
+/** Format a date strictly in Abu Dhabi (Asia/Dubai, UTC+4:00) — e.g. "05 May 2026". */
 export function formatDate(input: Date | string | undefined | null, lang: Lang = 'en'): string {
   if (!input) return '—';
   const d = typeof input === 'string' ? new Date(input) : input;
@@ -82,5 +82,6 @@ export function formatDate(input: Date | string | undefined | null, lang: Lang =
     year: 'numeric',
     month: 'short',
     day: '2-digit',
+    timeZone: 'Asia/Dubai',
   });
 }

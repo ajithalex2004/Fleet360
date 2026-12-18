@@ -25,11 +25,10 @@ export const dynamic = 'force-dynamic';
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { withTenantRls } from '@/lib/rls';
 import { loadPlanFacts, type ExistingTripInput, type ProposedTripInput } from '@/lib/planning/facts';
 import { evaluatePlan } from '@/lib/planning/evaluate-plan';
 
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 const ROLES = new Set(['source', 'merged', 'standalone']);
 
 export async function POST(req: NextRequest) {

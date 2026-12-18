@@ -9,6 +9,7 @@
  */
 
 import { prisma } from '@/lib/prisma';
+import type { TxClient } from '@/lib/rls';
 
 /**
  * Compute the next per-(tenant, type, year) sequence and return the
@@ -21,11 +22,13 @@ export async function nextReadableId(
   tenantId: string,
   ticketType: string,
   prefix: string,
+  tx?: TxClient,
 ): Promise<string> {
   const year = new Date().getFullYear();
   const likePattern = `ST${year}-${prefix}-%`;
+  const db = tx ?? prisma;
 
-  const rows = await prisma.$queryRawUnsafe<{ max_seq: string | null }[]>(
+  const rows = await db.$queryRawUnsafe<{ max_seq: string | null }[]>(
     `SELECT MAX(
        CAST(SUBSTRING(readable_id FROM 'ST\\d{4}-[A-Z]{3}-(\\d+)$') AS INTEGER)
      )::text AS max_seq

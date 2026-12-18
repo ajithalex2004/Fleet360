@@ -63,7 +63,7 @@ export function FormFieldsTab({ typeId, scopeId, scopeLookup }: RuleTabProps) {
   };
 
   const removeField = (i: number) => {
-    if (!window.confirm(`Remove field "${rules.fields[i].label}"? Existing tickets keep their stored values.`)) return;
+    if (!window.confirm(`Remove field "${rules.fields[i].label}"? Existing requests keep their stored values.`)) return;
     patch({ fields: rules.fields.filter((_, idx) => idx !== i) });
     setOpenIdx(null);
   };
@@ -80,7 +80,7 @@ export function FormFieldsTab({ typeId, scopeId, scopeLookup }: RuleTabProps) {
   return (
     <div className="space-y-5 max-w-3xl">
       <Section title="Request form schema"
-        hint="The fields shown when a user creates a ticket of this service. Field keys are stable identifiers — change them with care.">
+        hint="The fields shown when a user creates a request of this service. Field keys are stable identifiers — change them with care.">
         <div className="space-y-2">
           {rules.fields.length === 0 && (
             <div className="text-[12px] text-slate-500 bg-slate-800/40 border border-white/5 rounded-lg px-4 py-6 text-center">
@@ -205,13 +205,13 @@ function FieldCard({
             <Toggle label="Required" hint="Block submission when empty"
               checked={!!field.required}
               onChange={v => onChange({ required: v })} />
-            <Toggle label="Show on card preview" hint="Surface this field on the ticket card list"
+            <Toggle label="Show on card preview" hint="Surface this field on the request card list"
               checked={isPreview}
               onChange={v => onChange({ preview: v, display: v ? (field.display ?? 'text') : undefined })} />
           </div>
 
           {isPreview && (
-            <Field label="Card display" hint="How the value appears on the ticket card">
+            <Field label="Card display" hint="How the value appears on the request card">
               <div className="flex gap-1.5">
                 {DISPLAY_OPTIONS.map(d => (
                   <button key={d} type="button" onClick={() => onChange({ display: d })}

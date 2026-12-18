@@ -20,7 +20,8 @@ import {
   CheckCircle2,
   Clock,
   FileText,
-  LogOut,
+  Fingerprint,
+  Lock,
   MapPin,
   MessageSquare,
   Navigation,
@@ -30,6 +31,30 @@ import {
   X,
 } from 'lucide-react';
 import { getApiEndpoint } from '@/lib/api-endpoint';
+import { MobileSettingsMenu } from '@/components/mobile/MobileSettingsMenu';
+import { useMobileI18n } from '@/contexts/MobileLanguageContext';
+import { translateDriverText } from '@/lib/i18n/driver-app-i18n';
+import {
+  formatStatusLockRemaining,
+  useDriverStatusActionLock,
+} from '@/lib/driver-status-action-lock';
+import {
+  resetAutoPushSessionCache,
+  startAutoEnableMobilePush,
+} from '@/lib/push/auto-enable';
+import {
+  COMPLETED_JOB_LOCK_MESSAGE,
+  isDriverJobLockedForRole,
+} from '@/lib/auth/completed-job-lock';
+import {
+  getDrayageDriverStatus,
+  type DrayageDriverStatusTone,
+} from '@/lib/logistics/drayage-driver-status';
+import {
+  formatAbuDhabiDateTime,
+  formatAbuDhabiTime,
+  parseAbuDhabiDateTimeToIso,
+} from '@/lib/time/abu-dhabi';
 
 function computeHaversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const R = 6371;
@@ -183,6 +208,27 @@ interface DrayageAssignment {
   pcsSlotStart?: string | null;
   pcsSlotEnd?: string | null;
   tokenTimeSlot?: string | null;
+  customsInspection?: boolean;
+  municipalityInspection?: boolean;
+  cpipInspection?: boolean;
+  mercInspection?: boolean;
+  boxcareInspection?: boolean;
+  inspectionStatus?: string | null;
+  requiresInspection?: boolean;
+  podRequired?: boolean;
+  podStatus?: 'NOT_REQUIRED' | 'PENDING' | 'CAPTURED' | string;
+  /** Remain Coupled: the truck stays coupled to the container at the customer. */
+  remainCoupled?: boolean | null;
+  /** Remain Coupled phase 2: the L1 planned for this truck after Return to Port. */
+  plannedNextJob?: {
+    jobId: string;
+    jobCode: string;
+    containerNumber: string;
+    terminalName: string;
+    warehouseName: string;
+    slotStart?: string | null;
+    slotEnd?: string | null;
+  } | null;
   assignedDriverId?: string | null;
   assignedDriverName?: string | null;
   assignedVehiclePlate: string | null;
@@ -214,15 +260,8 @@ function formatDriverTokenTimeSlot(job: DrayageAssignment | null | undefined): s
       const eDt = job.pcsSlotEnd
         ? new Date(job.pcsSlotEnd)
         : new Date(sDt.getTime() + 2 * 60 * 60 * 1000);
-      const fmtHour = (d: Date) => {
-        const uaeH = (d.getUTCHours() + 4) % 24;
-        const mins = d.getUTCMinutes();
-        const ampm = uaeH >= 12 ? 'PM' : 'AM';
-        const h12 = uaeH % 12 === 0 ? 12 : uaeH % 12;
-        return `${String(h12).padStart(2, '0')}:${String(mins).padStart(2, '0')} ${ampm}`;
-      };
       if (!Number.isNaN(eDt.getTime())) {
-        return `${fmtHour(sDt)} – ${fmtHour(eDt)}`;
+        return `${formatAbuDhabiTime(sDt, { hour12: true, includeLabel: false })} – ${formatAbuDhabiTime(eDt, { hour12: true })}`;
       }
     }
   }
@@ -246,6 +285,84 @@ interface NextStepMeta {
   color: string;
   isDualChoice?: boolean;
   isReassign?: boolean;
+  canManualInspectOverride?: boolean;
+  /** A second button next to the main one (e.g. Trailer Detached | Remain Coupled). */
+  secondary?: { nextStatus: string; label: string; color: string };
+}
+
+// ── Remain Coupled (live unload / load with the truck still coupled) ──────────
+const COUPLED_PLACEMENT_STATUSES = new Set([
+  'PLACED_AT_RAMP',
+  'PLACED_AT_YARD',
+  'REASSIGN_PLACED_AT_RAMP',
+  'REASSIGN_PLACED_AT_YARD',
+]);
+const COUPLED_MOVEMENT_STATUSES = new Set(['UNLOAD_LOAD_COMPLETE', 'SHUNTING_TO_YARD', 'SHUNTING_TO_RAMP']);
+
+/** Same rule as the server: coupled flag at a placement, or one of the coupled-only steps. */
+function isDriverJobCoupled(
+  job: Pick<DrayageAssignment, 'status' | 'remainCoupled' | 'trailerDetached'> | null | undefined,
+): boolean {
+  if (!job) return false;
+  const s = (job.status || '').toUpperCase();
+  if (COUPLED_MOVEMENT_STATUSES.has(s)) return true;
+  return Boolean(job.remainCoupled) && !job.trailerDetached && COUPLED_PLACEMENT_STATUSES.has(s);
+}
+
+const REMAIN_COUPLED_SECONDARY = { nextStatus: 'REMAIN_COUPLED', label: 'Remain Coupled', color: '#475569' };
+
+function unloadLoadCompleteStep(job: DrayageAssignment): NextStepMeta {
+  const isExport = job.shipmentType === 'EXPORT';
+  return {
+    nextStatus: 'UNLOAD_LOAD_COMPLETE',
+    label: isExport ? 'Loading Complete' : 'Unloading Complete',
+    description: isExport
+      ? 'Tap when the customer has finished loading the container'
+      : 'Tap when the customer has finished unloading the container',
+    color: '#0f766e',
+  };
+}
+
+function returnToPortStep(job: DrayageAssignment): NextStepMeta {
+  const isExport = job.shipmentType === 'EXPORT';
+  return {
+    nextStatus: 'RETURN_TO_PORT',
+    label: isExport ? 'Return FCL to Port' : 'Return Empty to Port',
+    description: 'The job continues as the L2 on this truck. Wait here until dispatch books the port token',
+    color: '#2563eb',
+  };
+}
+
+function getDriverJobInspectionBadges(job: DrayageAssignment | null | undefined): string[] {
+  if (!job) return [];
+  const badges: string[] = [];
+  if (job.customsInspection) badges.push('Dubai Customs');
+  if (job.municipalityInspection) badges.push('Dubai Municipality');
+  if (job.cpipInspection) badges.push('CPIP');
+  if (job.mercInspection) badges.push('Merc');
+  if (job.boxcareInspection) badges.push('Boxcare');
+  return badges;
+}
+
+function doesDriverJobRequireInspection(job: DrayageAssignment | null | undefined): boolean {
+  if (!job) return false;
+  if (typeof job.requiresInspection === 'boolean') {
+    return job.requiresInspection;
+  }
+  const hasAnyFlag = Boolean(
+    job.customsInspection ||
+      job.municipalityInspection ||
+      job.cpipInspection ||
+      job.mercInspection ||
+      job.boxcareInspection,
+  );
+  const inspUpper = String(job.inspectionStatus || '').toUpperCase();
+  return hasAnyFlag || ['HOLD_PENDING', 'INSPECTION_BOOKED', 'REJECTED'].includes(inspUpper);
+}
+
+/** Optional L2 POD stage: only containers flagged "POD Required" stop at the ramp for a POD. */
+function doesDriverJobRequirePod(job: DrayageAssignment | null | undefined): boolean {
+  return Boolean(job?.podRequired);
 }
 
 // Terminal statuses where the driver's leg is finished and the job moves to History
@@ -275,15 +392,60 @@ const HISTORY_STATUSES = new Set([
  */
 function getNextStep(job: DrayageAssignment): NextStepMeta | null {
   const status = (job.status || 'ASSIGNED').toUpperCase();
+  // Awaiting Token: nothing to tap. The job moves on by itself when dispatch books the port token.
+  if (status === 'AWAITING_TOKEN') return null;
   const isL2 = job.jobPhase === 'L2' || (job.jobCode && job.jobCode.includes('-L2'));
   const isReassign =
     status === 'RE-ASSIGNED' ||
     status === 'TRAILER_ATTACHED' ||
     status === 'REASSIGN_PLACED_AT_RAMP' ||
     status === 'REASSIGN_PLACED_AT_YARD';
+  const coupled = isDriverJobCoupled(job);
 
   if (HISTORY_STATUSES.has(status)) {
     return null;
+  }
+
+  // 0. Remain Coupled steps (same driver and truck, no reassign)
+  if (!isL2) {
+    if (status === 'UNLOAD_LOAD_COMPLETE') {
+      return {
+        ...returnToPortStep(job),
+        secondary: { nextStatus: 'SHUNTING_TO_YARD', label: 'Move to Yard', color: '#d97706' },
+      };
+    }
+    if (status === 'SHUNTING_TO_YARD') {
+      return {
+        nextStatus: 'REASSIGN_PLACED_AT_YARD',
+        label: 'Placed @ Yard',
+        description: 'Confirm the container is placed at the Yard',
+        color: '#f59e0b',
+        isReassign: true,
+      };
+    }
+    if (status === 'SHUNTING_TO_RAMP') {
+      return {
+        nextStatus: 'REASSIGN_PLACED_AT_RAMP',
+        label: 'Placed @ Ramp',
+        description: 'Confirm the container is placed at the Ramp',
+        color: '#10b981',
+        isReassign: true,
+      };
+    }
+    if (coupled && (status === 'PLACED_AT_RAMP' || status === 'REASSIGN_PLACED_AT_RAMP')) {
+      return unloadLoadCompleteStep(job);
+    }
+    if (coupled && status === 'PLACED_AT_YARD') {
+      return {
+        nextStatus: 'SHUNTING_TO_RAMP',
+        label: 'Move to Ramp',
+        description: 'Move the coupled container from the Yard to the Ramp yourself',
+        color: '#10b981',
+      };
+    }
+    if (coupled && status === 'REASSIGN_PLACED_AT_YARD') {
+      return returnToPortStep(job);
+    }
   }
 
   // 1. Reassignment Workflow (Yard <-> Ramp / Reassigned Trailer)
@@ -335,14 +497,19 @@ function getNextStep(job: DrayageAssignment): NextStepMeta | null {
           description: 'Confirm trailer is uncoupled at the ramp to finish your job',
           color: '#7c3aed',
           isReassign: true,
+          secondary: REMAIN_COUPLED_SECONDARY,
         };
       case 'REASSIGN_PLACED_AT_YARD':
+        // Second yard placement (shunted back from the Ramp): the driver must confirm the
+        // trailer is uncoupled before the container counts as Ready for Pickup. The server
+        // resolves REASSIGN_TRAILER_DETACHED here to READY_FOR_PICKUP and activates the L2.
         return {
-          nextStatus: 'READY_FOR_PICKUP',
-          label: 'Ready for Pickup',
-          description: 'Confirm container is positioned in yard and ready for pickup',
-          color: '#10b981',
+          nextStatus: 'REASSIGN_TRAILER_DETACHED',
+          label: 'Trailer Detached',
+          description: 'Confirm trailer is uncoupled at the yard so the container is ready for pickup',
+          color: '#7c3aed',
           isReassign: true,
+          secondary: REMAIN_COUPLED_SECONDARY,
         };
       default:
         return null;
@@ -361,10 +528,27 @@ function getNextStep(job: DrayageAssignment): NextStepMeta | null {
           color: '#2563eb',
         };
       case 'CONTAINER_PICKED':
+        if (doesDriverJobRequirePod(job)) {
+          return {
+            nextStatus: 'AWAITING_POD',
+            label: 'Awaiting POD',
+            description: 'POD required for this container — collect the signed POD at the ramp before departing',
+            color: '#7c3aed',
+          };
+        }
         return {
           nextStatus: 'EN_ROUTE_TERMINAL',
           label: 'En Route to Terminal',
           description: 'Start transit back to the port terminal',
+          color: '#0891b2',
+        };
+      case 'AWAITING_POD':
+        return {
+          nextStatus: 'EN_ROUTE_TERMINAL',
+          label: 'En Route to Terminal',
+          description: doesDriverJobRequirePod(job)
+            ? 'Capture the signed POD (sign-on-glass or upload), then start transit to the port terminal'
+            : 'Start transit back to the port terminal',
           color: '#0891b2',
         };
       case 'EN_ROUTE_TERMINAL':
@@ -378,11 +562,24 @@ function getNextStep(job: DrayageAssignment): NextStepMeta | null {
         };
       case 'ARRIVED_AT_PORT':
       case 'AT_PORT':
+        if (doesDriverJobRequireInspection(job)) {
+          const agencies = getDriverJobInspectionBadges(job);
+          return {
+            nextStatus: 'UNDER_INSPECTION',
+            label: 'Under Inspection',
+            description:
+              agencies.length > 0
+                ? `Regulatory inspection required (${agencies.join(', ')}) — proceed to gate inspection`
+                : 'Container is undergoing port gate inspection',
+            color: '#7c3aed',
+          };
+        }
         return {
-          nextStatus: 'UNDER_INSPECTION',
-          label: 'Under Inspection',
-          description: 'Container is undergoing port gate inspection',
-          color: '#7c3aed',
+          nextStatus: 'CONTAINER_DROPPED',
+          label: 'Container Dropped',
+          description: 'No regulatory inspection flags — confirm empty container is dropped off at port terminal',
+          color: '#10b981',
+          canManualInspectOverride: true,
         };
       case 'UNDER_INSPECTION':
         return {
@@ -408,18 +605,38 @@ function getNextStep(job: DrayageAssignment): NextStepMeta | null {
       };
     case 'ACCEPTED':
       return {
+        nextStatus: 'AWAITING_CONTAINER',
+        label: 'Reached @ Terminal - Awaiting Container',
+        description: 'Reached at Port Terminal and waiting for the Container',
+        color: '#0e7490',
+      };
+    case 'AWAITING_CONTAINER':
+      return {
         nextStatus: 'CONTAINER_PICKED',
         label: 'Container Picked',
-        description: 'Confirm container has been picked up at the port terminal',
+        description: 'Container has been picked up at the port terminal',
         color: '#0891b2',
       };
     case 'CONTAINER_PICKED':
     case 'AT_PORT':
+      if (doesDriverJobRequireInspection(job)) {
+        const agencies = getDriverJobInspectionBadges(job);
+        return {
+          nextStatus: 'UNDER_INSPECTION',
+          label: 'Awaiting Inspection',
+          description:
+            agencies.length > 0
+              ? `Regulatory inspection required (${agencies.join(', ')}) — proceed to inspection bay (attach photos if required)`
+              : 'Container is under customs/port inspection (attach photos if required)',
+          color: '#7c3aed',
+        };
+      }
       return {
-        nextStatus: 'UNDER_INSPECTION',
-        label: 'Under Inspection',
-        description: 'Container is under customs/port inspection (attach photos if required)',
-        color: '#7c3aed',
+        nextStatus: 'EN_ROUTE_WAREHOUSE',
+        label: 'En Route to WareHouse',
+        description: 'No regulatory inspection flags — depart port directly en route to customer warehouse',
+        color: '#f59e0b',
+        canManualInspectOverride: true,
       };
     case 'UNDER_INSPECTION':
       return {
@@ -445,57 +662,37 @@ function getNextStep(job: DrayageAssignment): NextStepMeta | null {
         label: 'Trailer Detached',
         description: 'Confirm trailer is detached to complete this job',
         color: '#10b981',
+        secondary: REMAIN_COUPLED_SECONDARY,
       };
     default:
       return null;
   }
 }
 
-function getStatusBadgeStyle(status: string): { bg: string; text: string; label: string } {
-  const s = (status || 'ASSIGNED').toUpperCase();
-  switch (s) {
-    case 'ASSIGNED':
-      return { bg: 'bg-amber-100 border-amber-300', text: 'text-amber-800', label: 'ASSIGNED' };
-    case 'RE-ASSIGNED':
-      return { bg: 'bg-orange-100 border-orange-300', text: 'text-orange-800', label: 'RE-ASSIGNED' };
-    case 'ACCEPTED':
-      return { bg: 'bg-blue-100 border-blue-300', text: 'text-blue-800', label: 'ACCEPTED' };
-    case 'CONTAINER_PICKED':
-    case 'TRAILER_ATTACHED':
-      return { bg: 'bg-cyan-100 border-cyan-300', text: 'text-cyan-800', label: s.replace(/_/g, ' ') };
-    case 'UNDER_INSPECTION':
-      return { bg: 'bg-purple-100 border-purple-300', text: 'text-purple-800', label: 'UNDER INSPECTION' };
-    case 'EN_ROUTE_WAREHOUSE':
-    case 'EN_ROUTE_TERMINAL':
-    case 'IN_TRANSIT':
-      return { bg: 'bg-indigo-100 border-indigo-300', text: 'text-indigo-800', label: s.replace(/_/g, ' ') };
-    case 'PLACED_AT_RAMP':
-    case 'REASSIGN_PLACED_AT_RAMP':
-      return { bg: 'bg-emerald-100 border-emerald-300', text: 'text-emerald-800', label: 'PLACED @ RAMP' };
-    case 'PLACED_AT_YARD':
-    case 'REASSIGN_PLACED_AT_YARD':
-      return { bg: 'bg-amber-100 border-amber-300', text: 'text-amber-800', label: 'PLACED @ YARD' };
-    case 'TRAILER_DETACHED':
-    case 'CONTAINER_DETACHED':
-    case 'REASSIGN_TRAILER_DETACHED':
-    case 'READY_FOR_PICKUP':
-    case 'CONTAINER_DROPPED':
-    case 'COMPLETED':
-    case 'EMPTY_DEPOSITED':
-    case 'FCL_REASSIGN':
-    case 'MT_REASSIGN':
-    case 'MT_REASSIGN TO YARD':
-    case 'FCL_REASSIGN TO YARD':
-    case 'FCL_REASSIGN TO RAMP':
-    case 'MT_REASSIGN TO RAMP':
-    case 'MT_REASSIGN_TO_YARD':
-    case 'FCL_REASSIGN_TO_YARD':
-    case 'FCL_REASSIGN_TO_RAMP':
-    case 'MT_REASSIGN_TO_RAMP':
-      return { bg: 'bg-emerald-100 border-emerald-300', text: 'text-emerald-800', label: 'COMPLETED' };
-    default:
-      return { bg: 'bg-slate-100 border-slate-300', text: 'text-slate-700', label: s.replace(/_/g, ' ') };
-  }
+type DriverBadgeJob = Pick<
+  DrayageAssignment,
+  'status' | 'jobPhase' | 'jobCode' | 'shipmentType' | 'placementLocation' | 'remainCoupled' | 'trailerDetached'
+>;
+
+/** Light badge colours for each tone of the shared driver status line. */
+const DRIVER_STATUS_TONE_CLASSES: Record<DrayageDriverStatusTone, { bg: string; text: string }> = {
+  amber: { bg: 'bg-amber-100 border-amber-300', text: 'text-amber-800' },
+  orange: { bg: 'bg-orange-100 border-orange-300', text: 'text-orange-800' },
+  blue: { bg: 'bg-blue-100 border-blue-300', text: 'text-blue-800' },
+  sky: { bg: 'bg-sky-100 border-sky-300', text: 'text-sky-800' },
+  cyan: { bg: 'bg-cyan-100 border-cyan-300', text: 'text-cyan-800' },
+  purple: { bg: 'bg-purple-100 border-purple-300', text: 'text-purple-800' },
+  violet: { bg: 'bg-violet-100 border-violet-300', text: 'text-violet-800' },
+  indigo: { bg: 'bg-indigo-100 border-indigo-300', text: 'text-indigo-800' },
+  emerald: { bg: 'bg-emerald-100 border-emerald-300', text: 'text-emerald-800' },
+  teal: { bg: 'bg-teal-100 border-teal-400', text: 'text-teal-900' },
+  slate: { bg: 'bg-slate-100 border-slate-300', text: 'text-slate-700' },
+};
+
+/** Status shown to the driver (shared with the dispatcher's Job Assignment page). */
+function getStatusBadgeStyle(job: DriverBadgeJob): { bg: string; text: string; label: string } {
+  const { tone, label } = getDrayageDriverStatus(job);
+  return { ...DRIVER_STATUS_TONE_CLASSES[tone], label };
 }
 
 function getPickupAndDropoff(job: DrayageAssignment) {
@@ -508,11 +705,14 @@ function getPickupAndDropoff(job: DrayageAssignment) {
     'REASSIGN_PLACED_AT_YARD',
     'REASSIGN_TRAILER_DETACHED',
     'READY_FOR_PICKUP',
+    'SHUNTING_TO_YARD',
+    'SHUNTING_TO_RAMP',
   ].includes(statusUpper);
 
   if (isReassign) {
     const originLoc = (job.placementLocation || '').toUpperCase();
     const isRampToYard =
+      statusUpper === 'SHUNTING_TO_YARD' ||
       statusUpper === 'REASSIGN_PLACED_AT_YARD' ||
       statusUpper === 'READY_FOR_PICKUP' ||
       ((statusUpper === 'RE-ASSIGNED' || statusUpper === 'TRAILER_ATTACHED') && originLoc === 'RAMP');
@@ -613,7 +813,7 @@ function buildSignatureSvgDataUri(args: {
     })
     .join('\n    ');
 
-  const timestampStr = `${new Date().toLocaleString('en-US', { timeZone: 'Asia/Dubai' })} GST`;
+  const timestampStr = formatAbuDhabiDateTime(new Date(), { hour12: true });
   const headerTitle = `Fleet360 — Digital ePOD Signature (${escapeXml(args.statusLabel || 'FCL_DELIVERED')})`;
   const subMeta = `Job: ${escapeXml(args.jobNumber || 'N/A')}${args.containerNumber ? ` | Container: ${escapeXml(args.containerNumber)}` : ''}`;
   const signerLine = `Received By: ${escapeXml(args.receiverName)}${args.receiverRole ? ` (${escapeXml(args.receiverRole)})` : ''}`;
@@ -649,6 +849,11 @@ export default function DriverTodayPage() {
   const [viewMode, setViewMode] = useState<'active' | 'history'>('active');
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // 1-minute cool-down after every status update (guards against accidental double taps)
+  const statusLock = useDriverStatusActionLock();
+  // Jobs screens follow the language chosen in the driver app's language bar
+  const { language } = useMobileI18n();
+  const tr = useCallback((text: string) => translateDriverText(text, language), [language]);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Ramp ETC selection modal state (Quick Presets + Custom Date & Time picker)
@@ -676,6 +881,8 @@ export default function DriverTodayPage() {
     targetStatus: string;
     label: string;
     requireEtcModal?: boolean;
+    /** POD-flagged L2 departure: the POD cannot be skipped. */
+    podMandatory?: boolean;
   } | null>(null);
   const [sigReceiverName, setSigReceiverName] = useState('');
   const [sigReceiverRole, setSigReceiverRole] = useState('');
@@ -711,6 +918,7 @@ export default function DriverTodayPage() {
         targetStatus: string;
         label: string;
         requireEtcModal?: boolean;
+        podMandatory?: boolean;
       } | null = null,
     ) => {
       isDrawingSigRef.current = false;
@@ -750,10 +958,13 @@ export default function DriverTodayPage() {
   const [chatInput, setChatInput] = useState('');
   const [sendingChat, setSendingChat] = useState(false);
   const [broadcastMessages, setBroadcastMessages] = useState<DrayageChatMessage[]>([]);
+  // Company setting: may drivers reject a newly assigned job? (off by default; Reject shows disabled)
+  const [driverJobRejectEnabled, setDriverJobRejectEnabled] = useState(false);
   const [dismissedBroadcastIds, setDismissedBroadcastIds] = useState<string[]>([]);
   const [showNotificationsPanel, setShowNotificationsPanel] = useState(false);
   const seenMsgIdsRef = useRef<Set<string>>(new Set());
   const seenJobKeysRef = useRef<Set<string>>(new Set());
+  const prevJobStatusMapRef = useRef<Map<string, string>>(new Map());
   const initialLoadDoneRef = useRef(false);
   const initialJobLoadDoneRef = useRef(false);
   const driverCoordsRef = useRef<{
@@ -984,7 +1195,7 @@ export default function DriverTodayPage() {
       let fallbackLat = tLat;
       let fallbackLng = tLng;
       if (isL2Job) {
-        if (['ACCEPTED', 'CONTAINER_PICKED', 'TRAILER_ATTACHED'].includes(st)) {
+        if (['ACCEPTED', 'CONTAINER_PICKED', 'TRAILER_ATTACHED', 'AWAITING_POD'].includes(st)) {
           fallbackLat = wLat;
           fallbackLng = wLng;
         } else if (['EN_ROUTE_TERMINAL', 'IN_TRANSIT'].includes(st)) {
@@ -998,6 +1209,7 @@ export default function DriverTodayPage() {
         if (
           [
             'ACCEPTED',
+            'AWAITING_CONTAINER',
             'ARRIVED_AT_PORT',
             'AT_PORT',
             'CONTAINER_PICKED',
@@ -1270,7 +1482,7 @@ export default function DriverTodayPage() {
           messageId: msgId,
         }),
       }).catch(() => {});
-      showToast('Broadcast message acknowledged ✓');
+      showToast(tr("Broadcast message acknowledged ✓"));
     },
     [getAuthHeaders, showToast],
   );
@@ -1335,6 +1547,7 @@ export default function DriverTodayPage() {
             : [];
           setJobs(fetched);
           setBroadcastMessages(fetchedBroadcasts);
+          setDriverJobRejectEnabled(Boolean(data.driverJobRejectEnabled));
 
           // 1. Detect newly assigned or reassigned jobs and trigger immediate mobile OS notification
           const androidBridge =
@@ -1412,6 +1625,20 @@ export default function DriverTodayPage() {
               if (ASSIGNMENT_STATUSES.has(st)) {
                 newlyAssignedJobs.push(j);
               }
+            }
+          }
+
+          // Detect status updates synced remotely by the Operations team
+          for (const j of fetched) {
+            const st = (j.status || 'ASSIGNED').toUpperCase();
+            if (initialJobLoadDoneRef.current && prevJobStatusMapRef.current.has(j.id)) {
+              const prevSt = prevJobStatusMapRef.current.get(j.id)!;
+              if (prevSt !== st) {
+                prevJobStatusMapRef.current.set(j.id, st);
+                showToast(tr(`⚡ Status synced by Operations: ${j.jobCode} → ${st.replace(/_/g, ' ')}`));
+              }
+            } else {
+              prevJobStatusMapRef.current.set(j.id, st);
             }
           }
 
@@ -1527,12 +1754,28 @@ export default function DriverTodayPage() {
         void fetchDriverJobs(true);
       }
     };
+    let es: EventSource | null = null;
     if (typeof window !== 'undefined') {
       window.addEventListener('focus', onVisibleOrFocus);
       document.addEventListener('visibilitychange', onVisibleOrFocus);
+      if ('EventSource' in window) {
+        try {
+          es = new EventSource(getApiEndpoint('/api/logistics/drayage/stream'), {
+            withCredentials: true,
+          });
+          es.addEventListener('drayage_event', () => {
+            void fetchDriverJobs(true);
+          });
+        } catch {}
+      }
     }
     return () => {
       clearInterval(interval);
+      if (es) {
+        try {
+          es.close();
+        } catch {}
+      }
       if (typeof window !== 'undefined') {
         window.removeEventListener('focus', onVisibleOrFocus);
         document.removeEventListener('visibilitychange', onVisibleOrFocus);
@@ -1790,11 +2033,18 @@ export default function DriverTodayPage() {
     newStatus: string,
     etcIsoString: string | null = null,
     overrideSig: EpodSignatureInfo | null = null,
+    reasonNote: string | null = null,
   ) => {
     if (isJobInactiveWaitingForL2(job)) {
-      showToast('Please complete your active L2 job first to activate this L1 job.');
+      showToast(tr("Please complete your active L2 job first to activate this L1 job."));
       return;
     }
+    const lockLeftMs = statusLock.remainingMs(job.id);
+    if (lockLeftMs > 0) {
+      showToast(tr(`Please wait ${formatStatusLockRemaining(lockLeftMs)} before the next status update.`));
+      return;
+    }
+    statusLock.startLock(job.id);
     setSubmitting(true);
     try {
       const upperTarget = newStatus.toUpperCase();
@@ -1804,11 +2054,19 @@ export default function DriverTodayPage() {
       )
         ? 'COMPLETED'
         : newStatus;
-      const placementLocation = newStatus.includes('RAMP')
+      // Remain Coupled keeps the status (flag only); Return to Port turns the job into its L2;
+      // a coupled shunt keeps its origin placement until the driver confirms the new one.
+      const isRemainCoupled = upperTarget === 'REMAIN_COUPLED';
+      const isReturnToPort = upperTarget === 'RETURN_TO_PORT';
+      const isCoupledShunt = upperTarget === 'SHUNTING_TO_YARD' || upperTarget === 'SHUNTING_TO_RAMP';
+      const placementLocation = isCoupledShunt || isRemainCoupled || isReturnToPort
+        ? undefined
+        : newStatus.includes('RAMP')
         ? 'RAMP'
         : newStatus.includes('YARD')
         ? 'YARD'
         : undefined;
+      const optimisticStatus = isRemainCoupled || isReturnToPort ? job.status : effectiveTargetStatus;
 
       const activeSig = overrideSig;
       const receiverLabel = activeSig
@@ -1822,12 +2080,14 @@ export default function DriverTodayPage() {
       } = await captureLiveDriverLocation(job, upperTarget);
 
       // Optimistic local state update so UI responds immediately
+      prevJobStatusMapRef.current.set(job.id, String(optimisticStatus || '').toUpperCase());
       setJobs((prev) =>
         prev.map((j) =>
           j.id === job.id
             ? {
                 ...j,
-                status: effectiveTargetStatus,
+                status: optimisticStatus,
+                remainCoupled: isRemainCoupled ? true : j.remainCoupled,
                 placementLocation: placementLocation || j.placementLocation,
                 trailerDetached: isFinishingDriverLeg ? true : newStatus === 'TRAILER_ATTACHED' ? false : j.trailerDetached,
                 etcTime: etcIsoString || j.etcTime,
@@ -1852,6 +2112,7 @@ export default function DriverTodayPage() {
             ? false
             : undefined,
           etc: etcIsoString,
+          notes: reasonNote || undefined,
           driverName,
           receiverName: receiverLabel,
           signatureDataUri: activeSig?.signatureDataUri || undefined,
@@ -1862,47 +2123,128 @@ export default function DriverTodayPage() {
       });
 
       if (!res.ok) {
+        // The update didn't go through, so let the driver retry straight away
+        statusLock.clearLock(job.id);
         const errData = await res.json().catch(() => ({}));
-        showToast(errData?.error || 'Could not update status on server — retrying sync.');
+        showToast(errData?.error || tr("Could not update status on server — retrying sync."));
       } else {
-        if (isFinishingDriverLeg) {
-          showToast(`Job ${job.jobCode} COMPLETED & moved to History!`);
+        const okData = await res.json().catch(() => ({}));
+        if (isReturnToPort) {
+          // The same truck now carries this container as the L2: open it straight away
+          showToast(
+            okData?.nextL1JobCode
+              ? tr('Job continues as the L2; your planned next job starts after the drop')
+              : okData?.plannedNextReleasedReason
+              ? tr('Job continues as the L2. Your planned next job could not start; dispatch will assign your next job.')
+              : tr('Job continues as the L2 return to port'),
+          );
+          setSelectedJobId(okData?.l2JobId ? String(okData.l2JobId) : null);
+        } else if (isRemainCoupled) {
+          showToast(tr('Trailer remains coupled'));
+        } else if (isFinishingDriverLeg) {
+          showToast(tr(`Job ${job.jobCode} COMPLETED & moved to History!`));
           setSelectedJobId(null);
         } else {
-          showToast(`Status updated to ${effectiveTargetStatus.replace(/_/g, ' ')}`);
+          showToast(tr(`Status updated to ${effectiveTargetStatus.replace(/_/g, ' ')}`));
         }
       }
 
       await fetchDriverJobs(true);
     } catch {
-      showToast('Network error while updating status.');
+      statusLock.clearLock(job.id);
+      showToast(tr("Network error while updating status."));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // Driver declines a newly assigned job (only when the company allows it)
+  const handleRejectJob = async (job: DrayageAssignment) => {
+    if (!driverJobRejectEnabled) {
+      showToast(tr('Rejecting jobs is turned off for your company'));
+      return;
+    }
+    const reason = window.prompt(tr('Reason for rejecting this job (optional)'), '');
+    if (reason === null) return; // cancelled
+    setSubmitting(true);
+    try {
+      const res = await fetch(getApiEndpoint(`/api/driver/jobs/${job.id}/status`), {
+        method: 'POST',
+        credentials: 'include',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ action: 'REJECT', reason: reason.trim() || undefined, driverName }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(data?.error || tr('Could not reject the job'));
+        return;
+      }
+      showToast(tr('Job rejected and returned to dispatch'));
+      setSelectedJobId(null);
+      await fetchDriverJobs(true);
+    } catch {
+      showToast(tr('Could not reject the job'));
     } finally {
       setSubmitting(false);
     }
   };
 
   /**
-   * Post-Ramp ePOD Interception (Sign-on-Glass OR Signed POD Upload):
-   * - Initial placement at Ramp (PLACED_AT_RAMP / REASSIGN_PLACED_AT_RAMP) opens the ETC modal directly.
-   * - Path A (Ramp-to-Yard Shunt after MT_Reassign to Yard / FCL_Reassign to Yard):
-   *   Once the tractor is assigned (RE-ASSIGNED with placementLocation === 'RAMP') and couples at the ramp
-   *   (TRAILER_ATTACHED) to move the container to the yard (REASSIGN_PLACED_AT_YARD), intercept and require ePOD
-   *   before allowing the transition to proceed.
-   * - Path B (Direct Completion from Ramp — No Yard Shunt):
-   *   If the container stays at the ramp until READY_FOR_PICKUP (without moving to the yard) or transitions to
-   *   READY_FOR_PICKUP without a signed POD (!job.podPhotoUrl), intercept at READY_FOR_PICKUP so no job ever
-   *   completes its warehouse leg without a signed POD.
+   * Status action guard:
+   * - Placement at Ramp (PLACED_AT_RAMP / REASSIGN_PLACED_AT_RAMP) opens the ETC modal directly.
+   * - POD (Sign-on-Glass OR Signed POD Upload) is only for POD-flagged containers on the L2 leg,
+   *   at the ramp pickup. L1 legs never ask for a POD.
    */
   const handleActionWithEpodCheck = (
     job: DrayageAssignment,
     targetStatus: string,
     label: string,
   ) => {
+    if (isDriverJobLockedForRole(job.status, 'DRIVER')) {
+      showToast(COMPLETED_JOB_LOCK_MESSAGE);
+      return;
+    }
+    const lockLeftMs = statusLock.remainingMs(job.id);
+    if (lockLeftMs > 0) {
+      showToast(tr(`Please wait ${formatStatusLockRemaining(lockLeftMs)} before the next status update.`));
+      return;
+    }
     const upper = targetStatus.toUpperCase();
     const currentUpper = (job.status || '').toUpperCase();
-    const placementUpper = (job.placementLocation || '').toUpperCase();
     const isL2Job = job.jobPhase === 'L2' || Boolean(job.jobCode && job.jobCode.includes('-L2'));
     const isRampTarget = upper === 'PLACED_AT_RAMP' || upper === 'REASSIGN_PLACED_AT_RAMP';
+
+    // Remain Coupled steps: confirm before keeping the truck on the job / leaving the customer
+    if (upper === 'REMAIN_COUPLED') {
+      if (!window.confirm(tr('Keep the trailer coupled to the container? Your truck stays on this job until the container leaves.'))) return;
+      void handleStatusUpdate(job, targetStatus);
+      return;
+    }
+    if (upper === 'SHUNTING_TO_YARD') {
+      if (
+        job.plannedNextJob &&
+        !window.confirm(tr('Moving to the yard cancels your planned next job. Continue?'))
+      ) {
+        return;
+      }
+      const reason = window.prompt(tr('Reason for moving the container to the yard (required)'), '');
+      if (reason === null) return;
+      if (!reason.trim()) {
+        showToast(tr('A reason is required to move the container to the yard.'));
+        return;
+      }
+      void handleStatusUpdate(job, targetStatus, null, null, reason.trim());
+      return;
+    }
+    if (upper === 'RETURN_TO_PORT') {
+      const question =
+        job.shipmentType === 'EXPORT'
+          ? 'Take the loaded container straight to the port on this truck?'
+          : 'Take the empty container straight to the port on this truck?';
+      if (!window.confirm(tr(question))) return;
+      void handleStatusUpdate(job, targetStatus);
+      return;
+    }
 
     if (isRampTarget) {
       openEtcModalWithDefaults(targetStatus);
@@ -1917,20 +2259,20 @@ export default function DriverTodayPage() {
         job.podSignatureName,
     );
 
-    // Path A: Tractor coupled at Ramp (TRAILER_ATTACHED with placementLocation === 'RAMP') moving container to Yard (REASSIGN_PLACED_AT_YARD)
-    const isPathARampToYardShunt =
-      upper === 'REASSIGN_PLACED_AT_YARD' ||
-      (currentUpper === 'TRAILER_ATTACHED' && placementUpper === 'RAMP');
-
-    // Path B: Direct completion / READY_FOR_PICKUP without a signed POD (!job.podPhotoUrl)
-    const isPathBReadyForPickupWithoutPod =
-      upper === 'READY_FOR_PICKUP' && !job.podPhotoUrl && !hasPodEvidence;
-
-    if (!isL2Job && (isPathARampToYardShunt || isPathBReadyForPickupWithoutPod) && !hasPodEvidence) {
+    // POD only applies to POD-flagged containers on the L2 leg: a flagged L2 cannot leave the
+    // ramp (Awaiting POD / Container Picked → En Route to Terminal) without a POD.
+    // L1 legs (Placed @ Ramp, shunts, Ready for Pickup) never ask for a POD.
+    const isL2PodDeparture =
+      isL2Job &&
+      doesDriverJobRequirePod(job) &&
+      ['AWAITING_POD', 'CONTAINER_PICKED'].includes(currentUpper) &&
+      ['EN_ROUTE_TERMINAL', 'IN_TRANSIT'].includes(upper);
+    if (isL2PodDeparture && !hasPodEvidence) {
       openSignatureModalFresh({
         targetStatus,
         label,
         requireEtcModal: false,
+        podMandatory: true,
       });
       return;
     }
@@ -1947,7 +2289,7 @@ export default function DriverTodayPage() {
       if (!dataUri) return;
       setUploadedPodDataUri(dataUri);
       setUploadedPodFileName(file.name || `Signed-POD-${Date.now()}.jpg`);
-      showToast(`Signed POD "${file.name}" attached`);
+      showToast(tr(`Signed POD "${file.name}" attached`));
     };
     reader.readAsDataURL(file);
     e.target.value = '';
@@ -2003,11 +2345,16 @@ export default function DriverTodayPage() {
 
   const handleConfirmSignaturePad = async () => {
     if (!selectedJob) return;
+    if (isDriverJobLockedForRole(selectedJob.status, 'DRIVER')) {
+      setShowSignatureModal(false);
+      showToast(COMPLETED_JOB_LOCK_MESSAGE);
+      return;
+    }
     const trimmedName = sigReceiverName.trim();
     if (!trimmedName) {
       setReceiverNameError(true);
       receiverNameInputRef.current?.focus();
-      showToast('⚠️ Please enter the Name of the Person who signed in the Name column to proceed.');
+      showToast(tr("⚠️ Please enter the Name of the Person who signed in the Name column to proceed."));
       return;
     }
     setReceiverNameError(false);
@@ -2019,8 +2366,8 @@ export default function DriverTodayPage() {
     if (!hasDrawnSignature && !hasUploadedPod) {
       showToast(
         epodCaptureTab === 'upload'
-          ? 'Please capture a photo or upload the signed POD document before confirming.'
-          : 'Please ask the receiver to sign inside the signature box OR switch to Upload Signed POD.',
+          ? tr("Please capture a photo or upload the signed POD document before confirming.")
+          : tr("Please ask the receiver to sign inside the signature box OR switch to Upload Signed POD."),
       );
       return;
     }
@@ -2180,13 +2527,13 @@ export default function DriverTodayPage() {
         }),
       });
       if (res.ok) {
-        showToast('Reply sent to Dispatcher');
+        showToast(tr("Reply sent to Dispatcher"));
         await fetchDriverJobs(true);
       } else {
-        showToast('Could not send reply — will retry on sync');
+        showToast(tr("Could not send reply — will retry on sync"));
       }
     } catch {
-      showToast('Network error sending reply');
+      showToast(tr("Network error sending reply"));
     } finally {
       setSendingChat(false);
     }
@@ -2194,6 +2541,11 @@ export default function DriverTodayPage() {
 
   const handleSelectEtcHours = async (hours: number) => {
     if (!selectedJob) return;
+    if (isDriverJobLockedForRole(selectedJob.status, 'DRIVER')) {
+      setShowEtcModal(false);
+      showToast(COMPLETED_JOB_LOCK_MESSAGE);
+      return;
+    }
     setShowEtcModal(false);
     const etcDate = new Date(Date.now() + hours * 60 * 60 * 1000);
     await handleStatusUpdate(selectedJob, pendingRampStatus, etcDate.toISOString());
@@ -2201,22 +2553,32 @@ export default function DriverTodayPage() {
 
   const handleConfirmCustomEtc = async () => {
     if (!selectedJob) return;
-    if (!customEtcDate || !customEtcTime) {
-      showToast('Please select both Custom Date and Time for Offloading ETC.');
+    if (isDriverJobLockedForRole(selectedJob.status, 'DRIVER')) {
+      setShowEtcModal(false);
+      showToast(COMPLETED_JOB_LOCK_MESSAGE);
       return;
     }
-    const parsed = new Date(`${customEtcDate}T${customEtcTime}:00`);
-    if (isNaN(parsed.getTime())) {
-      showToast('Invalid Custom Date or Time selected.');
+    if (!customEtcDate || !customEtcTime) {
+      showToast(tr("Please select both Custom Date and Time for Offloading ETC."));
+      return;
+    }
+    const iso = parseAbuDhabiDateTimeToIso(customEtcDate, customEtcTime);
+    if (!iso) {
+      showToast(tr("Invalid Custom Date or Time selected."));
       return;
     }
     setShowEtcModal(false);
-    await handleStatusUpdate(selectedJob, pendingRampStatus, parsed.toISOString());
+    await handleStatusUpdate(selectedJob, pendingRampStatus, iso);
   };
 
   const handlePhotoSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !selectedJob) return;
+    if (isDriverJobLockedForRole(selectedJob.status, 'DRIVER')) {
+      e.target.value = '';
+      showToast(COMPLETED_JOB_LOCK_MESSAGE);
+      return;
+    }
 
     const reader = new FileReader();
     reader.onload = async () => {
@@ -2241,14 +2603,50 @@ export default function DriverTodayPage() {
             driverName,
           }),
         });
-        showToast(`Attached "${file.name}" to ${selectedJob.jobCode}`);
+        showToast(tr(`Attached "${file.name}" to ${selectedJob.jobCode}`));
       } catch {
-        showToast(`Saved "${file.name}" locally`);
+        showToast(tr(`Saved "${file.name}" locally`));
       }
     };
     reader.readAsDataURL(file);
     e.target.value = '';
   };
+
+  // Always mark Driver Online & keep Instant Dispatch Push Alerts and Live GPS Heartbeat active by default on login/mount
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      localStorage.setItem('fleet360_driver_authenticated', 'true');
+      localStorage.setItem('fleet360_driver_tracking_active', 'true');
+      window.dispatchEvent(new Event('fleet360_vehicle_changed'));
+    } catch {}
+
+    // Signal DRIVER_LOGIN immediately so Dispatch & Telematics mark the driver Online from login time
+    try {
+      const token =
+        localStorage.getItem('fleet360_session_token') ||
+        localStorage.getItem('fleet360_driver_token') ||
+        '';
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (token) headers.Authorization = `Bearer ${token}`;
+      void fetch(getApiEndpoint('/api/driver/jobs/DRIVER_TELEMETRY/status'), {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+        body: JSON.stringify({
+          action: 'DRIVER_LOGIN',
+          vehicleId: localStorage.getItem('fleet360_driver_vehicle_id') || undefined,
+          vehiclePlate: localStorage.getItem('fleet360_driver_vehicle_plate') || undefined,
+          driverName: localStorage.getItem('fleet360_driver_name') || undefined,
+        }),
+      }).catch(() => {});
+    } catch {}
+
+    return startAutoEnableMobilePush({
+      appSurface: 'DRIVER_APK',
+      apiBase: getApiEndpoint(''),
+    });
+  }, []);
 
   const handleLogout = async () => {
     try {
@@ -2269,6 +2667,7 @@ export default function DriverTodayPage() {
         Fleet360Android?: { stopBackgroundService?: () => void };
       };
       w.Fleet360Android?.stopBackgroundService?.();
+      resetAutoPushSessionCache();
       localStorage.setItem('fleet360_driver_tracking_active', 'false');
       localStorage.removeItem('fleet360_session_token');
       localStorage.removeItem('fleet360_driver_token');
@@ -2291,8 +2690,13 @@ export default function DriverTodayPage() {
   // VIEW 2: SIMPLIFIED JOB DETAIL SCREEN (LogiXL-Connect JobDetailScreen.js)
   // ══════════════════════════════════════════════════════════════════════════
   if (selectedJob) {
-    const nextStep = getNextStep(selectedJob);
-    const badge = getStatusBadgeStyle(selectedJob.status);
+    const isJobLocked = isDriverJobLockedForRole(selectedJob.status, 'DRIVER');
+    const isAwaitingToken = (selectedJob.status || '').toUpperCase() === 'AWAITING_TOKEN';
+    const nextStep = isJobLocked ? null : getNextStep(selectedJob);
+    const statusLockLeftMs = statusLock.remainingForRender(selectedJob.id);
+    const isStatusActionLocked = statusLockLeftMs > 0;
+    const statusActionDisabled = submitting || isStatusActionLocked;
+    const badge = getStatusBadgeStyle(selectedJob);
     const { pickupName, pickupLat, pickupLng, dropoffName, dropoffLat, dropoffLng } =
       getPickupAndDropoff(selectedJob);
     const jobDocs = attachedDocs[selectedJob.id] || [];
@@ -2328,10 +2732,11 @@ export default function DriverTodayPage() {
             className="flex items-center gap-2 font-bold text-sm bg-blue-700/80 hover:bg-blue-700 px-3 py-1.5 rounded-lg transition active:scale-95"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>Back to My Jobs</span>
+            <span>{tr('Back to My Jobs')}</span>
           </button>
-          <span className="font-mono text-xs font-bold bg-blue-800/70 px-2.5 py-1 rounded">
+          <span className="font-mono text-xs font-bold bg-blue-800/70 px-2.5 py-1 rounded text-right leading-tight">
             {selectedJob.jobCode}
+            <span className="block font-extrabold tracking-wide text-[11px]">{selectedJob.containerNumber}</span>
           </span>
         </header>
 
@@ -2348,16 +2753,24 @@ export default function DriverTodayPage() {
             <div className="flex items-center justify-between">
               <div>
                 <div className="text-xs text-blue-100 font-semibold uppercase tracking-wider">
-                  Current Status
+                  {tr('Current Status')}
                 </div>
                 <div className="mt-1 inline-block bg-white text-blue-700 font-extrabold text-sm px-3.5 py-1 rounded-full shadow-sm">
-                  {badge.label}
+                  {tr(badge.label)}
                 </div>
+                {doesDriverJobRequireInspection(selectedJob) && (
+                  <div className="mt-2 inline-flex items-center gap-1 bg-purple-900/80 border border-purple-300/50 text-purple-100 font-extrabold text-[11px] px-2.5 py-1 rounded-lg shadow-sm">
+                    <span>
+                      🛃 {tr('Inspection Hold:')}{' '}
+                      {getDriverJobInspectionBadges(selectedJob).join(' + ') || tr("Active")}
+                    </span>
+                  </div>
+                )}
               </div>
               {(selectedJob.tokenNumber || selectedJob.pcsTokenNumber) && (
                 <div className="text-right">
                   <div className="text-[11px] text-blue-100 font-semibold uppercase">
-                    Port Token &amp; Time Slot
+                    {tr('Port Token & Time Slot')}
                   </div>
                   <div className="mt-1 inline-flex flex-col items-end gap-1">
                     <span className="bg-amber-300 text-slate-900 font-extrabold text-xs px-2.5 py-1 rounded-md shadow-sm">
@@ -2374,16 +2787,32 @@ export default function DriverTodayPage() {
               )}
             </div>
 
-            {nextStep ? (
+            {isAwaitingToken ? (
+              <div
+                role="status"
+                aria-live="polite"
+                data-testid="driver-awaiting-token"
+                className="bg-amber-50 border-2 border-amber-400 rounded-xl p-4 text-amber-900 text-center space-y-2 shadow-inner"
+              >
+                <div className="text-3xl animate-pulse" aria-hidden="true">⏳</div>
+                <div className="font-extrabold text-base">{tr('Waiting for Port Token')}</div>
+                <p className="text-xs font-semibold">
+                  {tr("Don't leave yet. Stay with the container: dispatch is booking the port token.")}
+                </p>
+                <p className="text-[11px] text-amber-800">
+                  {tr('This screen moves on by itself as soon as the token is booked. You will get a notification.')}
+                </p>
+              </div>
+            ) : nextStep ? (
               <div className="bg-white rounded-xl p-4 text-slate-900 shadow-inner space-y-3">
                 <div>
                   <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                    Next Action
+                    {tr('Next Action')}
                   </div>
                   <div className="text-lg font-extrabold text-slate-900 mt-0.5">
-                    {nextStep.label}
+                    {tr(nextStep.label)}
                   </div>
-                  <p className="text-xs text-slate-600 mt-0.5">{nextStep.description}</p>
+                  <p className="text-xs text-slate-600 mt-0.5">{tr(nextStep.description)}</p>
                 </div>
 
                 {/* Inspection Photo / Document Attachment (Shown ONLY during UNDER_INSPECTION) */}
@@ -2404,7 +2833,7 @@ export default function DriverTodayPage() {
                         className="py-2.5 px-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow transition active:scale-95"
                       >
                         <Camera className="w-4 h-4" />
-                        <span>Take Inspection Pic</span>
+                        <span>{tr("Take Inspection Pic")}</span>
                       </button>
                       <button
                         type="button"
@@ -2412,36 +2841,32 @@ export default function DriverTodayPage() {
                         className="py-2.5 px-3 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow transition active:scale-95"
                       >
                         <FileText className="w-4 h-4" />
-                        <span>Attach Docs ({jobDocs.length})</span>
+                        <span>{tr("Attach Docs (")}{jobDocs.length})</span>
                       </button>
                     </div>
                     {jobDocs.length > 0 && (
                       <div className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5 font-semibold">
-                        ✓ Attached: {jobDocs.join(', ')}
+                        {tr("✓ Attached:")} {jobDocs.join(', ')}
                       </div>
                     )}
                   </div>
                 )}
 
-                {/* Post-Ramp ePOD Signing & Signed POD Upload Section (MT_Reassign to Yard / FCL_Reassign to Yard / Direct Completion) */}
-                {!isL2Selected &&
-                  ((['PLACED_AT_RAMP', 'REASSIGN_PLACED_AT_RAMP', 'REASSIGN_PLACED_AT_YARD', 'READY_FOR_PICKUP'].includes(
-                    (selectedJob.status || '').toUpperCase(),
-                  ) ||
-                    (['TRAILER_ATTACHED', 'RE-ASSIGNED'].includes(
-                      (selectedJob.status || '').toUpperCase(),
-                    ) &&
-                      (selectedJob.placementLocation || '').toUpperCase() === 'RAMP')) ||
+                {/* POD Sign-on-Glass / Signed POD Upload: only for POD-flagged containers on the L2 leg,
+                    at the ramp pickup (Container Picked / Awaiting POD). L1 legs never show POD. */}
+                {isL2Selected &&
+                  doesDriverJobRequirePod(selectedJob) &&
+                  (['CONTAINER_PICKED', 'AWAITING_POD'].includes((selectedJob.status || '').toUpperCase()) ||
                     isEpodSigned) && (
                     <div className="pt-1 border-t border-slate-100">
                       {isEpodSigned ? (
                         <div className="bg-emerald-50 border border-emerald-300 rounded-xl p-3 flex items-center justify-between gap-2">
                           <div className="min-w-0">
                             <div className="text-xs font-extrabold text-emerald-800">
-                              ✅ ePOD Signed / Uploaded ({epodDeliveryStatusCode})
+                              {tr("✅ ePOD Signed / Uploaded (")}{epodDeliveryStatusCode})
                             </div>
                             <div className="text-[11px] font-semibold text-emerald-700 truncate mt-0.5">
-                              Signed By: {signedReceiverDisplay}
+                              {tr("Signed By:")} {signedReceiverDisplay}
                             </div>
                           </div>
                           <button
@@ -2449,7 +2874,7 @@ export default function DriverTodayPage() {
                             onClick={() => openSignatureModalFresh(null)}
                             className="shrink-0 px-2.5 py-1.5 rounded-lg bg-white border border-emerald-300 text-emerald-800 font-bold text-[11px] hover:bg-emerald-100 transition"
                           >
-                            Update POD
+                            {tr("Update POD")}
                           </button>
                         </div>
                       ) : (
@@ -2459,18 +2884,52 @@ export default function DriverTodayPage() {
                           onClick={() => openSignatureModalFresh(null)}
                           className="w-full py-3 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 border-2 border-dashed border-emerald-600 text-emerald-800 font-extrabold text-xs text-center transition active:scale-95"
                         >
-                          ✍️ Sign-on-Glass OR Upload Signed POD ({epodDeliveryStatusCode})
+                          {tr("✍️ Sign-on-Glass OR Upload Signed POD (")}{epodDeliveryStatusCode})
                         </button>
                       )}
                     </div>
                   )}
+
+                {selectedJob.plannedNextJob && !isL2Selected && (
+                  <div
+                    data-testid="driver-planned-next-job"
+                    className="rounded-xl border border-teal-300 bg-teal-50 px-3 py-2 text-[11px] text-teal-900"
+                  >
+                    <div className="font-extrabold">📅 {tr('Next job after return to port')}</div>
+                    <div className="font-bold mt-0.5">
+                      {selectedJob.plannedNextJob.jobCode} ·{' '}
+                      <span className="font-mono font-extrabold tracking-wide text-slate-950">
+                        {selectedJob.plannedNextJob.containerNumber}
+                      </span>
+                    </div>
+                    <div className="font-semibold">
+                      {selectedJob.plannedNextJob.terminalName} → {selectedJob.plannedNextJob.warehouseName}
+                      {selectedJob.plannedNextJob.slotStart
+                        ? ` · ${formatAbuDhabiTime(new Date(selectedJob.plannedNextJob.slotStart), { hour12: true })}`
+                        : ''}
+                    </div>
+                    <div className="mt-0.5 text-teal-800">
+                      {tr('It starts automatically when you tap Return to Port. Move to Yard or Trailer Detached cancels it.')}
+                    </div>
+                  </div>
+                )}
+
+                {isStatusActionLocked && (
+                  <div
+                    role="status"
+                    data-testid="driver-status-cooldown"
+                    className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] font-bold text-amber-900 text-center"
+                  >
+                    ⏳ {tr(`Next update available in ${formatStatusLockRemaining(statusLockLeftMs)}`)}
+                  </div>
+                )}
 
                 {/* Dual Placement Choice: Placed @ Yard OR Placed @ Ramp */}
                 {nextStep.isDualChoice ? (
                   <div className="grid grid-cols-2 gap-3 pt-1">
                     <button
                       type="button"
-                      disabled={submitting}
+                      disabled={statusActionDisabled}
                       onClick={() =>
                         handleActionWithEpodCheck(
                           selectedJob,
@@ -2480,11 +2939,11 @@ export default function DriverTodayPage() {
                       }
                       className="py-3.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-white font-extrabold text-sm shadow-md transition active:scale-95 disabled:opacity-50"
                     >
-                      Placed @ Yard
+                      {tr('Placed @ Yard')}
                     </button>
                     <button
                       type="button"
-                      disabled={submitting}
+                      disabled={statusActionDisabled}
                       onClick={() =>
                         handleActionWithEpodCheck(
                           selectedJob,
@@ -2494,31 +2953,101 @@ export default function DriverTodayPage() {
                       }
                       className="py-3.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-sm shadow-md transition active:scale-95 disabled:opacity-50"
                     >
-                      Placed @ Ramp
+                      {tr('Placed @ Ramp')}
                     </button>
                   </div>
                 ) : (
                   /* Single Prominent Next Action Button (+ Path B Direct Ramp Completion when at PLACED_AT_RAMP) */
                   <div className="space-y-2.5">
+                    {nextStep.nextStatus === 'ACCEPTED' ? (
+                      <div className="grid grid-cols-2 gap-2.5" data-testid="driver-detail-accept-reject">
+                        <button
+                          type="button"
+                          disabled={statusActionDisabled}
+                          onClick={() => handleActionWithEpodCheck(selectedJob, 'ACCEPTED', nextStep.label)}
+                          className="py-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-base shadow-md transition active:scale-95 disabled:opacity-50"
+                        >
+                          {submitting ? tr('Updating…') : `✓ ${tr('Accept')}`}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={submitting || !driverJobRejectEnabled}
+                          onClick={() => void handleRejectJob(selectedJob)}
+                          title={driverJobRejectEnabled ? undefined : tr('Rejecting jobs is turned off for your company')}
+                          className="py-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-base shadow-md transition active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed disabled:active:scale-100"
+                        >
+                          ✕ {tr('Reject')}
+                        </button>
+                      </div>
+                    ) : nextStep.secondary ? (
+                      <div className="grid grid-cols-2 gap-2.5" data-testid="driver-detail-dual-action">
+                        <button
+                          type="button"
+                          disabled={statusActionDisabled}
+                          onClick={() =>
+                            handleActionWithEpodCheck(selectedJob, nextStep.nextStatus, nextStep.label)
+                          }
+                          style={{ backgroundColor: nextStep.color }}
+                          className="py-4 px-2 rounded-xl text-white font-extrabold text-sm shadow-md hover:opacity-95 transition active:scale-95 disabled:opacity-50"
+                        >
+                          {submitting ? tr('Updating…') : tr(nextStep.label)}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={statusActionDisabled}
+                          onClick={() => {
+                            const sec = nextStep.secondary;
+                            if (sec) handleActionWithEpodCheck(selectedJob, sec.nextStatus, sec.label);
+                          }}
+                          style={{ backgroundColor: nextStep.secondary.color }}
+                          className="py-4 px-2 rounded-xl text-white font-extrabold text-sm shadow-md hover:opacity-95 transition active:scale-95 disabled:opacity-50"
+                        >
+                          {submitting ? tr('Updating…') : tr(nextStep.secondary.label)}
+                        </button>
+                      </div>
+                    ) : (
                     <button
                       type="button"
-                      disabled={submitting}
+                      disabled={statusActionDisabled}
                       onClick={() =>
                         handleActionWithEpodCheck(selectedJob, nextStep.nextStatus, nextStep.label)
                       }
                       style={{ backgroundColor: nextStep.color }}
                       className="w-full py-4 rounded-xl text-white font-extrabold text-base shadow-md hover:opacity-95 transition active:scale-95 disabled:opacity-50"
                     >
-                      {submitting ? 'Updating…' : nextStep.label}
+                      {submitting
+                        ? tr('Updating…')
+                        : isStatusActionLocked
+                        ? `⏳ ${tr(nextStep.label)} (${formatStatusLockRemaining(statusLockLeftMs)})`
+                        : tr(nextStep.label)}
                     </button>
+                    )}
+
+                    {nextStep.canManualInspectOverride && (
+                      <button
+                        type="button"
+                        disabled={statusActionDisabled}
+                        onClick={() =>
+                          handleActionWithEpodCheck(
+                            selectedJob,
+                            'UNDER_INSPECTION',
+                            'Under Inspection',
+                          )
+                        }
+                        className="w-full py-2.5 px-3 rounded-xl bg-purple-50 hover:bg-purple-100 border border-purple-300 text-purple-800 font-extrabold text-xs shadow-sm transition active:scale-95 disabled:opacity-50"
+                      >
+                        {tr('🛃 Held at Port Gate? Mark Under Inspection')}
+                      </button>
+                    )}
 
                     {!isL2Selected &&
+                      !isDriverJobCoupled(selectedJob) &&
                       ['PLACED_AT_RAMP', 'REASSIGN_PLACED_AT_RAMP'].includes(
                         (selectedJob.status || '').toUpperCase(),
                       ) && (
                         <button
                           type="button"
-                          disabled={submitting}
+                          disabled={statusActionDisabled}
                           onClick={() =>
                             handleActionWithEpodCheck(
                               selectedJob,
@@ -2528,15 +3057,25 @@ export default function DriverTodayPage() {
                           }
                           className="w-full py-3 px-3 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-300 text-blue-800 font-extrabold text-xs shadow-sm transition active:scale-95 disabled:opacity-50"
                         >
-                          ✓ Direct Completion from Ramp (Ready for Pickup + ePOD)
+                          {tr('✓ Direct Completion from Ramp (Ready for Pickup)')}
                         </button>
                       )}
                   </div>
                 )}
               </div>
             ) : (
-              <div className="bg-emerald-500 rounded-xl p-4 text-white text-center font-bold">
-                ✓ This job is completed
+              <div
+                role="status"
+                data-testid="driver-completed-job-lock-banner"
+                className="bg-emerald-600/95 border border-emerald-300/40 rounded-xl p-4 text-white text-center space-y-1 shadow-inner"
+              >
+                <div className="font-extrabold text-sm flex items-center justify-center gap-1.5">
+                  <Lock className="w-4 h-4 shrink-0" />
+                  <span>{tr("Completed Job — Locked (Read-Only)")}</span>
+                </div>
+                <p className="text-[11px] text-emerald-50 font-medium">
+                  {tr("All fields, photos, POD signatures, and status updates are locked after completion. Only a Tenant Admin can edit completed jobs.")}
+                </p>
               </div>
             )}
           </div>
@@ -2545,14 +3084,14 @@ export default function DriverTodayPage() {
           <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-3">
             <div className="text-xs font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
               <Navigation className="w-4 h-4 text-blue-600" />
-              <span>Turn-by-Turn GPS Navigation (Google Maps)</span>
+              <span>{tr("Turn-by-Turn GPS Navigation (Google Maps)")}</span>
             </div>
 
             <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
                 <div className="min-w-0">
                   <div className="text-[11px] font-bold uppercase text-slate-400">
-                    Pickup Location
+                    {tr("Pickup Location")}
                   </div>
                   <div className="text-sm font-bold text-slate-900 truncate">{pickupName}</div>
                 </div>
@@ -2562,14 +3101,14 @@ export default function DriverTodayPage() {
                   className="shrink-0 px-3.5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs flex items-center gap-1.5 shadow transition active:scale-95"
                 >
                   <Navigation className="w-3.5 h-3.5" />
-                  <span>Navigate</span>
+                  <span>{tr("Navigate")}</span>
                 </button>
               </div>
 
               <div className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
                 <div className="min-w-0">
                   <div className="text-[11px] font-bold uppercase text-slate-400">
-                    Dropoff Location
+                    {tr("Dropoff Location")}
                   </div>
                   <div className="text-sm font-bold text-slate-900 truncate">{dropoffName}</div>
                 </div>
@@ -2579,7 +3118,7 @@ export default function DriverTodayPage() {
                   className="shrink-0 px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-1.5 shadow transition active:scale-95"
                 >
                   <Navigation className="w-3.5 h-3.5" />
-                  <span>Navigate</span>
+                  <span>{tr("Navigate")}</span>
                 </button>
               </div>
             </div>
@@ -2595,18 +3134,18 @@ export default function DriverTodayPage() {
                 <div className="flex items-center justify-between border-b border-slate-100 pb-2">
                   <div className="text-xs font-extrabold uppercase tracking-wider text-blue-700 flex items-center gap-1.5">
                     <MessageSquare className="w-4 h-4 text-blue-600" />
-                    <span>Dispatcher ↔ Driver Messages</span>
+                    <span>{tr("Dispatcher ↔ Driver Messages")}</span>
                   </div>
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
                     {visibleJobMessages.length}{' '}
-                    {visibleJobMessages.length === 1 ? 'Message' : 'Messages'}
+                    {visibleJobMessages.length === 1 ? tr("Message") : tr("Messages")}
                   </span>
                 </div>
 
                 <div className="max-h-56 overflow-y-auto space-y-2 pr-1">
                   {visibleJobMessages.length === 0 ? (
                     <div className="py-4 text-center text-xs text-slate-400">
-                      No dispatcher instructions yet for this job. You can send a message to Port Operations Desk below.
+                      {tr("No dispatcher instructions yet for this job. You can send a message to Port Operations Desk below.")}
                     </div>
                   ) : (
                     visibleJobMessages.map((msg) => {
@@ -2627,14 +3166,10 @@ export default function DriverTodayPage() {
                               isDriver ? 'text-slate-500' : msg.isUrgent ? 'text-rose-700' : 'text-blue-100'
                             }`}
                           >
-                            <span>{msg.senderName || (isDriver ? driverName : 'Port Operations Desk')}</span>
+                            <span>{msg.senderName || (isDriver ? driverName : tr("Port Operations Desk"))}</span>
                             <span>
                               {msg.createdAt
-                                ? new Date(msg.createdAt).toLocaleTimeString('en-US', {
-                                    hour: '2-digit',
-                                    minute: '2-digit',
-                                    timeZone: 'Asia/Dubai',
-                                  })
+                                ? formatAbuDhabiTime(msg.createdAt, { hour12: true })
                                 : ''}
                             </span>
                           </div>
@@ -2643,12 +3178,12 @@ export default function DriverTodayPage() {
                             <div className="flex flex-wrap items-center gap-1.5">
                               {msg.isBroadcast && (
                                 <span className="inline-block px-2 py-0.5 rounded text-[9px] font-extrabold bg-amber-400 text-slate-950 uppercase">
-                                  📢 BROADCAST TO ALL DRIVERS
+                                  {tr("📢 BROADCAST TO ALL DRIVERS")}
                                 </span>
                               )}
                               {msg.isUrgent && (
                                 <span className="inline-block px-2 py-0.5 rounded text-[9px] font-extrabold bg-rose-600 text-white uppercase">
-                                  URGENT INSTRUCTION
+                                  {tr("URGENT INSTRUCTION")}
                                 </span>
                               )}
                             </div>
@@ -2658,7 +3193,7 @@ export default function DriverTodayPage() {
                                 onClick={() => handleDismissBroadcast(msg.id)}
                                 className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-[10px] transition shadow-sm"
                               >
-                                Acknowledge ✓
+                                {tr('Acknowledge ✓')}
                               </button>
                             )}
                           </div>
@@ -2673,7 +3208,7 @@ export default function DriverTodayPage() {
                     type="text"
                     value={chatInput}
                     onChange={(e) => setChatInput(e.target.value)}
-                    placeholder="Reply to Port Operations Desk..."
+                    placeholder={tr("Reply to Port Operations Desk...")}
                     className="flex-1 text-xs px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-900 font-medium focus:outline-none focus:border-blue-500"
                   />
                   <button
@@ -2682,7 +3217,7 @@ export default function DriverTodayPage() {
                     className="px-3.5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs flex items-center gap-1 shadow-sm transition active:scale-95 disabled:opacity-50"
                   >
                     <Send className="w-3.5 h-3.5" />
-                    <span>Send</span>
+                    <span>{tr("Send")}</span>
                   </button>
                 </form>
               </div>
@@ -2692,88 +3227,86 @@ export default function DriverTodayPage() {
           {/* 3. Job Details Card (LogiXL-Connect JobDetailScreen parity) */}
           <div className="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 space-y-2.5 text-sm">
             <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 pb-1 border-b border-slate-100">
-              Job Details
+              {tr("Job Details")}
             </h3>
 
             <div className="flex justify-between py-1.5 border-b border-slate-100">
-              <span className="text-slate-500 font-medium">Job Number</span>
+              <span className="text-slate-500 font-medium">{tr("Job Number")}</span>
               <span className="font-bold text-slate-900">{selectedJob.jobCode}</span>
             </div>
 
             <div className="flex justify-between py-1.5 border-b border-slate-100">
-              <span className="text-slate-500 font-medium">Customer</span>
+              <span className="text-slate-500 font-medium">{tr("Container")}</span>
+              <span data-testid="driver-detail-container" className="font-mono text-right">
+                <span className="font-extrabold tracking-wide text-slate-950">{selectedJob.containerNumber}</span>{' '}
+                <span className="font-semibold text-slate-600">
+                  ({selectedJob.containerSize} {selectedJob.containerType})
+                </span>
+              </span>
+            </div>
+
+            <div className="flex justify-between py-1.5 border-b border-slate-100">
+              <span className="text-slate-500 font-medium">{tr("Customer")}</span>
               <span className="font-bold text-slate-900 text-right">
                 {selectedJob.customerName || 'N/A'}
               </span>
             </div>
 
             <div className="flex justify-between py-1.5 border-b border-slate-100">
-              <span className="text-slate-500 font-medium">Client</span>
+              <span className="text-slate-500 font-medium">{tr("Client")}</span>
               <span className="font-bold text-slate-900 text-right">
                 {selectedJob.clientName || selectedJob.warehouseName || 'N/A'}
               </span>
             </div>
 
             <div className="flex justify-between py-1.5 border-b border-slate-100">
-              <span className="text-slate-500 font-medium">Client Destination</span>
+              <span className="text-slate-500 font-medium">{tr("Client Destination")}</span>
               <span className="font-bold text-slate-900 text-right">
                 {selectedJob.clientDestination || selectedJob.warehouseName || 'N/A'}
               </span>
             </div>
 
             <div className="flex justify-between py-1.5 border-b border-slate-100">
-              <span className="text-slate-500 font-medium">Container</span>
-              <span className="font-extrabold text-blue-700 font-mono">
-                {selectedJob.containerNumber} ({selectedJob.containerSize}{' '}
-                {selectedJob.containerType})
-              </span>
-            </div>
-
-            <div className="flex justify-between py-1.5 border-b border-slate-100">
-              <span className="text-slate-500 font-medium">Type</span>
+              <span className="text-slate-500 font-medium">{tr("Type")}</span>
               <span className="font-bold text-slate-900">
                 {selectedJob.shipmentType} · {selectedJob.jobPhase}
               </span>
             </div>
 
             <div className="flex justify-between py-1.5 border-b border-slate-100">
-              <span className="text-slate-500 font-medium">Trip Token</span>
+              <span className="text-slate-500 font-medium">{tr("Trip Token")}</span>
               <span className="font-bold text-amber-700">
-                {selectedJob.tokenNumber || selectedJob.pcsTokenNumber || 'Not Required'}
+                {selectedJob.tokenNumber || selectedJob.pcsTokenNumber || tr("Not Required")}
               </span>
             </div>
 
             <div className="flex justify-between items-center py-1.5 border-b border-slate-100">
-              <span className="text-slate-500 font-medium">Token Time Slot</span>
+              <span className="text-slate-500 font-medium">{tr("Token Time Slot")}</span>
               <span className="font-extrabold text-blue-800 bg-blue-50 border border-blue-200 px-2.5 py-0.5 rounded text-xs inline-flex items-center gap-1">
                 <Clock className="w-3 h-3 text-blue-600" />
-                <span>{formatDriverTokenTimeSlot(selectedJob) || 'Open / Not Assigned'}</span>
+                <span>{formatDriverTokenTimeSlot(selectedJob) || tr("Open / Not Assigned")}</span>
               </span>
             </div>
 
             <div className="flex justify-between py-1.5 border-b border-slate-100">
-              <span className="text-slate-500 font-medium">Vehicle</span>
+              <span className="text-slate-500 font-medium">{tr("Vehicle")}</span>
               <span className="font-bold text-slate-900">
-                {vehiclePlate || selectedJob.assignedVehiclePlate || 'Assigned Tractor'}
+                {vehiclePlate || selectedJob.assignedVehiclePlate || tr("Assigned Tractor")}
               </span>
             </div>
 
             <div className="flex justify-between py-1.5 border-b border-slate-100">
-              <span className="text-slate-500 font-medium">Trailer</span>
+              <span className="text-slate-500 font-medium">{tr("Trailer")}</span>
               <span className="font-extrabold text-amber-900 bg-amber-100 px-2 py-0.5 rounded">
-                {selectedJob.assignedTrailerPlate || 'Not Assigned'}
+                {selectedJob.assignedTrailerPlate || tr("Not Assigned")}
               </span>
             </div>
 
             {selectedJob.etcTime && (
               <div className="flex justify-between py-1.5 border-b border-slate-100">
-                <span className="text-slate-500 font-medium">Offload ETC</span>
+                <span className="text-slate-500 font-medium">{tr("Offload ETC")}</span>
                 <span className="font-bold text-emerald-700">
-                  {new Date(selectedJob.etcTime).toLocaleTimeString('en-US', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    timeZone: 'Asia/Dubai',
-                  })}
+                  {formatAbuDhabiTime(selectedJob.etcTime, { hour12: true })}
                 </span>
               </div>
             )}
@@ -2781,7 +3314,7 @@ export default function DriverTodayPage() {
             {isEpodSigned && (
               <div className="py-2 border-b border-slate-100 space-y-2">
                 <div className="flex justify-between items-center">
-                  <span className="text-slate-500 font-medium">ePOD Signature</span>
+                  <span className="text-slate-500 font-medium">{tr("ePOD Signature")}</span>
                   <span className="font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded text-xs">
                     ✓ {signedReceiverDisplay}
                   </span>
@@ -2790,7 +3323,7 @@ export default function DriverTodayPage() {
                   <div className="rounded-xl border border-slate-200 bg-slate-50 p-2 flex justify-center">
                     <img
                       src={signedEpodImage}
-                      alt="Signed ePOD"
+                      alt={tr("Signed ePOD")}
                       className="max-h-36 w-auto rounded-lg object-contain"
                     />
                   </div>
@@ -2799,7 +3332,7 @@ export default function DriverTodayPage() {
             )}
 
             <div className="flex justify-between py-1.5">
-              <span className="text-slate-500 font-medium">Driver Allowance</span>
+              <span className="text-slate-500 font-medium">{tr("Driver Allowance")}</span>
               <span className="font-extrabold text-emerald-600 text-base">
                 AED {Number(selectedJob.driverAllowanceAed || 0).toFixed(2)}
               </span>
@@ -2816,22 +3349,22 @@ export default function DriverTodayPage() {
                   <Clock className="w-5 h-5" />
                 </div>
                 <h3 className="text-base font-extrabold text-slate-900">
-                  Estimated Completion Time (ETC)
+                  {tr("Estimated Completion Time (ETC)")}
                 </h3>
                 <p className="text-xs text-slate-500">
-                  When do you expect warehouse loading / unloading at the ramp to finish?
+                  {tr("When do you expect warehouse loading / unloading at the ramp to finish?")}
                 </p>
               </div>
 
               {/* Custom Date & Time Inputs */}
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
                 <div className="text-[11px] font-extrabold uppercase tracking-wider text-blue-700">
-                  Custom Date &amp; Time
+                  {tr("Custom Date & Time")}
                 </div>
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      Date
+                      {tr("Date")}
                     </label>
                     <input
                       type="date"
@@ -2842,7 +3375,7 @@ export default function DriverTodayPage() {
                   </div>
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      Time (AM / PM)
+                      {tr("Time (AM / PM)")}
                     </label>
                     <input
                       type="time"
@@ -2857,14 +3390,14 @@ export default function DriverTodayPage() {
                   onClick={() => void handleConfirmCustomEtc()}
                   className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs shadow transition active:scale-95"
                 >
-                  Confirm Custom Date &amp; Time
+                  {tr("Confirm Custom Date & Time")}
                 </button>
               </div>
 
               {/* Quick Duration Presets */}
               <div className="space-y-1.5">
                 <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400 text-center">
-                  Or Quick Select Duration
+                  {tr("Or Quick Select Duration")}
                 </div>
                 <div className="grid grid-cols-4 gap-2">
                   {[1, 2, 3, 4].map((hrs) => (
@@ -2874,7 +3407,7 @@ export default function DriverTodayPage() {
                       onClick={() => void handleSelectEtcHours(hrs)}
                       className="py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-xs shadow transition active:scale-95"
                     >
-                      +{hrs} {hrs === 1 ? 'Hr' : 'Hrs'}
+                      +{hrs} {hrs === 1 ? tr("Hr") : tr("Hrs")}
                     </button>
                   ))}
                 </div>
@@ -2885,7 +3418,7 @@ export default function DriverTodayPage() {
                 onClick={() => setShowEtcModal(false)}
                 className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-xs"
               >
-                Cancel
+                {tr("Cancel")}
               </button>
             </div>
           </div>
@@ -2899,11 +3432,11 @@ export default function DriverTodayPage() {
               <div className="flex items-start justify-between border-b border-slate-100 pb-2.5">
                 <div>
                   <h3 className="text-base font-extrabold text-slate-900">
-                    ✍️ Post-Ramp ePOD: Sign OR Upload Signed POD ({epodDeliveryStatusCode})
+                    {tr("✍️ Post-Ramp ePOD: Sign OR Upload Signed POD (")}{epodDeliveryStatusCode})
                   </h3>
                   <p className="text-xs text-slate-500 font-semibold mt-0.5">
                     {pendingActionAfterSign?.label || epodDeliveryStatusCode} · {selectedJob.jobCode} ·{' '}
-                    {selectedJob.containerNumber}
+                    <span className="font-mono font-extrabold tracking-wide text-slate-950">{selectedJob.containerNumber}</span>
                   </p>
                 </div>
                 <button
@@ -2928,7 +3461,7 @@ export default function DriverTodayPage() {
                         receiverNameError ? 'text-rose-600' : 'text-slate-600'
                       }`}
                     >
-                      Name of Person Signed (Receiver) *
+                      {tr("Name of Person Signed (Receiver) *")}
                     </label>
                     <input
                       ref={receiverNameInputRef}
@@ -2942,7 +3475,7 @@ export default function DriverTodayPage() {
                           setReceiverNameError(false);
                         }
                       }}
-                      placeholder="e.g. Ahmed Al-Mansoor"
+                      placeholder={tr("e.g. Ahmed Al-Mansoor")}
                       className={`w-full px-3 py-2 rounded-xl text-xs font-bold focus:outline-none transition ${
                         receiverNameError
                           ? 'bg-rose-50 border-2 border-rose-500 text-rose-900 ring-4 ring-rose-500/20 animate-pulse placeholder:text-rose-400'
@@ -2952,7 +3485,7 @@ export default function DriverTodayPage() {
                   </div>
                   <div>
                     <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      Role / ID (Opt)
+                      {tr("Role / ID (Opt)")}
                     </label>
                     <input
                       type="text"
@@ -2960,7 +3493,7 @@ export default function DriverTodayPage() {
                       autoComplete="off"
                       value={sigReceiverRole}
                       onChange={(e) => setSigReceiverRole(e.target.value)}
-                      placeholder="e.g. Ramp Supv"
+                      placeholder={tr("e.g. Ramp Supv")}
                       className="w-full px-2.5 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs font-bold text-slate-900 focus:outline-none focus:border-blue-600"
                     />
                   </div>
@@ -2969,7 +3502,7 @@ export default function DriverTodayPage() {
                 {receiverNameError && (
                   <div className="px-3 py-2 rounded-xl bg-rose-50 border border-rose-300 text-rose-700 text-[11px] font-extrabold flex items-center gap-1.5">
                     <span>
-                      ⚠️ Required: Please enter the Name of the Person who signed the POD in the Name column above before proceeding.
+                      {tr("⚠️ Required: Please enter the Name of the Person who signed the POD in the Name column above before proceeding.")}
                     </span>
                   </div>
                 )}
@@ -2986,7 +3519,7 @@ export default function DriverTodayPage() {
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <span>✍️ Sign-on-Glass</span>
+                  <span>{tr("✍️ Sign-on-Glass")}</span>
                   {allRenderSigStrokes.length > 0 && (
                     <span className="px-1.5 py-0.2 rounded-full bg-emerald-500 text-white text-[9px]">✓</span>
                   )}
@@ -3000,7 +3533,7 @@ export default function DriverTodayPage() {
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <span>📄 Upload Signed POD</span>
+                  <span>{tr("📄 Upload Signed POD")}</span>
                   {uploadedPodDataUri && (
                     <span className="px-1.5 py-0.2 rounded-full bg-emerald-500 text-white text-[9px]">✓</span>
                   )}
@@ -3029,14 +3562,14 @@ export default function DriverTodayPage() {
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-bold text-slate-600">
-                      Touch Signature Box (Sign with Finger)
+                      {tr("Touch Signature Box (Sign with Finger)")}
                     </span>
                     <button
                       type="button"
                       onClick={clearSignaturePad}
                       className="text-xs font-extrabold text-rose-600 hover:text-rose-700"
                     >
-                      Clear Pad
+                      {tr("Clear Pad")}
                     </button>
                   </div>
 
@@ -3069,7 +3602,7 @@ export default function DriverTodayPage() {
                           fontSize="24"
                           fontWeight="800"
                         >
-                          Sign Here
+                          {tr("Sign Here")}
                         </text>
                       )}
                       {allRenderSigStrokes.map((pts, sIdx) => {
@@ -3103,7 +3636,7 @@ export default function DriverTodayPage() {
                     </svg>
                   </div>
                   <p className="text-[10px] text-slate-400">
-                    By signing above, receiver acknowledges container condition &amp; seal integrity at{' '}
+                    {tr("By signing above, receiver acknowledges container condition & seal integrity at")}{' '}
                     {selectedJob.warehouseName || selectedJob.terminalName}.
                   </p>
                 </div>
@@ -3111,7 +3644,7 @@ export default function DriverTodayPage() {
                 /* Option 2: Upload / Capture Signed Physical POD */
                 <div className="space-y-2.5">
                   <div className="text-[11px] font-bold text-slate-600">
-                    Upload or Capture Stamped &amp; Signed Physical POD
+                    {tr("Upload or Capture Stamped & Signed Physical POD")}
                   </div>
 
                   <div className="grid grid-cols-2 gap-2.5">
@@ -3121,7 +3654,7 @@ export default function DriverTodayPage() {
                       className="py-3 px-3 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow transition active:scale-95"
                     >
                       <Camera className="w-4 h-4" />
-                      <span>Take POD Photo</span>
+                      <span>{tr("Take POD Photo")}</span>
                     </button>
                     <button
                       type="button"
@@ -3129,7 +3662,7 @@ export default function DriverTodayPage() {
                       className="py-3 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold text-xs flex items-center justify-center gap-1.5 shadow transition active:scale-95"
                     >
                       <FileText className="w-4 h-4" />
-                      <span>Upload POD File</span>
+                      <span>{tr("Upload POD File")}</span>
                     </button>
                   </div>
 
@@ -3137,7 +3670,7 @@ export default function DriverTodayPage() {
                     <div className="rounded-xl border-2 border-emerald-500 bg-emerald-50/60 p-3 space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-extrabold text-emerald-800 truncate">
-                          ✓ Attached: {uploadedPodFileName || 'Signed-POD'}
+                          {tr("✓ Attached:")} {uploadedPodFileName || tr("Signed-POD")}
                         </span>
                         <button
                           type="button"
@@ -3147,30 +3680,30 @@ export default function DriverTodayPage() {
                           }}
                           className="text-[11px] font-extrabold text-rose-600 hover:text-rose-700 shrink-0"
                         >
-                          Remove
+                          {tr("Remove")}
                         </button>
                       </div>
                       {uploadedPodDataUri.startsWith('data:image/') ? (
                         <div className="rounded-lg bg-white border border-emerald-200 p-1.5 flex justify-center">
                           <img
                             src={uploadedPodDataUri}
-                            alt="Uploaded Signed POD"
+                            alt={tr("Uploaded Signed POD")}
                             className="max-h-36 w-auto rounded object-contain"
                           />
                         </div>
                       ) : (
                         <div className="text-[11px] font-semibold text-emerald-700 bg-white rounded-lg p-2 border border-emerald-200">
-                          📄 PDF / Document ready for upload ({uploadedPodFileName})
+                          {tr("📄 PDF / Document ready for upload (")}{uploadedPodFileName})
                         </div>
                       )}
                     </div>
                   ) : (
                     <div className="rounded-xl border-2 border-dashed border-slate-300 bg-slate-50 p-5 text-center space-y-1">
                       <div className="text-xs font-bold text-slate-600">
-                        No Signed POD Document Attached Yet
+                        {tr("No Signed POD Document Attached Yet")}
                       </div>
                       <p className="text-[11px] text-slate-400">
-                        Tap &quot;Take POD Photo&quot; to photograph the stamped paper POD or &quot;Upload POD File&quot; to attach an image/PDF.
+                        {tr("Tap \"Take POD Photo\" to photograph the stamped paper POD or \"Upload POD File\" to attach an image/PDF.")}
                       </p>
                     </div>
                   )}
@@ -3184,16 +3717,16 @@ export default function DriverTodayPage() {
                   onClick={() => void handleConfirmSignaturePad()}
                   className="w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs shadow-md transition active:scale-95"
                 >
-                  ✍️ Confirm &amp; Save ePOD (Record Lifecycle Event)
+                  {tr("✍️ Confirm & Save ePOD (Record Lifecycle Event)")}
                 </button>
 
-                {pendingActionAfterSign && (
+                {pendingActionAfterSign && !pendingActionAfterSign.podMandatory && (
                   <button
                     type="button"
                     onClick={() => void handleSkipSignatureAndProceed()}
                     className="w-full py-2.5 rounded-xl bg-amber-100 hover:bg-amber-200 border border-amber-300 text-amber-900 font-bold text-xs transition"
                   >
-                    Confirm {pendingActionAfterSign.label} Without Signature →
+                    {tr("Confirm")} {pendingActionAfterSign.label} {tr("Without Signature →")}
                   </button>
                 )}
 
@@ -3206,7 +3739,7 @@ export default function DriverTodayPage() {
                   }}
                   className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold text-xs"
                 >
-                  Cancel
+                  {tr("Cancel")}
                 </button>
               </div>
             </div>
@@ -3227,29 +3760,45 @@ export default function DriverTodayPage() {
       {/* Blue Header Matching LogiXL-Connect DashboardScreen */}
       <header className="bg-blue-600 text-white px-5 pt-5 pb-4 shadow-md">
         <div className="max-w-lg mx-auto flex items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+          {/* eslint-disable-next-line @next/next/no-img-element -- static export (APK) has no image optimizer */}
+          <img
+            src="/logo-fleet360.png"
+            alt="Fleet360"
+            className="h-12 w-12 shrink-0 rounded-xl bg-white object-contain p-0.5 shadow"
+          />
           <div>
-            <h1 className="text-xl font-extrabold tracking-tight">My Jobs</h1>
+            <h1 className="text-xl font-extrabold tracking-tight">{tr("My Jobs")}</h1>
             <p className="text-xs text-blue-100 mt-0.5 font-medium">
-              Welcome, {driverName}
+              {tr("Welcome,")} {driverName}
             </p>
             {vehiclePlate && (
               <div className="mt-2 inline-flex items-center gap-1.5 bg-blue-700/90 border border-blue-400/40 px-2.5 py-1 rounded-lg text-xs font-bold">
                 <Truck className="w-3.5 h-3.5 text-amber-300" />
-                <span>Vehicle: {vehiclePlate}</span>
+                <span>{tr("Vehicle:")} {vehiclePlate}</span>
               </div>
             )}
+          </div>
           </div>
 
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={() => router.push('/driver-app/enroll-biometric')}
+              title={tr("Biometric Sign-In (Fingerprint / Face ID)")}
+              className="p-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white transition active:scale-95"
+            >
+              <Fingerprint className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
               onClick={() => setShowNotificationsPanel((prev) => !prev)}
-              title="Dispatcher Broadcasts & Notifications"
+              title={tr("Dispatcher Broadcasts & Notifications")}
               className="relative p-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white transition active:scale-95"
             >
               <Bell className="w-4 h-4" />
               {activeBroadcasts.length > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-slate-950 font-black text-[10px] flex items-center justify-center shadow">
+                <span className="absolute -top-1 -end-1 min-w-[18px] h-[18px] px-1 rounded-full bg-amber-400 text-slate-950 font-black text-[10px] flex items-center justify-center shadow">
                   {activeBroadcasts.length}
                 </span>
               )}
@@ -3257,19 +3806,18 @@ export default function DriverTodayPage() {
             <button
               type="button"
               onClick={() => void fetchDriverJobs(false)}
-              title="Refresh Jobs"
+              title={tr("Refresh Jobs")}
               className="p-2.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white transition active:scale-95"
             >
               <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
             </button>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs flex items-center gap-1.5 shadow transition active:scale-95"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Logout</span>
-            </button>
+            {/* Settings: My Profile, Change Password, Logout */}
+            <MobileSettingsMenu
+              onLogout={handleLogout}
+              language={language}
+              extraProfileRows={[{ label: tr('Vehicle'), value: vehiclePlate }]}
+              buttonClassName="flex h-9 w-9 items-center justify-center rounded-xl bg-white/15 hover:bg-white/25 text-white shadow transition active:scale-95"
+            />
           </div>
         </div>
       </header>
@@ -3293,7 +3841,7 @@ export default function DriverTodayPage() {
                 : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >
-            Active Jobs ({activeJobs.length})
+            {tr('Active Jobs')} ({activeJobs.length})
           </button>
           <button
             type="button"
@@ -3304,7 +3852,7 @@ export default function DriverTodayPage() {
                 : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >
-            History ({historyJobs.length})
+            {tr('History')} ({historyJobs.length})
           </button>
         </div>
       </div>
@@ -3317,7 +3865,7 @@ export default function DriverTodayPage() {
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-amber-900">
                 <Bell className="w-4 h-4 text-amber-600" />
-                <span>📢 Fleet Broadcast Notifications ({activeBroadcasts.length})</span>
+                <span>{tr("📢 Fleet Broadcast Notifications (")}{activeBroadcasts.length})</span>
               </div>
               {showNotificationsPanel && (
                 <button
@@ -3332,7 +3880,7 @@ export default function DriverTodayPage() {
 
             {activeBroadcasts.length === 0 ? (
               <div className="text-xs text-amber-800 py-2">
-                No active broadcast announcements from Port Operations Desk.
+                {tr("No active broadcast announcements from Port Operations Desk.")}
               </div>
             ) : (
               <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
@@ -3347,15 +3895,11 @@ export default function DriverTodayPage() {
                   >
                     <div className="flex items-center justify-between gap-2 text-[10px] font-bold text-slate-500">
                       <span className="text-amber-900 font-extrabold">
-                        📢 {b.senderName || 'Port Operations Desk'} · ALL DRIVERS
+                        📢 {b.senderName || tr("Port Operations Desk")} {tr("· ALL DRIVERS")}
                       </span>
                       <span>
                         {b.createdAt
-                          ? new Date(b.createdAt).toLocaleTimeString('en-US', {
-                              hour: '2-digit',
-                              minute: '2-digit',
-                              timeZone: 'Asia/Dubai',
-                            })
+                          ? formatAbuDhabiTime(b.createdAt, { hour12: true })
                           : ''}
                       </span>
                     </div>
@@ -3364,7 +3908,7 @@ export default function DriverTodayPage() {
                       <div>
                         {b.isUrgent && (
                           <span className="inline-block px-2 py-0.5 rounded bg-rose-600 text-white text-[9px] font-black uppercase">
-                            URGENT BROADCAST
+                            {tr("URGENT BROADCAST")}
                           </span>
                         )}
                       </div>
@@ -3373,7 +3917,7 @@ export default function DriverTodayPage() {
                         onClick={() => handleDismissBroadcast(b.id)}
                         className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-600 text-white font-extrabold text-[10px] transition"
                       >
-                        Acknowledge ✓
+                        {tr('Acknowledge ✓')}
                       </button>
                     </div>
                   </div>
@@ -3384,7 +3928,7 @@ export default function DriverTodayPage() {
         )}
         {loading ? (
           <div className="bg-white rounded-2xl p-8 text-center text-sm text-slate-500 shadow-sm border border-slate-200">
-            Loading your assigned jobs…
+            {tr("Loading your assigned jobs…")}
           </div>
         ) : displayedJobs.length === 0 ? (
           <div className="bg-white rounded-2xl p-8 text-center shadow-sm border border-slate-200 space-y-3">
@@ -3392,12 +3936,12 @@ export default function DriverTodayPage() {
               <Truck className="w-6 h-6" />
             </div>
             <div className="text-base font-bold text-slate-700">
-              {viewMode === 'active' ? 'No active jobs assigned' : 'No completed jobs in history'}
+              {viewMode === 'active' ? tr('No active jobs assigned') : tr('No completed jobs in history')}
             </div>
             <p className="text-xs text-slate-500">
               {viewMode === 'active'
-                ? 'Pull or tap Refresh when dispatch assigns or reassigns a job to you.'
-                : 'Jobs you detach or complete will immediately appear here.'}
+                ? tr("Pull or tap Refresh when dispatch assigns or reassigns a job to you.")
+                : tr("Jobs you detach or complete will immediately appear here.")}
             </p>
             <button
               type="button"
@@ -3405,7 +3949,7 @@ export default function DriverTodayPage() {
               className="mt-2 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 text-white font-bold text-xs shadow hover:bg-blue-500 transition"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
-              <span>Refresh Now</span>
+              <span>{tr('Refresh Now')}</span>
             </button>
           </div>
         ) : (
@@ -3417,7 +3961,7 @@ export default function DriverTodayPage() {
                   text: 'text-slate-700',
                   label: '⏳ INACTIVE · WAITING FOR L2',
                 }
-              : getStatusBadgeStyle(job.status);
+              : getStatusBadgeStyle(job);
             const nextStep = getNextStep(job);
             const { pickupName, pickupLat, pickupLng, dropoffName, dropoffLat, dropoffLng } =
               getPickupAndDropoff(job);
@@ -3435,15 +3979,18 @@ export default function DriverTodayPage() {
                 <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-100">
                   <div>
                     <div className="text-base font-extrabold text-slate-900">{job.jobCode}</div>
+                    <div data-testid="driver-job-container" className="text-sm font-mono font-extrabold tracking-wide text-slate-950">
+                      {job.containerNumber}
+                    </div>
                     {(job.tokenNumber || job.pcsTokenNumber) && (
                       <div className="mt-1 flex flex-wrap items-center gap-1.5">
                         <span className="inline-block bg-amber-300 text-slate-900 font-extrabold text-[11px] px-2 py-0.5 rounded">
-                          TOKEN: {job.tokenNumber || job.pcsTokenNumber}
+                          {tr("TOKEN:")} {job.tokenNumber || job.pcsTokenNumber}
                         </span>
                         {formatDriverTokenTimeSlot(job) && (
                           <span className="inline-flex items-center gap-1 bg-blue-100 border border-blue-300 text-blue-900 font-extrabold text-[11px] px-2 py-0.5 rounded">
                             <Clock className="w-3 h-3 text-blue-700" />
-                            <span>SLOT: {formatDriverTokenTimeSlot(job)}</span>
+                            <span>{tr("SLOT:")} {formatDriverTokenTimeSlot(job)}</span>
                           </span>
                         )}
                       </div>
@@ -3452,20 +3999,20 @@ export default function DriverTodayPage() {
                   <span
                     className={`px-2.5 py-1 rounded-full text-[11px] font-extrabold border ${badge.bg} ${badge.text}`}
                   >
-                    {badge.label}
+                    {tr(badge.label)}
                   </span>
                 </div>
 
                 {isInactiveL1 && (
                   <div className="bg-amber-50 border border-amber-300 rounded-xl px-3 py-2 text-[11px] font-bold text-amber-900">
-                    🔒 Inactive until L2 Job is completed — Complete your assigned L2 Empty Return job first to activate this L1 job.
+                    {tr('🔒 Inactive until L2 Job is completed — Complete your assigned L2 Empty Return job first to activate this L1 job.')}
                   </div>
                 )}
 
                 {/* Highlighted Yellow Trailer Box (LogiXL-Connect DashboardScreen parity) */}
                 <div className="bg-amber-100 border border-amber-300 rounded-xl px-3 py-2 flex items-center justify-between">
                   <span className="text-xs font-extrabold text-amber-900">
-                    🚛 TRAILER: {job.assignedTrailerPlate || 'Not Assigned'}
+                    {tr("🚛 TRAILER:")} {job.assignedTrailerPlate || tr('Not Assigned')}
                   </span>
                   <span className="text-[11px] font-bold text-amber-800">
                     {job.jobPhase} · {job.shipmentType}
@@ -3485,7 +4032,7 @@ export default function DriverTodayPage() {
                       type="button"
                       onClick={() => {
                         if (isInactiveL1) {
-                          showToast('Complete your active L2 job first to activate this L1 job.');
+                          showToast(tr("Complete your active L2 job first to activate this L1 job."));
                           return;
                         }
                         setSelectedJobId(job.id);
@@ -3499,7 +4046,7 @@ export default function DriverTodayPage() {
                       <div className="min-w-0 space-y-0.5">
                         <div className="flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-blue-700">
                           <MessageSquare className="w-3.5 h-3.5 shrink-0" />
-                          <span>{latestMsg.senderName || 'Port Operations Desk'}</span>
+                          <span>{latestMsg.senderName || tr("Port Operations Desk")}</span>
                           {hasUrgent && (
                             <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[9px] font-black">
                               URGENT
@@ -3511,7 +4058,7 @@ export default function DriverTodayPage() {
                         </p>
                       </div>
                       <span className="shrink-0 px-2 py-1 rounded-lg bg-blue-600 text-white text-[10px] font-extrabold">
-                        {visibleCardMessages.length} {visibleCardMessages.length === 1 ? 'Msg' : 'Msgs'} →
+                        {visibleCardMessages.length} {visibleCardMessages.length === 1 ? tr("Msg") : tr("Msgs")} →
                       </span>
                     </button>
                   );
@@ -3520,34 +4067,35 @@ export default function DriverTodayPage() {
                 {/* Core Details */}
                 <div className="space-y-1.5 text-xs">
                   <div className="flex justify-between">
-                    <span className="text-slate-500 font-semibold">Customer:</span>
+                    <span className="text-slate-500 font-semibold">{tr('Customer:')}</span>
                     <span className="font-bold text-slate-900 text-right">
                       {job.customerName || 'N/A'}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-500 font-semibold">Client:</span>
+                    <span className="text-slate-500 font-semibold">{tr('Client:')}</span>
                     <span className="font-bold text-slate-900 text-right">
                       {job.clientName || job.warehouseName || 'N/A'}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-500 font-semibold">Client Destination:</span>
+                    <span className="text-slate-500 font-semibold">{tr('Client Destination:')}</span>
                     <span className="font-bold text-slate-900 text-right">
                       {job.clientDestination || job.warehouseName || 'N/A'}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-500 font-semibold">Container:</span>
-                    <span className="font-extrabold text-blue-700 font-mono">
-                      {job.containerNumber} ({job.containerSize} {job.containerType})
+                    <span className="text-slate-500 font-semibold">{tr('Container:')}</span>
+                    <span className="font-mono text-right">
+                      <span className="font-extrabold tracking-wide text-slate-950">{job.containerNumber}</span>{' '}
+                      <span className="font-semibold text-slate-600">({job.containerSize} {job.containerType})</span>
                     </span>
                   </div>
                   {(job.tokenNumber || job.pcsTokenNumber || formatDriverTokenTimeSlot(job)) && (
                     <div className="flex justify-between items-center">
-                      <span className="text-slate-500 font-semibold">Port Token &amp; Slot:</span>
+                      <span className="text-slate-500 font-semibold">{tr('Port Token & Slot:')}</span>
                       <span className="font-extrabold text-amber-800 text-right">
-                        {job.tokenNumber || job.pcsTokenNumber || 'Token'}
+                        {job.tokenNumber || job.pcsTokenNumber || tr("Token")}
                         {formatDriverTokenTimeSlot(job)
                           ? ` • ${formatDriverTokenTimeSlot(job)}`
                           : ''}
@@ -3555,7 +4103,7 @@ export default function DriverTodayPage() {
                     </div>
                   )}
                   <div className="flex justify-between">
-                    <span className="text-slate-500 font-semibold">Allowance:</span>
+                    <span className="text-slate-500 font-semibold">{tr('Allowance:')}</span>
                     <span className="font-extrabold text-emerald-600">
                       AED {Number(job.driverAllowanceAed || 0).toFixed(2)}
                     </span>
@@ -3566,7 +4114,7 @@ export default function DriverTodayPage() {
                 <div className="space-y-2 pt-1 border-t border-slate-100">
                   <div className="flex items-center justify-between gap-2 bg-slate-50 rounded-xl p-2.5 border border-slate-200/80">
                     <div className="min-w-0">
-                      <div className="text-[10px] font-bold uppercase text-slate-400">Pickup</div>
+                      <div className="text-[10px] font-bold uppercase text-slate-400">{tr('Pickup')}</div>
                       <div className="text-xs font-bold text-slate-800 truncate">{pickupName}</div>
                     </div>
                     <button
@@ -3578,13 +4126,13 @@ export default function DriverTodayPage() {
                       className="shrink-0 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold text-[11px] flex items-center gap-1 shadow-sm transition active:scale-95"
                     >
                       <MapPin className="w-3 h-3" />
-                      <span>Navigate</span>
+                      <span>{tr('Navigate')}</span>
                     </button>
                   </div>
 
                   <div className="flex items-center justify-between gap-2 bg-slate-50 rounded-xl p-2.5 border border-slate-200/80">
                     <div className="min-w-0">
-                      <div className="text-[10px] font-bold uppercase text-slate-400">Dropoff</div>
+                      <div className="text-[10px] font-bold uppercase text-slate-400">{tr('Dropoff')}</div>
                       <div className="text-xs font-bold text-slate-800 truncate">{dropoffName}</div>
                     </div>
                     <button
@@ -3596,20 +4144,49 @@ export default function DriverTodayPage() {
                       className="shrink-0 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] flex items-center gap-1 shadow-sm transition active:scale-95"
                     >
                       <MapPin className="w-3 h-3" />
-                      <span>Navigate</span>
+                      <span>{tr('Navigate')}</span>
                     </button>
                   </div>
                 </div>
 
-                {/* Single Next Action Call-To-Action Button */}
+                {/* Newly assigned job: Accept (green) + Reject (red; disabled unless the company allows it).
+                    Accepting happens right here (one tap) and then opens the job. */}
+                {!isInactiveL1 && nextStep?.nextStatus === 'ACCEPTED' ? (
+                  <div className="grid grid-cols-2 gap-2.5" data-testid="driver-accept-reject">
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={() => {
+                        setSelectedJobId(job.id);
+                        handleActionWithEpodCheck(job, 'ACCEPTED', nextStep.label);
+                      }}
+                      className="py-3 rounded-xl font-extrabold text-sm shadow transition flex items-center justify-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white active:scale-95 disabled:opacity-50"
+                    >
+                      ✓ {tr('Accept')}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={submitting || !driverJobRejectEnabled}
+                      onClick={() => void handleRejectJob(job)}
+                      title={driverJobRejectEnabled ? undefined : tr('Rejecting jobs is turned off for your company')}
+                      className="py-3 rounded-xl font-extrabold text-sm shadow transition flex items-center justify-center gap-1.5 bg-rose-600 hover:bg-rose-500 text-white active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed disabled:active:scale-100"
+                    >
+                      ✕ {tr('Reject')}
+                    </button>
+                  </div>
+                ) : (
                 <button
                   type="button"
+                  disabled={submitting && nextStep?.nextStatus === 'ACCEPTED'}
                   onClick={() => {
                     if (isInactiveL1) {
-                      showToast('Complete your active L2 job first to activate this L1 job.');
+                      showToast(tr("Complete your active L2 job first to activate this L1 job."));
                       return;
                     }
                     setSelectedJobId(job.id);
+                    if (nextStep?.nextStatus === 'ACCEPTED') {
+                      handleActionWithEpodCheck(job, 'ACCEPTED', nextStep.label);
+                    }
                   }}
                   className={`w-full py-3 rounded-xl font-extrabold text-sm shadow transition flex items-center justify-center gap-2 ${
                     isInactiveL1
@@ -3619,12 +4196,17 @@ export default function DriverTodayPage() {
                 >
                   <span>
                     {isInactiveL1
-                      ? '🔒 Inactive — Complete L2 Job First'
+                      ? tr('🔒 Inactive — Complete L2 Job First')
+                      : (job.status || '').toUpperCase() === 'AWAITING_TOKEN'
+                      ? tr('⏳ Waiting for Port Token →')
+                      : nextStep?.nextStatus === 'ACCEPTED'
+                      ? tr('✓ Accept Job →')
                       : nextStep
-                      ? `Next Action: ${nextStep.label} →`
-                      : 'View Completed Job Details →'}
+                      ? `${tr('Next Action:')} ${tr(nextStep.label)} →`
+                      : tr('View Completed Job Details →')}
                   </span>
                 </button>
+                )}
               </div>
             );
           })

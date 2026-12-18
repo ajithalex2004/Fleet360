@@ -17,7 +17,22 @@ export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { normalizeTelemetryBatch, processTelemetryBatch } from '@/lib/telematics/gateway-ingest';
-import { requireAuthorizedTenant } from '@/lib/tenant-context';
+import { normalizeProviderPayload, parseProviderId } from '@/lib/telematics/provider-adapters';
+import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+
+function sanitizeBody(raw: unknown): unknown {
+  if (Array.isArray(raw)) {
+    return raw.map((item) =>
+      item && typeof item === 'object' && !Array.isArray(item)
+        ? stripTenantOwnershipFields(item as Record<string, unknown>)
+        : item,
+    );
+  }
+  if (raw && typeof raw === 'object') {
+    return stripTenantOwnershipFields(raw as Record<string, unknown>);
+  }
+  return raw;
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -27,12 +42,32 @@ export async function POST(req: NextRequest) {
     if (!authz.userId) return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
     const { tenantId } = authz;
 
-    const rawBody = await req.json().catch(() => null);
-    if (!rawBody) {
+    const parsedBody = await req.json().catch(() => null);
+    if (!parsedBody) {
       return NextResponse.json({ error: 'Invalid JSON payload' }, { status: 400 });
     }
+    const rawBody = sanitizeBody(parsedBody);
 
-    const pings = normalizeTelemetryBatch(rawBody);
+    const providerHint = parseProviderId(
+      req.nextUrl.searchParams.get('provider') ?? req.headers.get('x-telematics-provider'),
+    );
+
+    let pings = providerHint
+      ? normalizeProviderPayload(providerHint, rawBody).pings
+      : normalizeTelemetryBatch(rawBody);
+
+    let detectedProvider: string | null = providerHint;
+    if (!providerHint && pings.length === 0) {
+      for (const candidate of ['samsara', 'geotab', 'wialon', 'ruptela', 'teltonika'] as const) {
+        const res = normalizeProviderPayload(candidate, rawBody);
+        if (res.pings.length > 0) {
+          pings = res.pings;
+          detectedProvider = candidate;
+          break;
+        }
+      }
+    }
+
     if (pings.length === 0) {
       return NextResponse.json({
         success: false,
@@ -45,6 +80,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       success: true,
+      provider: detectedProvider ?? 'generic',
       ...result,
       timestamp: new Date().toISOString(),
     });

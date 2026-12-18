@@ -13,6 +13,9 @@ import {
   Sparkles,
   Inbox,
   MessageSquare,
+  Navigation,
+  MapPin,
+  UserRound,
 } from 'lucide-react';
 
 interface PublicTicketData {
@@ -42,6 +45,23 @@ interface PublicTicketData {
     etaMinutes?: number;
     trackingStatus?: string;
   } | null;
+  fieldVisit?: {
+    visitNumber: number;
+    status: string;
+    scheduledStartAt: string;
+    scheduledEndAt: string;
+    arrivalWindowStart: string | null;
+    arrivalWindowEnd: string | null;
+    enRouteAt: string | null;
+    arrivedAt: string | null;
+    completedAt: string | null;
+    siteName: string | null;
+    siteAddress: string | null;
+    leadTechnicianName: string | null;
+    distanceKm: number | null;
+    liveEtaMinutes: number | null;
+    lastLocationAt: string | null;
+  } | null;
 }
 
 const DEPT_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -54,7 +74,7 @@ const DEPT_ICONS: Record<string, React.ComponentType<{ className?: string }>> = 
 };
 
 const STATUS_STEPS = [
-  { key: 'Submitted', label: 'Ticket Filed' },
+  { key: 'Submitted', label: 'Request Filed' },
   { key: 'Triage', label: 'Ops Triage' },
   { key: 'Assigned', label: 'Department Handover' },
   { key: 'In Progress', label: 'In Progress' },
@@ -99,12 +119,12 @@ export default function PublicTicketTrackingPage({
       const res = await fetch(`/api/service-tickets/track/${token}`);
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        throw new Error(data.error || 'Ticket not found or link has expired');
+        throw new Error(data.error || 'Request not found or link has expired');
       }
       setTicket(data.ticket);
       setError(null);
-    } catch (err: any) {
-      setError(err.message || 'Failed to load ticket');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to load request');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -127,7 +147,7 @@ export default function PublicTicketTrackingPage({
       <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4">
         <div className="text-center space-y-3">
           <div className="w-12 h-12 border-4 border-violet-500/30 border-t-violet-500 rounded-full animate-spin mx-auto" />
-          <p className="text-sm font-semibold text-slate-400">Loading live ticket status...</p>
+          <p className="text-sm font-semibold text-slate-400">Loading live request status...</p>
         </div>
       </div>
     );
@@ -142,7 +162,7 @@ export default function PublicTicketTrackingPage({
           </div>
           <h2 className="text-lg font-bold text-white">Tracking Link Expired or Invalid</h2>
           <p className="text-xs text-slate-400">
-            {error || 'We could not locate this ticket. Please verify your link or contact fleet support.'}
+            {error || 'We could not locate this request. Please verify your link or contact fleet support.'}
           </p>
           <a
             href="tel:+97180035338"
@@ -185,6 +205,46 @@ export default function PublicTicketTrackingPage({
             Refresh
           </button>
         </header>
+
+        {/* Live Field Service Technician & ETA Banner */}
+        {ticket.fieldVisit && (
+          <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/35 text-emerald-100 flex items-start gap-3 shadow-lg shadow-emerald-500/10">
+            <div className="w-10 h-10 rounded-xl bg-emerald-500/20 flex items-center justify-center shrink-0 text-emerald-300">
+              <Navigation className="w-5 h-5" />
+            </div>
+            <div className="space-y-1.5 flex-1">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <h3 className="text-sm font-bold text-white">
+                  Field Visit #{ticket.fieldVisit.visitNumber} · {ticket.fieldVisit.status.replace('_', ' ')}
+                </h3>
+                {ticket.fieldVisit.liveEtaMinutes != null ? (
+                  <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/25 border border-emerald-400/50 font-bold text-emerald-100">
+                    Live ETA ~{ticket.fieldVisit.liveEtaMinutes} Mins
+                    {ticket.fieldVisit.distanceKm != null ? ` (${ticket.fieldVisit.distanceKm} km away)` : ''}
+                  </span>
+                ) : (
+                  <span className="text-xs px-2.5 py-0.5 rounded-full bg-slate-800 border border-white/10 font-semibold text-slate-200">
+                    {new Date(ticket.fieldVisit.scheduledStartAt).toLocaleString()}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-emerald-100/90">
+                {ticket.fieldVisit.leadTechnicianName && (
+                  <span className="inline-flex items-center gap-1">
+                    <UserRound className="w-3.5 h-3.5 text-emerald-300" />
+                    Technician: <strong className="text-white">{ticket.fieldVisit.leadTechnicianName}</strong>
+                  </span>
+                )}
+                {ticket.fieldVisit.siteName && (
+                  <span className="inline-flex items-center gap-1">
+                    <MapPin className="w-3.5 h-3.5 text-emerald-300" />
+                    <span>{ticket.fieldVisit.siteName}{ticket.fieldVisit.siteAddress ? ` — ${ticket.fieldVisit.siteAddress}` : ''}</span>
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Emergency Recovery Banner (if Towing Dispatched) */}
         {ticket.recovery && (

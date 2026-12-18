@@ -42,6 +42,9 @@ export interface ModuleFeatureDef {
   settingsField?: SettingsFlagField;
 }
 
+export const CUSTOMER_PORTAL_FSM_FLAG = 'customer-mgmt.portal-fsm' as const;
+export const CUSTOMER_PORTAL_TRANSPORT_FLAG = 'customer-mgmt.portal-transport' as const;
+
 const f = (
   module: ModuleKey,
   key: string,
@@ -52,10 +55,10 @@ const f = (
 ): ModuleFeatureDef => ({ key, module, name, description, defaultEnabled, settingsField });
 
 export const MODULE_FEATURES: readonly ModuleFeatureDef[] = [
-  // ── Service & Support Ticketing ──
-  f('service-tickets', 'service-tickets.sla-tracking', 'SLA Tracking', 'SLA timers, breach warnings and escalation on tickets', true),
-  f('service-tickets', 'service-tickets.auto-assignment', 'Auto Assignment', 'Route new tickets to the right team automatically', true),
-  f('service-tickets', 'service-tickets.customer-notifications', 'Customer Notifications', 'Email/SMS updates to the requester as a ticket progresses', true),
+  // ── Field Service Requests ──
+  f('service-tickets', 'service-tickets.sla-tracking', 'SLA Tracking', 'SLA timers, breach warnings and escalation on requests', true),
+  f('service-tickets', 'service-tickets.auto-assignment', 'Auto Assignment', 'Route new requests to the right team automatically', true),
+  f('service-tickets', 'service-tickets.customer-notifications', 'Customer Notifications', 'Email/SMS updates to the requester as a request progresses', true),
 
   // ── AI Agents ──
   f('agents', 'agents.predictive-maintenance', 'Predictive Maintenance Agent', 'AI predictions of upcoming vehicle failures', true),
@@ -101,6 +104,7 @@ export const MODULE_FEATURES: readonly ModuleFeatureDef[] = [
   f('fleet', 'fleet.fuel-management', 'Fuel Management', 'Fuel cards, fuel logs and consumption analytics', true),
   f('fleet', 'fleet.traffic-fines', 'Traffic Fines', 'Fine capture and driver allocation', true),
   f('fleet', 'fleet.tco-analysis', 'TCO Analysis', 'Total cost of ownership per vehicle', true),
+  f('fleet', 'fleet.telematics-connectors', 'Turnkey Telematics Connectors', 'Certified webhook & API connectors for Teltonika, Ruptela, Wialon, Geotab and Samsara', true),
 
   // ── Driver Management ──
   f('driver-mgmt', 'driver-mgmt.performance-scoring', 'Performance Scoring', 'Driver behaviour scoring and coaching', true),
@@ -110,6 +114,8 @@ export const MODULE_FEATURES: readonly ModuleFeatureDef[] = [
   // ── Customer Management ──
   f('customer-mgmt', 'customer-mgmt.hierarchy', 'Customer Hierarchy', 'Region / Department / Unit structure under each customer', true),
   f('customer-mgmt', 'customer-mgmt.credit-control', 'Credit Control', 'Credit limits and holds on customer accounts', false),
+  f('customer-mgmt', CUSTOMER_PORTAL_FSM_FLAG, 'Customer Portal — Field Services (FSM)', 'Allow this tenant to offer the Field Services Customer Portal (service requests, sites, equipment & SLAs)', true),
+  f('customer-mgmt', CUSTOMER_PORTAL_TRANSPORT_FLAG, 'Customer Portal — Transport Services', 'Allow this tenant to offer the Transport Services Customer Portal (Rent-a-Car, Leasing, Logistics, Staff & School Bus)', true),
 
   // ── Booking Portal ──
   f('booking-portal', 'booking-portal.approval-workflow', 'Booking Approvals', 'Line-manager approval before a booking is confirmed', true),
@@ -124,6 +130,7 @@ export const MODULE_FEATURES: readonly ModuleFeatureDef[] = [
   // ── Compliance ──
   f('compliance', 'compliance.expiry-alerts', 'Expiry Alerts', 'Alerts before permits, insurance and registrations expire', true),
   f('compliance', 'compliance.salik', 'Salik Accounts', 'Salik toll account tracking', true),
+  f('compliance', 'compliance.rta-permits', 'RTA & Mulkiya Compliance', 'RTA permits, Mulkiya registrations, and regulatory document vault', true),
 
   // ── Customer App ──
   f('customer', 'customer.self-service-booking', 'Self-Service Booking', 'Customers book and manage trips from the app', true),

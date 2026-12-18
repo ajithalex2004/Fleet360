@@ -109,7 +109,7 @@ export default function AdvanceBillingModal({ onClose }: { onClose: () => void }
       } else {
         setErrorMsg(`Server returned HTTP ${res.status}`);
       }
-    } catch (e) {
+    } catch {
       setErrorMsg('Could not reach the pre-billing endpoint.');
     } finally {
       setLoading(false);

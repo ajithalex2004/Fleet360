@@ -11,6 +11,11 @@
 import { randomInt } from 'crypto';
 import { prisma } from '@/lib/prisma';
 
+/** The raw-SQL part of a Prisma client or transaction. */
+type RawSqlQueryDb = {
+  $queryRawUnsafe<T = unknown>(query: string, ...values: unknown[]): Promise<T>;
+};
+
 // ── Types ──────────────────────────────────────────────────────────────────────
 
 export type CreateDraftJournalEntryParams = {
@@ -102,7 +107,7 @@ export function normalizeLeafGlAccount(code: string, fallbackName: string): { co
     case '2200-LOG':
       return { code: '2110', name: 'Accounts Payable — Trade' };
     case '2210-LOG':
-      return { code: '2120', name: 'Accrued Liabilities' };
+      return { code: '2130', name: 'Accrued Expenses' };
     case '5100':
       return { code: '5120', name: 'Vehicle Maintenance & Repairs' };
     case '5145':
@@ -125,7 +130,7 @@ export function normalizeLeafGlAccount(code: string, fallbackName: string): { co
  * Throws an Error with statusCode = 422 if locked.
  */
 export async function assertPeriodOpen(
-  tx: { $queryRawUnsafe: Function },
+  tx: RawSqlQueryDb,
   tenantId: string,
   dateStr?: string | Date | null,
 ): Promise<void> {
@@ -135,34 +140,16 @@ export async function assertPeriodOpen(
       : new Date(dateStr).toISOString().slice(0, 10)
     : new Date().toISOString().slice(0, 10);
 
-  let rows: Array<{ status?: string; period_name?: string }> = [];
-  try {
-    rows = await tx.$queryRawUnsafe(
-      `SELECT status, period_name
-         FROM finance_periods
-        WHERE tenant_id = $1
-          AND $2::date BETWEEN start_date AND end_date
-          AND status IN ('LOCKED', 'YEAR_END')
-        LIMIT 1`,
-      tenantId,
-      d,
-    );
-  } catch {
-    try {
-      rows = await tx.$queryRawUnsafe(
-        `SELECT status, period_name
-           FROM finance_periods
-          WHERE tenant_id = $1
-            AND $2::date BETWEEN period_from AND period_to
-            AND status IN ('LOCKED', 'YEAR_END')
-          LIMIT 1`,
-        tenantId,
-        d,
-      );
-    } catch {
-      rows = [];
-    }
-  }
+  const rows = await tx.$queryRawUnsafe<Array<{ status?: string; period_name?: string }>>(
+    `SELECT status, period_name
+       FROM finance_periods
+      WHERE tenant_id = $1
+        AND $2::date BETWEEN period_from AND period_to
+        AND status IN ('LOCKED', 'YEAR_END')
+      LIMIT 1`,
+    tenantId,
+    d,
+  );
 
   const locked = rows?.[0];
   if (locked && (locked.status === 'LOCKED' || locked.status === 'YEAR_END')) {
@@ -239,6 +226,7 @@ export async function postOperationalJournalEntry(
 
     const dt = params.entryDate ? new Date(params.entryDate) : new Date();
     const entryDateIso = (Number.isNaN(dt.getTime()) ? new Date() : dt).toISOString().slice(0, 10);
+    await assertPeriodOpen(tx, params.tenantId, entryDateIso);
     const dtObj = new Date(entryDateIso);
     const costCentre = params.costCentre ?? 'GENERAL';
     const currency = params.currency ?? 'AED';
@@ -300,7 +288,17 @@ export async function postOperationalJournalEntry(
 
     for (let i = 0; i < validLines.length; i++) {
       const l = validLines[i];
-      const normalBalance = l.debit >= l.credit ? 'DEBIT' : 'CREDIT';
+      // Determine account's natural normal_balance by CoA class (1xxx/5xxx = DEBIT except 1290 contra-asset; 2xxx/3xxx/4xxx = CREDIT)
+      const normalBalance =
+        l.code === '1290'
+          ? 'CREDIT'
+          : l.code.startsWith('1') || l.code.startsWith('5')
+            ? 'DEBIT'
+            : l.code.startsWith('2') || l.code.startsWith('3') || l.code.startsWith('4')
+              ? 'CREDIT'
+              : l.debit >= l.credit
+                ? 'DEBIT'
+                : 'CREDIT';
       await tx.$executeRawUnsafe(
         `INSERT INTO finance_journal_lines
            (journal_entry_id, line_number, account_code, account_name, description,

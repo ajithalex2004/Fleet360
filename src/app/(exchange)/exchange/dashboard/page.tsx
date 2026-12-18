@@ -24,17 +24,19 @@ import {
   CheckCircle2,
   Activity,
 } from 'lucide-react';
+import { KpiCard, StatGrid } from '@/components/ui/page-theme';
 import { usePartnerMembership } from '@/components/exchange/PartnerMembershipContext';
 import { PartnerTierBadge } from '@/components/exchange/PartnerTierBadge';
+import type { OutsourceAwardRow, OutsourceRequestRow, PartnerComplianceDocRow, PartnerDriverRow, PartnerExceptionRow, PartnerScorecardRow, PartnerVehicleRow } from '@/lib/exchange/client-types';
 
 export default function ExchangeDashboardPage() {
-  const [requests, setRequests] = useState<any[]>([]);
-  const [awards, setAwards] = useState<any[]>([]);
-  const [vehicles, setVehicles] = useState<any[]>([]);
-  const [drivers, setDrivers] = useState<any[]>([]);
-  const [docs, setDocs] = useState<any[]>([]);
-  const [scorecard, setScorecard] = useState<any | null>(null);
-  const [exceptions, setExceptions] = useState<any[]>([]);
+  const [requests, setRequests] = useState<OutsourceRequestRow[]>([]);
+  const [awards, setAwards] = useState<OutsourceAwardRow[]>([]);
+  const [vehicles, setVehicles] = useState<PartnerVehicleRow[]>([]);
+  const [drivers, setDrivers] = useState<PartnerDriverRow[]>([]);
+  const [docs, setDocs] = useState<PartnerComplianceDocRow[]>([]);
+  const [scorecard, setScorecard] = useState<PartnerScorecardRow | null>(null);
+  const [exceptions, setExceptions] = useState<PartnerExceptionRow[]>([]);
   const [recalculatingScorecard, setRecalculatingScorecard] = useState(false);
   const [invoices, setInvoices] = useState<Array<{ totalAmount: string | number; status: string }> | null>(null);
   const [loading, setLoading] = useState(true);
@@ -52,7 +54,7 @@ export default function ExchangeDashboardPage() {
       if (postRes.ok) {
         const postJson = await postRes.json();
         if (postJson?.evaluation) {
-          setScorecard((prev: any) => ({ ...(prev || {}), ...postJson.evaluation }));
+          setScorecard((prev) => ({ ...(prev || {}), ...postJson.evaluation }));
         }
       }
       const getRes = await fetch('/api/exchange/scorecard');
@@ -171,7 +173,7 @@ export default function ExchangeDashboardPage() {
             <span className="text-xs font-bold text-cyan-400 uppercase tracking-wider">
               Transport Partner Dashboard
             </span>
-            {scorecard?.tier && <PartnerTierBadge tier={scorecard.tier} score={scorecard.compositeScore} />}
+            {scorecard?.tier && <PartnerTierBadge tier={scorecard.tier} score={scorecard.compositeScore ?? undefined} />}
           </div>
           <h1 className="text-2xl font-black text-white mt-1">
             {partnerName ? `Welcome back, ${partnerName}` : 'Welcome back'}
@@ -262,61 +264,38 @@ export default function ExchangeDashboardPage() {
       ) : null}
 
       {/* KPI Cards Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <div className="p-5 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-2">
-          <div className="flex items-center justify-between text-slate-400">
-            <span className="text-xs font-semibold">New Requests</span>
-            <div className="p-2 rounded-xl bg-cyan-500/10 text-cyan-400">
-              <Briefcase className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-2xl font-black text-white">{requests.length}</div>
-          <div className="text-[11px] text-cyan-400">Awaiting your quotation</div>
-        </div>
-
-        <div className="p-5 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-2">
-          <div className="flex items-center justify-between text-slate-400">
-            <span className="text-xs font-semibold">Awarded Jobs</span>
-            <div className="p-2 rounded-xl bg-emerald-500/10 text-emerald-400">
-              <Award className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-2xl font-black text-white">{awards.length}</div>
-          <div className="text-[11px] text-emerald-400">Active contracts & trips</div>
-        </div>
-
-        <div className="p-5 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-2">
-          <div className="flex items-center justify-between text-slate-400">
-            <span className="text-xs font-semibold">Fleet & Drivers</span>
-            <div className="p-2 rounded-xl bg-purple-500/10 text-purple-400">
-              <Truck className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-2xl font-black text-white">
-            {`${vehicles.length} ${vehicles.length === 1 ? 'vehicle' : 'vehicles'}`}
-          </div>
-          <div className="text-[11px] text-purple-400">
-            {`${drivers.length} active ${drivers.length === 1 ? 'driver' : 'drivers'}`}
-          </div>
-        </div>
-
-        <div className="p-5 rounded-2xl bg-slate-900/60 border border-slate-800 space-y-2">
-          <div className="flex items-center justify-between text-slate-400">
-            <span className="text-xs font-semibold">Invoiced Revenue</span>
-            <div className="p-2 rounded-xl bg-amber-500/10 text-amber-400">
-              <DollarSign className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="text-2xl font-black text-white">
-            {invoicedTotal === null ? '—' : `AED ${invoicedTotal.toLocaleString(undefined, { maximumFractionDigits: 2 })}`}
-          </div>
-          <div className="text-[11px] text-amber-400">
-            {invoices === null
-              ? 'Invoices unavailable'
-              : `${invoices.length} ${invoices.length === 1 ? 'invoice' : 'invoices'} · ${invoices.filter((i) => i.status === 'PAID').length} paid`}
-          </div>
-        </div>
-      </div>
+      <StatGrid cols={4}>
+        <KpiCard
+          label="New Requests"
+          value={requests.length}
+          sub="Awaiting your quotation"
+          icon={Briefcase}
+          accent="cyan"
+        />
+        <KpiCard
+          label="Awarded Jobs"
+          value={awards.length}
+          sub="Active contracts & trips"
+          icon={Award}
+          accent="emerald"
+        />
+        <KpiCard
+          label="Fleet & Drivers"
+          value={`${vehicles.length} ${vehicles.length === 1 ? 'vehicle' : 'vehicles'}`}
+          sub={`${drivers.length} active ${drivers.length === 1 ? 'driver' : 'drivers'}`}
+          icon={Truck}
+          accent="violet"
+        />
+        <KpiCard
+          label="Invoiced Revenue"
+          value={invoicedTotal === null ? '—' : `AED ${invoicedTotal.toLocaleString(undefined, { maximumFractionDigits: 2 })}`}
+          sub={invoices === null
+            ? 'Invoices unavailable'
+            : `${invoices.length} ${invoices.length === 1 ? 'invoice' : 'invoices'} · ${invoices.filter((i) => i.status === 'PAID').length} paid`}
+          icon={DollarSign}
+          accent="amber"
+        />
+      </StatGrid>
 
       {/* Phase 13: Partner Trust Scorecard, 5-KPI SLA Breakdown & Exception History */}
       <div className="p-6 rounded-3xl bg-slate-900/60 border border-slate-800 space-y-5">
@@ -328,7 +307,7 @@ export default function ExchangeDashboardPage() {
                 Partner Trust Scorecard & 5-Factor SLA Breakdown
               </h2>
               {scorecard?.tier && (
-                <PartnerTierBadge tier={scorecard.tier} score={scorecard.compositeScore} />
+                <PartnerTierBadge tier={scorecard.tier} score={scorecard.compositeScore ?? undefined} />
               )}
               <span className="px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 text-[10px] font-semibold">
                 {Number(scorecard?.completedTrips ?? 0)} / {Number(scorecard?.totalAwardedTrips ?? awards.length)} trips completed
@@ -453,7 +432,7 @@ export default function ExchangeDashboardPage() {
 
           {exceptions.length > 0 ? (
             <div className="space-y-2">
-              {exceptions.slice(0, 4).map((ex: any) => (
+              {exceptions.slice(0, 4).map((ex) => (
                 <div
                   key={ex.id}
                   className="p-3 rounded-2xl bg-slate-950 border border-slate-800 flex flex-col md:flex-row md:items-center justify-between gap-2 text-xs"

@@ -48,7 +48,7 @@ export function TicketingTab({ typeId, scopeId, scopeLookup }: RuleTabProps) {
     <div className="space-y-6 max-w-3xl">
       <Section title="Identification & assignment">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <Field label="Ticket prefix" hint="3-letter code (e.g. MNT for Maintenance)">
+          <Field label="Request prefix" hint="3-letter code (e.g. MNT for Maintenance)">
             <TextInput value={rules.ticketPrefix}
               onChange={e => patch({ ticketPrefix: e.target.value.toUpperCase().slice(0, 6) })}
               placeholder="MNT"
@@ -66,7 +66,7 @@ export function TicketingTab({ typeId, scopeId, scopeLookup }: RuleTabProps) {
       </Section>
 
       <Section title="Priority matrix" hint="Resolution SLA hours per priority">
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <Field label="Low (h)">
             <NumberInput value={rules.priorityMatrix.Low} min={0}
               onChange={v => updateMatrix('Low', v ?? 0)} />
@@ -78,6 +78,10 @@ export function TicketingTab({ typeId, scopeId, scopeLookup }: RuleTabProps) {
           <Field label="High (h)">
             <NumberInput value={rules.priorityMatrix.High} min={0}
               onChange={v => updateMatrix('High', v ?? 0)} />
+          </Field>
+          <Field label="Critical (h)" hint="Leave empty to use the High SLA">
+            <NumberInput value={rules.priorityMatrix.Critical ?? null} min={0}
+              onChange={v => patch({ priorityMatrix: { ...rules.priorityMatrix, Critical: v ?? undefined } })} />
           </Field>
         </div>
       </Section>
@@ -133,7 +137,7 @@ export function TicketingTab({ typeId, scopeId, scopeLookup }: RuleTabProps) {
       </Section>
 
       <Section title="Cross-module bridge"
-        hint="MAINTENANCE-only: when enabled, Acknowledging a ticket also creates a MaintenanceRequest in the maintenance module">
+        hint="MAINTENANCE-only: when enabled, Acknowledging a request also creates a MaintenanceRequest in the maintenance module">
         <Toggle label="Auto-create Maintenance Request on Acknowledge"
           checked={rules.autoCreatesMaintenanceRequest}
           onChange={v => patch({ autoCreatesMaintenanceRequest: v })} />

@@ -1,7 +1,10 @@
 'use client';
 
+import { ContainerNo } from '@/components/logistics/drayage/ContainerNo';
+
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import Link from 'next/link';
+import { formatAbuDhabiDate, formatAbuDhabiDateTime, formatAbuDhabiTime } from '@/lib/time/abu-dhabi';
 import {
   Globe,
   Search,
@@ -23,7 +26,7 @@ import {
   ExternalLink,
   Timer,
 } from 'lucide-react';
-import { PageHeader, Panel, StatusPill } from '@/components/ui/page-theme';
+import { KpiCard, PageHeader, Panel, StatGrid, StatusPill } from '@/components/ui/page-theme';
 
 interface PortalJob {
   id: string;
@@ -389,7 +392,7 @@ export default function ConsigneeTrackingPortalPage() {
       if (!res.ok) throw new Error(data.error || 'Failed to extend ETC');
       showToast(
         'success',
-        `Warehouse offload ETC extended by +${minutesToAdd / 60}h (New ETC: ${new Date(data.etcTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`,
+        `Warehouse offload ETC extended by +${minutesToAdd / 60}h (New ETC: ${formatAbuDhabiTime(data.etcTime)})`,
       );
       await loadData();
     } catch (err) {
@@ -419,7 +422,7 @@ export default function ConsigneeTrackingPortalPage() {
       if (!res.ok) throw new Error(data.error || 'Failed to extend Delivery Order');
       showToast(
         'success',
-        `Delivery Order extended by +3 Days (Valid until ${new Date(data.newDoExpiryDate).toLocaleDateString()})`,
+        `Delivery Order extended by +3 Days (Valid until ${formatAbuDhabiDate(data.newDoExpiryDate)})`,
       );
       await loadData();
     } catch (err) {
@@ -570,7 +573,7 @@ export default function ConsigneeTrackingPortalPage() {
               >
                 <div className="flex items-center justify-between w-full mb-1">
                   <span className="font-mono font-bold text-xs text-[var(--text-main)]">
-                    {job.containerNumber}
+                    <ContainerNo value={job.containerNumber} />
                   </span>
                   <span
                     className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
@@ -605,7 +608,7 @@ export default function ConsigneeTrackingPortalPage() {
               <div>
                 <div className="flex flex-wrap items-center gap-2.5">
                   <span className="px-2.5 py-1 rounded-lg bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 font-mono font-black text-sm">
-                    {activeJob.containerNumber}
+                    <ContainerNo value={activeJob.containerNumber} />
                   </span>
                   <span className="text-xs font-bold text-[var(--text-main)]">
                     {activeJob.containerSize} · {activeJob.containerType} · {activeJob.shippingLine || 'Ocean Line'}
@@ -720,41 +723,35 @@ export default function ConsigneeTrackingPortalPage() {
               }
             >
               <div className="space-y-4 text-xs">
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  <div className="p-3 rounded-xl bg-[var(--bg-main)] border border-[var(--border-subtle)]">
-                    <span className="text-[10px] uppercase text-[var(--text-muted)] block">Estimated Arrival</span>
-                    <strong className="font-mono text-sm text-emerald-400">
-                      {activeJob.status === 'IN_TRANSIT'
+                <StatGrid cols={3}>
+                  <KpiCard
+                    label="Estimated Arrival"
+                    value={
+                      activeJob.status === 'IN_TRANSIT'
                         ? '~18 Mins (On Time)'
                         : currentMilestoneStep >= 4
                         ? 'Arrived at Facility'
-                        : 'Awaiting Gate-Out'}
-                    </strong>
-                    <span className="text-[10px] text-[var(--text-muted)] block mt-0.5">
-                      Corridor: E11 Sheikh Zayed Rd
-                    </span>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-[var(--bg-main)] border border-[var(--border-subtle)]">
-                    <span className="text-[10px] uppercase text-[var(--text-muted)] block">Prime Mover & Chassis</span>
-                    <strong className="font-mono text-sm text-[var(--text-main)]">
-                      {activeJob.assignedVehiclePlate || 'Pending Dispatch'}
-                    </strong>
-                    <span className="text-[10px] text-[var(--text-muted)] block mt-0.5 truncate">
-                      {activeJob.assignedDriverName || 'Driver Unassigned'} · {activeJob.assignedTrailerPlate || '40FT Skeletal'}
-                    </span>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-[var(--bg-main)] border border-[var(--border-subtle)]">
-                    <span className="text-[10px] uppercase text-[var(--text-muted)] block">Port Gate Pass Token</span>
-                    <strong className="font-mono text-sm text-cyan-400">
-                      {activeJob.tokenNumber || 'Pending EDI Token'}
-                    </strong>
-                    <span className="text-[10px] text-[var(--text-muted)] block mt-0.5">
-                      Weight: {((activeJob.cargoWeightKg || 22000) / 1000).toFixed(1)}T Gross
-                    </span>
-                  </div>
-                </div>
+                        : 'Awaiting Gate-Out'
+                    }
+                    sub="Corridor: E11 Sheikh Zayed Rd"
+                    icon={Clock}
+                    accent="emerald"
+                  />
+                  <KpiCard
+                    label="Prime Mover & Chassis"
+                    value={activeJob.assignedVehiclePlate || 'Pending Dispatch'}
+                    sub={`${activeJob.assignedDriverName || 'Driver Unassigned'} · ${activeJob.assignedTrailerPlate || '40FT Skeletal'}`}
+                    icon={Truck}
+                    accent="slate"
+                  />
+                  <KpiCard
+                    label="Port Gate Pass Token"
+                    value={activeJob.tokenNumber || 'Pending EDI Token'}
+                    sub={`Weight: ${((activeJob.cargoWeightKg || 22000) / 1000).toFixed(1)}T Gross`}
+                    icon={ShieldCheck}
+                    accent="cyan"
+                  />
+                </StatGrid>
 
                 {/* Ramp Offloading ETC Countdown & Consignee Self-Service Controls */}
                 <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 flex flex-wrap items-center justify-between gap-3">
@@ -769,7 +766,7 @@ export default function ConsigneeTrackingPortalPage() {
                           <>
                             Expected Empty Release:{' '}
                             <strong className="font-mono text-[var(--text-main)]">
-                              {new Date(activeJob.etcTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                              {formatAbuDhabiTime(activeJob.etcTime)}
                             </strong>
                             {' · '}
                             {new Date(activeJob.etcTime).getTime() <= Date.now()
@@ -821,55 +818,37 @@ export default function ConsigneeTrackingPortalPage() {
               }
             >
               <div className="space-y-4 text-xs">
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  <div className="p-3 rounded-xl bg-[var(--bg-main)] border border-[var(--border-subtle)]">
-                    <span className="text-[10px] uppercase text-[var(--text-muted)] block">DO Expiry Countdown</span>
-                    <strong
-                      className={`font-mono text-sm ${
-                        doCountdown.expired
-                          ? 'text-rose-400'
-                          : doCountdown.urgent
-                          ? 'text-amber-400'
-                          : 'text-emerald-400'
-                      }`}
-                    >
-                      {doCountdown.label}
-                    </strong>
-                    <span className="text-[10px] text-[var(--text-muted)] block mt-0.5">
-                      {activeJob.doExpiryDate
-                        ? `Valid til ${new Date(activeJob.doExpiryDate).toLocaleDateString()}`
-                        : 'Electronic DO Active'}
-                    </span>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-[var(--bg-main)] border border-[var(--border-subtle)]">
-                    <span className="text-[10px] uppercase text-[var(--text-muted)] block">Port Free Days</span>
-                    <strong className="font-mono text-sm text-[var(--text-main)]">
-                      {linkedContainer
+                <StatGrid cols={3}>
+                  <KpiCard
+                    label="DO Expiry Countdown"
+                    value={doCountdown.label}
+                    sub={
+                      activeJob.doExpiryDate
+                        ? `Valid til ${formatAbuDhabiDate(activeJob.doExpiryDate)}`
+                        : 'Electronic DO Active'
+                    }
+                    icon={Clock}
+                    accent={doCountdown.expired ? 'rose' : doCountdown.urgent ? 'amber' : 'emerald'}
+                  />
+                  <KpiCard
+                    label="Port Free Days"
+                    value={
+                      linkedContainer
                         ? `${linkedContainer.demurrage.elapsedDays} / ${linkedContainer.demurrage.freeDaysAllowed} Days Used`
-                        : '2 / 5 Free Days'}
-                    </strong>
-                    <span className="text-[10px] text-[var(--text-muted)] block mt-0.5">
-                      {linkedContainer?.demurrage.tierLabel || 'Free Period (Tier 0)'}
-                    </span>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-[var(--bg-main)] border border-[var(--border-subtle)]">
-                    <span className="text-[10px] uppercase text-[var(--text-muted)] block">Demurrage Exposure</span>
-                    <strong
-                      className={`font-mono text-sm ${
-                        (linkedContainer?.demurrage.accruedPenaltyAed || 0) > 0
-                          ? 'text-rose-400'
-                          : 'text-emerald-400'
-                      }`}
-                    >
-                      AED {(linkedContainer?.demurrage.accruedPenaltyAed || 0).toLocaleString()}
-                    </strong>
-                    <span className="text-[10px] text-[var(--text-muted)] block mt-0.5">
-                      {linkedContainer?.demurrage.status || 'SAFE'}
-                    </span>
-                  </div>
-                </div>
+                        : '2 / 5 Free Days'
+                    }
+                    sub={linkedContainer?.demurrage.tierLabel || 'Free Period (Tier 0)'}
+                    icon={Calendar}
+                    accent="cyan"
+                  />
+                  <KpiCard
+                    label="Demurrage Exposure"
+                    value={`AED ${(linkedContainer?.demurrage.accruedPenaltyAed || 0).toLocaleString()}`}
+                    sub={linkedContainer?.demurrage.status || 'SAFE'}
+                    icon={AlertTriangle}
+                    accent={(linkedContainer?.demurrage.accruedPenaltyAed || 0) > 0 ? 'rose' : 'emerald'}
+                  />
+                </StatGrid>
 
                 {/* Free Day Utilization Bar */}
                 <div className="p-3.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-subtle)] space-y-1.5">
@@ -936,7 +915,7 @@ export default function ConsigneeTrackingPortalPage() {
                       {/* Stylized Container Seal Visual */}
                       <div className="h-28 rounded-lg bg-gradient-to-br from-slate-900 via-blue-950/60 to-slate-900 border border-slate-800 flex flex-col items-center justify-center p-3 text-center relative overflow-hidden">
                         <ShieldCheck className="w-7 h-7 text-cyan-400 mb-1" />
-                        <div className="font-mono font-bold text-[11px] text-white">
+                        <div className="font-mono font-extrabold text-[11px] text-white">
                           {activeJob.containerNumber}
                         </div>
                         <div className="font-mono text-[10px] text-emerald-400">
@@ -1000,12 +979,7 @@ export default function ConsigneeTrackingPortalPage() {
                         </div>
                         <span className="text-[8px] font-mono text-slate-400 mt-0.5">
                           {activeJob.podSignedAt
-                            ? new Date(activeJob.podSignedAt).toLocaleString([], {
-                                month: 'short',
-                                day: 'numeric',
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })
+                            ? formatAbuDhabiDateTime(activeJob.podSignedAt)
                             : 'Verified Digital Stamp'}
                         </span>
                       </div>
@@ -1047,10 +1021,7 @@ export default function ConsigneeTrackingPortalPage() {
                               {log.status}
                             </span>
                             <span className="text-[10px] text-[var(--text-muted)]">
-                              {new Date(log.timestamp).toLocaleTimeString([], {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                              })}{' '}
+                              {formatAbuDhabiTime(log.timestamp)}{' '}
                               · {log.actor}
                             </span>
                           </div>
@@ -1087,7 +1058,7 @@ export default function ConsigneeTrackingPortalPage() {
                   Confirm Container Destuffing Complete
                 </h3>
                 <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                  {activeJob.containerNumber} at {activeJob.warehouseName}
+                  <ContainerNo value={activeJob.containerNumber} /> at {activeJob.warehouseName}
                 </p>
               </div>
               <button
@@ -1175,7 +1146,7 @@ export default function ConsigneeTrackingPortalPage() {
                   Digital Sign-on-Glass ePOD Certificate
                 </h3>
                 <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-                  Container {activeJob.containerNumber} · {activeJob.jobCode}
+                  Container <ContainerNo value={activeJob.containerNumber} /> · {activeJob.jobCode}
                 </p>
               </div>
               <button

@@ -19,6 +19,7 @@ import { prisma } from '@/lib/prisma';
 import { runAsTenant, runOutsideRlsScope } from '@/lib/rls-scope';
 import { appUrl, sendTemplatedEmail, tenantEmailContext } from '@/lib/email-templates';
 import { tenantContact } from '@/lib/tenant-contact';
+import { sendPushToDriver } from '@/lib/push/unified-dispatcher';
 import type { EmailLocale } from '@/lib/email-templates/catalogue';
 
 export const MILESTONE_TEMPLATE: Record<string, string> = {
@@ -134,6 +135,27 @@ export function notifyShipmentStatus(args: {
       etaTime: s.eta_at ? formatGst(s.eta_at, l) : '',
       reason: args.reason?.trim() ?? '',
     }));
+    // Notify the assigned driver via live mobile/web push on dispatch or cancellation
+    if (s.assigned_driver_id && (args.status === 'DISPATCHED' || args.status === 'CANCELLED')) {
+      const shipmentRef = s.shipment_no || args.shipmentOrderId.slice(0, 8);
+      await sendPushToDriver(
+        s.assigned_driver_id,
+        {
+          title:
+            args.status === 'DISPATCHED'
+              ? `New Shipment Dispatched: ${shipmentRef}`
+              : `Shipment Cancelled: ${shipmentRef}`,
+          body:
+            args.status === 'DISPATCHED'
+              ? `${s.origin_name ?? 'Origin'} → ${s.destination_name ?? 'Destination'}`
+              : args.reason?.trim() || 'This shipment has been cancelled by dispatch.',
+          url: '/driver-app',
+          tag: `logistics-shipment-${shipmentRef}`,
+          data: { type: 'LOGISTICS_SHIPMENT', shipmentOrderId: args.shipmentOrderId, status: args.status },
+        },
+        { tenantId: args.tenantId, module: 'logistics' },
+      ).catch(() => undefined);
+    }
   });
 }
 

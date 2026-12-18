@@ -18,17 +18,34 @@
  */
 
 'use client';
+import { useDriverTr } from '@/lib/i18n/use-driver-tr';
+import { MobileSettingsMenu } from '@/components/mobile/MobileSettingsMenu';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useMobileI18n, MobileLanguage } from '@/contexts/MobileLanguageContext';
 import { useMobileTheme } from '@/contexts/MobileThemeContext';
 import { getApiEndpoint, parseJsonSafely } from '@/lib/api-endpoint';
 import {
+  resetAutoPushSessionCache,
+  triggerAutoEnableMobilePushOnce,
+} from '@/lib/push/auto-enable';
+import { formatAbuDhabiTime } from '@/lib/time/abu-dhabi';
+import {
+  authenticateWithBiometric,
+  detectBiometricCapability,
+  enrollDeviceBiometric,
+  fetchBiometricStatus,
+  getLocalBiometricHint,
+  getRememberedEmail,
+  saveRememberedEmail,
+  type BiometricCapability,
+  type LocalBiometricHint,
+} from '@/lib/auth/biometric-client';
+import {
   startResilientDriverTelemetryWatcher,
   checkAndApplyDriverOtaLiveUpdate,
   enqueueOfflineGpsSample,
   drainOfflineGpsSamples,
-  LOCAL_OTA_BUNDLE_VERSION,
   type TelemetryWatcherHandle,
   type OtaSyncStatus,
 } from '@/lib/driver-native-bridge';
@@ -319,14 +336,14 @@ const UI_STRINGS: Record<MobileLanguage, Record<string, string>> = {
     step2Badge: 'Step 2 · Prime Mover Assignment',
     vehiclePromptTitle: 'Enter Vehicle ID & Odometer',
     vehiclePromptSubtitle: 'Confirm your vehicle and dashboard odometer reading to view your assigned jobs.',
-    assignedVehicleLabel: 'Select Vehicle',
+    assignedVehicleLabel: 'Enter Vehicle ID/Plate No.',
     assignedToProfile: '★ Assigned to Profile',
     noVehicleAssigned: 'No Vehicle Assigned',
-    blankVehicleOption: '— Blank / Enter Vehicle ID or Plate Manually —',
+    blankVehicleOption: '— Select Vehicle —',
     customVehicleLabel: 'Enter Vehicle ID / License Plate *',
     customVehiclePlaceholder: 'Enter Vehicle ID or Plate (e.g. DXB-41087, PM-001)',
     startingOdometerLabel: 'Starting Odometer (km) *',
-    useLast: 'Use last:',
+    useLast: 'Last recorded:',
     odometerHint: 'Verify reading against the physical vehicle instrument cluster.',
     confirmButton: 'Confirm & Open My Jobs',
     startingChecklist: 'Opening My Jobs…',
@@ -358,14 +375,14 @@ const UI_STRINGS: Record<MobileLanguage, Record<string, string>> = {
     step2Badge: 'الخطوة ٢ · تعيين المركبة',
     vehiclePromptTitle: 'أدخل رقم المركبة وقراءة العداد',
     vehiclePromptSubtitle: 'تحقق من مركبتك وقراءة العداد لعرض مهامك المخصصة.',
-    assignedVehicleLabel: 'اختر المركبة',
+    assignedVehicleLabel: 'أدخل رقم المركبة / رقم اللوحة',
     assignedToProfile: '★ مخصصة لحسابك',
     noVehicleAssigned: 'غير مخصصة لمركبة',
-    blankVehicleOption: '— فارغ / إدخال رقم المركبة أو اللوحة يدوياً —',
+    blankVehicleOption: '— اختر المركبة —',
     customVehicleLabel: 'أدخل رقم المركبة أو رقم اللوحة *',
     customVehiclePlaceholder: 'مثال: DXB-41087 أو PM-001',
     startingOdometerLabel: 'عداد المسافات الأولي (كم) *',
-    useLast: 'استخدام السابق:',
+    useLast: 'آخر قراءة مسجلة:',
     odometerHint: 'تأكد من مطابقة القراءة مع شاشة عداد المركبة الفعلية.',
     confirmButton: 'تأكيد وعرض مهامي',
     startingChecklist: 'جار فتح مهامي…',
@@ -397,14 +414,14 @@ const UI_STRINGS: Record<MobileLanguage, Record<string, string>> = {
     step2Badge: 'चरण 2 · वाहन असाइनमेंट',
     vehiclePromptTitle: 'वाहन आईडी और ओडोमीटर दर्ज करें',
     vehiclePromptSubtitle: 'अपने जॉब्स देखने के लिए अपने वाहन और डैशबोर्ड ओडोमीटर की पुष्टि करें।',
-    assignedVehicleLabel: 'वाहन चुनें',
+    assignedVehicleLabel: 'वाहन आईडी / प्लेट नंबर दर्ज करें',
     assignedToProfile: '★ प्रोफ़ाइल को सौंपा गया',
     noVehicleAssigned: 'कोई वाहन असाइन नहीं है',
-    blankVehicleOption: '— खाली / वाहन आईडी या प्लेट मैन्युअल दर्ज करें —',
+    blankVehicleOption: '— वाहन चुनें —',
     customVehicleLabel: 'वाहन आईडी या लाइसेंस प्लेट दर्ज करें *',
     customVehiclePlaceholder: 'वाहन आईडी या प्लेट दर्ज करें (उदा. DXB-41087, PM-001)',
     startingOdometerLabel: 'प्रारंभिक ओडोमीटर (किमी) *',
-    useLast: 'पिछला उपयोग करें:',
+    useLast: 'पिछली दर्ज रीडिंग:',
     odometerHint: 'वाहन के वास्तविक क्लस्टर से रीडिंग का मिलान करें।',
     confirmButton: 'पुष्टि करें और मेरे जॉब्स खोलें',
     startingChecklist: 'मेरे जॉब्स खुल रहे हैं…',
@@ -421,8 +438,9 @@ const UI_STRINGS: Record<MobileLanguage, Record<string, string>> = {
 };
 
 export default function DriverAppLauncher() {
+  const tr = useDriverTr();
   const router = useRouter();
-  const { language, setLanguage } = useMobileI18n();
+  const { language } = useMobileI18n();
   const txt = UI_STRINGS[language] || UI_STRINGS.en;
   const [showServerModal, setShowServerModal] = useState(false);
   const [serverUrlInput, setServerUrlInput] = useState('');
@@ -471,7 +489,7 @@ export default function DriverAppLauncher() {
     heading: number | null;
     updatedAt: number;
   } | null>(null);
-  const [otaStatus, setOtaStatus] = useState<OtaSyncStatus | null>(null);
+  const [, setOtaStatus] = useState<OtaSyncStatus | null>(null);
   const [telemetryMode, setTelemetryMode] = useState<'NATIVE_FOREGROUND_SERVICE' | 'WAKE_LOCK_WEB_WATCH' | null>(null);
 
   // Activate GPS ONLY after the driver has logged in (never on the unauthenticated login screen)
@@ -644,26 +662,34 @@ export default function DriverAppLauncher() {
     };
   }, []);
 
-  // WebAuthn probe
-  const [webAuthnSupported, setWebAuthnSupported] = useState(false);
+  // Biometric capability probe (Native Android BiometricPrompt + WebAuthn Passkey)
+  const [bioCap, setBioCap] = useState<BiometricCapability>({
+    available: false,
+    mode: 'none',
+    label: '',
+  });
+  const [bioHint, setBioHint] = useState<LocalBiometricHint | null>(null);
+  const [bioEnrolled, setBioEnrolled] = useState(false);
+  const [bioEnrolling, setBioEnrolling] = useState(false);
+  const [bioSuccessMsg, setBioSuccessMsg] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    async function probe() {
-      try {
-        if (
-          typeof window === 'undefined' ||
-          !window.PublicKeyCredential ||
-          typeof window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable !== 'function'
-        ) {
-          if (!cancelled) setWebAuthnSupported(false);
-          return;
-        }
-        const ok = await window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
-        if (!cancelled) setWebAuthnSupported(ok);
-      } catch {
-        if (!cancelled) setWebAuthnSupported(false);
+    try {
+      const remembered = getRememberedEmail('driver');
+      if (remembered) setUsername((prev) => prev || remembered);
+      const hint = getLocalBiometricHint('driver');
+      if (hint) {
+        setBioHint(hint);
+        setBioEnrolled(true);
       }
+    } catch {
+      // ignore storage errors
+    }
+
+    async function probe() {
+      const cap = await detectBiometricCapability();
+      if (!cancelled) setBioCap(cap);
     }
     void probe();
     return () => {
@@ -767,7 +793,7 @@ export default function DriverAppLauncher() {
 
             if (pingRes.ok) {
               setPingsSent((prev) => prev + 1);
-              setLastPingTime(new Date().toLocaleTimeString());
+              setLastPingTime(formatAbuDhabiTime(new Date(), { includeSeconds: true }));
             } else {
               const pingErr = await parseJsonSafely(pingRes);
               if (pingErr?.error) setGpsError(pingErr.error);
@@ -817,6 +843,12 @@ export default function DriverAppLauncher() {
           localStorage.getItem('fleet360_api_host') || 'https://fleet360-app-production.up.railway.app',
           localStorage.getItem('fleet360_driver_name') || 'Driver',
         );
+        localStorage.setItem('fleet360_driver_tracking_active', 'true');
+        triggerAutoEnableMobilePushOnce({
+          appSurface: 'DRIVER_APK',
+          bearerToken: token,
+          apiBase: getApiEndpoint(''),
+        });
       }
       const res = await fetch(getApiEndpoint('/api/driver-app/auth/vehicle-login'), {
         credentials: 'include',
@@ -826,8 +858,7 @@ export default function DriverAppLauncher() {
         const data = await parseJsonSafely(res);
         if (data && data.hasSession && data.vehicle) {
           setActiveVehicle(data.vehicle);
-          const explicitlyDisabled = typeof window !== 'undefined' && localStorage.getItem('fleet360_driver_tracking_active') === 'false';
-          if (!explicitlyDisabled && data.vehicle.canActivateMobileTracking) {
+          if (data.vehicle.canActivateMobileTracking) {
             startMobileTracking(data.vehicle);
           }
           // Immediately transmit login GPS coordinate to the server on session boot
@@ -869,11 +900,18 @@ export default function DriverAppLauncher() {
     setErrorMsg(null);
     try {
       await checkActiveVehicleSession();
-      const r = await fetch(getApiEndpoint('/api/driver-app/auth/biometric/status'), { credentials: 'include' });
-      const data = await parseJsonSafely(r);
+      const savedToken =
+        typeof window !== 'undefined' ? localStorage.getItem('fleet360_session_token') : null;
+      const data = await fetchBiometricStatus({
+        apiBase: getApiEndpoint(''),
+        bearerToken: savedToken,
+      });
       if (data) {
         setBootInfo(data);
-        if (data.hasBiometricRegistered && webAuthnSupported) {
+        if (data.hasBiometricRegistered) {
+          setBioEnrolled(true);
+        }
+        if (data.hasBiometricRegistered && bioCap.available) {
           setPhase('ready');
           return;
         }
@@ -882,7 +920,7 @@ export default function DriverAppLauncher() {
     } catch {
       setPhase('needs-password');
     }
-  }, [webAuthnSupported, checkActiveVehicleSession]);
+  }, [bioCap.available, checkActiveVehicleSession]);
 
   useEffect(() => {
     void loadBoot();
@@ -949,12 +987,12 @@ export default function DriverAppLauncher() {
       const assignedVehicle = assignedVehicles[0] || null;
 
       if (assignedVehicle) {
-        // Driver has an assigned vehicle: ONLY show the assigned vehicle in the Vehicle ID column
-        setFleetVehicles(assignedVehicles);
+        // Driver has an assigned vehicle: pre-select it, but keep the other vehicles selectable
+        setFleetVehicles([...assignedVehicles, ...vehicles.filter((v) => !assignedVehicles.includes(v))]);
         setHasAssignedVehicleOnProfile(true);
         setSelectedVehicle(assignedVehicle);
         setCustomVehicleQuery(assignedVehicle.licensePlate || assignedVehicle.vehicleCode || '');
-        setOdometerInput(assignedVehicle.odometerReading ? String(assignedVehicle.odometerReading) : '');
+        setOdometerInput(''); // driver must enter the current reading (see lastRecordedOdometer)
         if (typeof window !== 'undefined') {
           localStorage.setItem('fleet360_active_vehicle', JSON.stringify(assignedVehicle));
           window.dispatchEvent(new Event('fleet360_vehicle_changed'));
@@ -1011,47 +1049,134 @@ export default function DriverAppLauncher() {
 
   // ── Driver Biometric & Password Auth ───────────────────────────────────────
   const doBiometricLogin = async (usernameHint?: string) => {
+    const targetUsername = (usernameHint || username || bioHint?.email || '').trim();
+    if (!targetUsername) {
+      setErrorMsg(tr("Enter your Driver Email or Employee ID first, then tap Biometric Sign-In."));
+      setPhase('needs-password');
+      return;
+    }
+
     setPhase('authing');
     setErrorMsg(null);
+    setActiveVehicle(null);
+    setSelectedVehicle(null);
+    setHasAssignedVehicleOnProfile(false);
+    setCustomVehicleQuery('');
+    setOdometerInput('');
+
     try {
-      if (
-        typeof window !== 'undefined' &&
-        window.PublicKeyCredential &&
-        typeof window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable === 'function'
-      ) {
-        const hasHardware = await window.PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
-        if (hasHardware) {
-          try {
-            const startModule = await import('@simplewebauthn/browser');
-            const startRes = await fetch(getApiEndpoint('/api/driver-app/auth/biometric/login/start'), {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              credentials: 'include',
-              body: JSON.stringify({ username: usernameHint || username || '' }),
-            });
-            const options = await parseJsonSafely(startRes);
-            if (options) {
-              const assertion = await startModule.startAuthentication(options);
-              await fetch(getApiEndpoint('/api/driver-app/auth/biometric/login/finish'), {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                credentials: 'include',
-                body: JSON.stringify({ response: assertion, driverId: options.driverId }),
-              });
-            }
-          } catch {}
-        }
-      }
+      const data = await authenticateWithBiometric({
+        surface: 'driver',
+        username: targetUsername,
+        apiBase: getApiEndpoint(''),
+      });
+
+      const displayName =
+        [data.user?.firstName, data.user?.lastName].filter(Boolean).join(' ').trim() ||
+        data.user?.email ||
+        targetUsername;
+      const resolvedDriverEmail = data.user?.email || targetUsername;
 
       if (typeof window !== 'undefined') {
+        const activeSessionToken = data.driverSessionToken || data.sessionToken;
+        if (activeSessionToken) {
+          localStorage.setItem('fleet360_session_token', activeSessionToken);
+          const w = window as unknown as {
+            Fleet360Android?: {
+              syncAuthSession?: (t: string, h: string, n: string) => void;
+            };
+          };
+          w.Fleet360Android?.syncAuthSession?.(
+            activeSessionToken,
+            localStorage.getItem('fleet360_api_host') || 'https://fleet360-app-production.up.railway.app',
+            displayName,
+          );
+          triggerAutoEnableMobilePushOnce({
+            appSurface: 'DRIVER_APK',
+            bearerToken: activeSessionToken,
+            apiBase: getApiEndpoint(''),
+            deviceLabel: `Driver App (${displayName})`,
+          });
+        }
         localStorage.setItem('fleet360_driver_authenticated', 'true');
-        localStorage.setItem('fleet360_driver_name', usernameHint || username || 'Driver');
+        localStorage.setItem('fleet360_driver_tracking_active', 'true');
+        localStorage.setItem('fleet360_driver_email', resolvedDriverEmail);
+        localStorage.setItem('fleet360_driver_name', displayName);
+        saveRememberedEmail('driver', resolvedDriverEmail);
+        setBioEnrolled(true);
         window.dispatchEvent(new Event('fleet360_vehicle_changed'));
       }
 
-      await proceedToVehicleOdometer(usernameHint || username || 'Driver', usernameHint || username);
-    } catch {
-      await proceedToVehicleOdometer(usernameHint || username || 'Driver', usernameHint || username);
+      // Immediately signal DRIVER_LOGIN (so server shows Online from login time) + live GPS ping
+      const bioToken =
+        data.driverSessionToken ||
+        data.sessionToken ||
+        (typeof window !== 'undefined' ? localStorage.getItem('fleet360_session_token') : null);
+      const bioPingHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (bioToken) bioPingHeaders['Authorization'] = `Bearer ${bioToken}`;
+      void fetch(getApiEndpoint('/api/driver/jobs/DRIVER_TELEMETRY/status'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: bioPingHeaders,
+        body: JSON.stringify({
+          action: 'DRIVER_LOGIN',
+          driverName: displayName,
+        }),
+      }).catch(() => {});
+
+      void captureImmediateLoginCoords().then((coords) => {
+        if (!coords) return;
+        void fetch(getApiEndpoint('/api/driver/jobs/DRIVER_TELEMETRY/status'), {
+          method: 'POST',
+          credentials: 'include',
+          headers: bioPingHeaders,
+          body: JSON.stringify({
+            action: 'LOCATION_PING',
+            latitude: coords.lat,
+            longitude: coords.lng,
+            speedKmh: coords.speedKmh,
+            heading: coords.heading,
+            driverName: displayName,
+          }),
+        }).catch(() => {});
+      });
+
+      await proceedToVehicleOdometer(displayName, resolvedDriverEmail);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : tr("Biometric verification failed. Please sign in with your password."),
+      );
+      setPhase('needs-password');
+    }
+  };
+
+  const handleEnrollDriverBiometric = async () => {
+    setBioEnrolling(true);
+    setErrorMsg(null);
+    setBioSuccessMsg(null);
+    try {
+      const token =
+        typeof window !== 'undefined' ? localStorage.getItem('fleet360_session_token') : null;
+      const res = await enrollDeviceBiometric({
+        surface: 'driver',
+        apiBase: getApiEndpoint(''),
+        bearerToken: token,
+        appName: 'Fleet360 Driver',
+        userLabel: driverInfo?.email || driverInfo?.name || username || 'Driver',
+      });
+      setBioEnrolled(true);
+      setBioHint(getLocalBiometricHint('driver'));
+      setBioSuccessMsg(
+        `Biometric sign-in enabled (${res.deviceName}). Next time use 1-tap Fingerprint / Face ID!`,
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : tr("Unable to enable biometric sign-in right now."),
+      );
+    } finally {
+      setBioEnrolling(false);
     }
   };
 
@@ -1070,7 +1195,7 @@ export default function DriverAppLauncher() {
     }
     const trimmedEmail = username.trim();
     if (!trimmedEmail || !password) {
-      setErrorMsg('Please enter your Driver Email and Password.');
+      setErrorMsg(tr("Please enter your Driver Email and Password."));
       setPhase('needs-password');
       return;
     }
@@ -1087,7 +1212,7 @@ export default function DriverAppLauncher() {
       const data = await parseJsonSafely(r);
 
       if (!r.ok) {
-        setErrorMsg(data?.message || data?.error || 'Invalid email or password');
+        setErrorMsg(data?.message || data?.error || tr("Invalid email or password"));
         setPhase('needs-password');
         return;
       }
@@ -1102,33 +1227,62 @@ export default function DriverAppLauncher() {
         if (activeSessionToken) {
           localStorage.setItem('fleet360_session_token', activeSessionToken);
           const w = window as unknown as {
-            Fleet360Android?: { syncAuthSession?: (t: string, h: string, n: string) => void };
+            Fleet360Android?: {
+              syncAuthSession?: (t: string, h: string, n: string) => void;
+            };
           };
           w.Fleet360Android?.syncAuthSession?.(
             activeSessionToken,
             localStorage.getItem('fleet360_api_host') || 'https://fleet360-app-production.up.railway.app',
             displayName,
           );
+          triggerAutoEnableMobilePushOnce({
+            appSurface: 'DRIVER_APK',
+            bearerToken: activeSessionToken,
+            apiBase: getApiEndpoint(''),
+            deviceLabel: `Driver App (${displayName})`,
+          });
         }
         localStorage.setItem('fleet360_driver_authenticated', 'true');
+        localStorage.setItem('fleet360_driver_tracking_active', 'true');
         localStorage.setItem('fleet360_driver_email', resolvedDriverEmail);
         localStorage.setItem('fleet360_driver_name', displayName);
+        saveRememberedEmail('driver', resolvedDriverEmail);
         window.dispatchEvent(new Event('fleet360_vehicle_changed'));
+
+        void fetchBiometricStatus({
+          apiBase: getApiEndpoint(''),
+          bearerToken: activeSessionToken,
+        }).then((st) => {
+          if (st) {
+            setBioEnrolled(Boolean(st.hasBiometricRegistered));
+          }
+        });
       }
 
-      // Immediately send login GPS coordinates to the server upon password login
+      // Immediately signal DRIVER_LOGIN (so server shows Online from login time) + live GPS ping
+      const pwdToken =
+        data?.driverSessionToken ||
+        data?.sessionToken ||
+        (typeof window !== 'undefined' ? localStorage.getItem('fleet360_session_token') : null);
+      const pwdPingHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (pwdToken) pwdPingHeaders['Authorization'] = `Bearer ${pwdToken}`;
+      void fetch(getApiEndpoint('/api/driver/jobs/DRIVER_TELEMETRY/status'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: pwdPingHeaders,
+        body: JSON.stringify({
+          action: 'DRIVER_LOGIN',
+          driverName: displayName,
+        }),
+      }).catch(() => {});
+
       void captureImmediateLoginCoords().then((coords) => {
         if (!coords) return;
-        const activeToken =
-          data?.driverSessionToken ||
-          data?.sessionToken ||
-          (typeof window !== 'undefined' ? localStorage.getItem('fleet360_session_token') : null);
-        const pingHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (activeToken) pingHeaders['Authorization'] = `Bearer ${activeToken}`;
         void fetch(getApiEndpoint('/api/driver/jobs/DRIVER_TELEMETRY/status'), {
           method: 'POST',
           credentials: 'include',
-          headers: pingHeaders,
+          headers: pwdPingHeaders,
           body: JSON.stringify({
             action: 'LOCATION_PING',
             latitude: coords.lat,
@@ -1143,7 +1297,7 @@ export default function DriverAppLauncher() {
       // Immediately transition to Vehicle ID & Odometer step
       await proceedToVehicleOdometer(displayName, resolvedDriverEmail);
     } catch (e) {
-      setErrorMsg(e instanceof Error ? e.message : 'Unable to reach server. Please check your connection.');
+      setErrorMsg(e instanceof Error ? e.message : tr("Unable to reach server. Please check your connection."));
       setPhase('needs-password');
     }
   };
@@ -1165,6 +1319,19 @@ export default function DriverAppLauncher() {
   }, [selectedVehicle, customVehicleQuery, fleetVehicles]);
 
   // ── Submit Vehicle ID & Odometer to Start Driver Checklist ────────────────
+  // Odometer must be entered by the driver and can't go below the vehicle's last recorded reading
+  const lastRecordedOdometer = Number(
+    (selectedVehicle || matchedVehicleFromInput)?.odometerReading || 0,
+  );
+  const enteredOdometer = Number(odometerInput);
+  const odometerTooLow =
+    odometerInput.trim() !== '' &&
+    !isNaN(enteredOdometer) &&
+    lastRecordedOdometer > 0 &&
+    enteredOdometer < lastRecordedOdometer;
+  const odometerIsValid =
+    odometerInput.trim() !== '' && !isNaN(enteredOdometer) && enteredOdometer > 0 && !odometerTooLow;
+
   const handleConfirmVehicleAndOdometer = async (e: React.FormEvent) => {
     e.preventDefault();
     const ident = selectedVehicle
@@ -1172,13 +1339,19 @@ export default function DriverAppLauncher() {
       : customVehicleQuery.trim();
 
     if (!ident) {
-      setErrorMsg('Please enter a Vehicle ID / License Plate or select a vehicle.');
+      setErrorMsg(tr("Please enter a Vehicle ID / License Plate or select a vehicle."));
       return;
     }
 
     const odoValue = Number(odometerInput);
+    if (odometerInput.trim() && !isNaN(odoValue) && lastRecordedOdometer > 0 && odoValue < lastRecordedOdometer) {
+      setErrorMsg(
+        `${tr('Odometer cannot be less than the last recorded reading:')} ${lastRecordedOdometer.toLocaleString()} ${tr('km')}`,
+      );
+      return;
+    }
     if (!odometerInput || isNaN(odoValue) || odoValue <= 0) {
-      setErrorMsg('Please enter a valid positive Starting Odometer reading in km.');
+      setErrorMsg(tr("Please enter a valid positive Starting Odometer reading in km."));
       return;
     }
 
@@ -1212,6 +1385,14 @@ export default function DriverAppLauncher() {
         }),
       });
       const vehData = await parseJsonSafely(vehRes);
+      if (!vehRes.ok && vehData?.code === 'ODOMETER_BELOW_CURRENT') {
+        const serverOdo = Number(vehData.currentOdometer || 0);
+        setErrorMsg(
+          `${tr('Odometer cannot be less than the last recorded reading:')} ${serverOdo.toLocaleString()} ${tr('km')}`,
+        );
+        setIsStartingChecklist(false);
+        return;
+      }
 
       if (vehData?.sessionToken && typeof window !== 'undefined') {
         localStorage.setItem('fleet360_session_token', vehData.sessionToken);
@@ -1282,8 +1463,23 @@ export default function DriverAppLauncher() {
       // 5. Immediately transition to Driver Checklist!
       router.push('/driver-app/today');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to initialize shift');
+      setErrorMsg(err instanceof Error ? err.message : tr("Failed to initialize shift"));
       setIsStartingChecklist(false);
+    }
+  };
+
+  // Signed in once the driver has authenticated (vehicle step) or has an active vehicle session.
+  // (driverInfo alone isn't enough: it is also filled from a remembered token while the sign-in form shows.)
+  const isSignedIn = phase === 'vehicle-odometer' || Boolean(activeVehicle);
+
+  // Support-only access to the API Server Endpoint dialog: 7 taps on the logo within 3 s
+  const logoTapsRef = React.useRef<number[]>([]);
+  const handleLogoTap = () => {
+    const now = Date.now();
+    logoTapsRef.current = [...logoTapsRef.current.filter((t) => now - t < 3000), now];
+    if (logoTapsRef.current.length >= 7) {
+      logoTapsRef.current = [];
+      setShowServerModal(true);
     }
   };
 
@@ -1313,6 +1509,16 @@ export default function DriverAppLauncher() {
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (logoutToken) headers.Authorization = `Bearer ${logoutToken}`;
+      const pushToken = typeof window !== 'undefined' ? localStorage.getItem('fleet360_push_device_token') : null;
+      if (pushToken) {
+        localStorage.removeItem('fleet360_push_device_token');
+        void fetch(getApiEndpoint('/api/push/devices'), {
+          method: 'DELETE',
+          credentials: 'include',
+          headers,
+          body: JSON.stringify({ token: pushToken }),
+        }).catch(() => undefined);
+      }
       await fetch(getApiEndpoint('/api/driver/jobs/DRIVER_TELEMETRY/status'), {
         method: 'POST',
         credentials: 'include',
@@ -1331,6 +1537,7 @@ export default function DriverAppLauncher() {
         Fleet360Android?: { stopBackgroundService?: () => void };
       };
       w.Fleet360Android?.stopBackgroundService?.();
+      resetAutoPushSessionCache();
       localStorage.setItem('fleet360_driver_tracking_active', 'false');
       localStorage.removeItem('fleet360_session_token');
       localStorage.removeItem('fleet360_driver_token');
@@ -1358,81 +1565,59 @@ export default function DriverAppLauncher() {
           <button
             type="button"
             onClick={toggleTheme}
-            title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            title={isDark ? tr("Switch to Light Mode") : tr("Switch to Dark Mode")}
             className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-slate-900 text-slate-700 dark:text-amber-300 hover:bg-slate-200 dark:hover:bg-slate-800 transition shadow-sm"
           >
             {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4 text-violet-600" />}
           </button>
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-600 to-indigo-600 shadow-lg shadow-violet-600/30 text-2xl font-black text-white">
-            F
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowServerModal(true)}
-            title={txt.serverHostTitle}
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-300 dark:border-white/10 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition shadow-sm"
-          >
-            <Settings className="h-4 w-4" />
-          </button>
+          {/* Logo. Support only: 7 quick taps open the API Server Endpoint dialog (hidden from drivers). */}
+          {/* eslint-disable-next-line @next/next/no-img-element -- static export (APK) has no image optimizer */}
+          <img
+            src="/logo-fleet360.png"
+            alt="Fleet360"
+            draggable={false}
+            onClick={handleLogoTap}
+            className="h-20 w-20 select-none rounded-2xl bg-white object-contain p-1 shadow-lg ring-1 ring-black/5"
+          />
+          {/* Settings (My Profile / Change Password / Logout) only after sign-in */}
+          {isSignedIn ? (
+            <MobileSettingsMenu
+              onLogout={handleSignOutVehicle}
+              language={language}
+              extraProfileRows={[
+                {
+                  label: tr('Vehicle'),
+                  value:
+                    activeVehicle?.licensePlate ||
+                    activeVehicle?.vehicleCode ||
+                    selectedVehicle?.licensePlate ||
+                    selectedVehicle?.vehicleCode ||
+                    null,
+                },
+              ]}
+            />
+          ) : (
+            <div className="h-9 w-9" aria-hidden="true" />
+          )}
         </div>
         <h1 className="text-2xl font-black tracking-tight text-slate-950 dark:text-white">{txt.appTitle}</h1>
         <p className="mt-1 text-xs font-semibold text-slate-600 dark:text-slate-400">
           {txt.appSubtitle}
         </p>
 
-        {/* OTA Live Update & Background Telemetry Status Pill */}
+        {/* Background Telemetry Status Pill */}
         <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5">
-          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            OTA {otaStatus?.currentBundleVersion || LOCAL_OTA_BUNDLE_VERSION}
-            {otaStatus?.otaApplied ? ' • Live Synced' : ''}
-          </span>
           {telemetryMode && (
             <span className="inline-flex items-center gap-1 rounded-full border border-violet-500/30 bg-violet-500/10 px-2.5 py-0.5 text-[10px] font-bold text-violet-700 dark:text-violet-300">
               <Navigation className="h-2.5 w-2.5" />
               {telemetryMode === 'NATIVE_FOREGROUND_SERVICE'
-                ? 'Android Foreground GPS Active'
-                : 'WakeLock Background GPS Active'}
+                ? tr("Android Foreground GPS Active")
+                : tr("WakeLock Background GPS Active")}
             </span>
           )}
         </div>
 
-        {/* 3-Language Switcher (English / العربية / हिन्दी) */}
-        <div className="mt-3 flex items-center justify-center gap-1 rounded-xl bg-white dark:bg-slate-900/90 p-1 border-2 border-slate-300 dark:border-white/10 max-w-[270px] mx-auto shadow-sm">
-          <button
-            type="button"
-            onClick={() => setLanguage('en')}
-            className={`flex-1 rounded-lg py-1.5 text-xs font-bold transition ${
-              language === 'en'
-                ? 'bg-violet-600 text-white shadow'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
-            }`}
-          >
-            English
-          </button>
-          <button
-            type="button"
-            onClick={() => setLanguage('ar')}
-            className={`flex-1 rounded-lg py-1.5 text-xs font-bold transition ${
-              language === 'ar'
-                ? 'bg-violet-600 text-white shadow'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
-            }`}
-          >
-            العربية
-          </button>
-          <button
-            type="button"
-            onClick={() => setLanguage('hi')}
-            className={`flex-1 rounded-lg py-1.5 text-xs font-bold transition ${
-              language === 'hi'
-                ? 'bg-violet-600 text-white shadow'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
-            }`}
-          >
-            हिन्दी
-          </button>
-        </div>
+        {/* Language switcher now lives in the shared DriverLanguageBar (driver layout), shown on every page */}
       </div>
 
       {/* Alerts */}
@@ -1459,9 +1644,6 @@ export default function DriverAppLauncher() {
                 )}
               </div>
               <h2 className="text-lg font-black text-slate-950 dark:text-white">{txt.vehiclePromptTitle}</h2>
-              <p className="text-xs font-semibold text-slate-600 dark:text-slate-400 mt-0.5">
-                {txt.vehiclePromptSubtitle}
-              </p>
             </div>
 
             <form onSubmit={handleConfirmVehicleAndOdometer} className="space-y-4">
@@ -1471,20 +1653,20 @@ export default function DriverAppLauncher() {
                   <span className="flex items-center gap-1.5">
                     <Car className="h-4 w-4 text-violet-600 dark:text-violet-400" /> {txt.assignedVehicleLabel}
                   </span>
-                  {hasAssignedVehicleOnProfile && selectedVehicle ? (
+                  {selectedVehicle?.isAssignedToMe ? (
                     <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-black">
                       {txt.assignedToProfile}
                     </span>
-                  ) : (
+                  ) : !hasAssignedVehicleOnProfile ? (
                     <span className="text-[10px] text-amber-600 dark:text-amber-400 font-black uppercase">
                       {txt.noVehicleAssigned}
                     </span>
-                  )}
+                  ) : null}
                 </label>
 
                 <select
                   value={selectedVehicle?.id || ''}
-                  disabled={hasAssignedVehicleOnProfile && fleetVehicles.length === 1}
+                  required={fleetVehicles.length > 0}
                   onChange={(e) => {
                     const val = e.target.value;
                     if (!val) {
@@ -1497,12 +1679,12 @@ export default function DriverAppLauncher() {
                     setSelectedVehicle(v);
                     if (v) {
                       setCustomVehicleQuery(v.licensePlate || v.vehicleCode || '');
-                      setOdometerInput(v.odometerReading ? String(v.odometerReading) : '');
+                      setOdometerInput('');
                     }
                   }}
                   className="w-full rounded-xl border-2 border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-slate-950 px-3.5 py-3 text-sm font-bold text-slate-950 dark:text-white focus:border-violet-600 focus:outline-none disabled:opacity-100 disabled:cursor-default"
                 >
-                  {!hasAssignedVehicleOnProfile && (
+                  {(!hasAssignedVehicleOnProfile || !selectedVehicle) && (
                     <option value="">{txt.blankVehicleOption}</option>
                   )}
                   {fleetVehicles.map((v) => (
@@ -1513,120 +1695,23 @@ export default function DriverAppLauncher() {
                 </select>
               </div>
 
-              {/* Enter Vehicle ID / License Plate Column (Locked to assigned plate when driver has an assigned vehicle) */}
-              <div>
-                <label className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-300 mb-1.5 flex items-center justify-between">
-                  <span>{txt.customVehicleLabel}</span>
-                  {(selectedVehicle || matchedVehicleFromInput) && (
-                    <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
-                      ✓ {(selectedVehicle || matchedVehicleFromInput)?.make} {(selectedVehicle || matchedVehicleFromInput)?.model}
-                    </span>
-                  )}
-                </label>
-                <input
-                  type="text"
-                  list="logistics-vehicles-datalist"
-                  required
-                  readOnly={hasAssignedVehicleOnProfile && Boolean(selectedVehicle)}
-                  placeholder={txt.customVehiclePlaceholder}
-                  value={
-                    hasAssignedVehicleOnProfile && selectedVehicle
-                      ? selectedVehicle.licensePlate || selectedVehicle.vehicleCode || ''
-                      : customVehicleQuery
-                  }
-                  onChange={(e) => {
-                    if (hasAssignedVehicleOnProfile && selectedVehicle) return;
-                    const nextVal = e.target.value;
-                    setCustomVehicleQuery(nextVal);
-                    const q = nextVal.trim().toLowerCase();
-                    const compactQ = q.replace(/[^a-z0-9]/g, '');
-                    const match = fleetVehicles.find((v) => {
-                      const plate = (v.licensePlate || '').toLowerCase();
-                      const code = (v.vehicleCode || '').toLowerCase();
-                      return plate === q || code === q || (compactQ.length >= 4 && plate.replace(/[^a-z0-9]/g, '') === compactQ);
-                    });
-                    if (match) {
-                      setSelectedVehicle(match);
-                      if (match.odometerReading) {
-                        setOdometerInput(String(match.odometerReading));
-                      }
-                    } else {
-                      setSelectedVehicle(null);
-                    }
-                  }}
-                  dir="ltr"
-                  className="w-full rounded-xl border-2 border-violet-400 dark:border-violet-500/50 bg-slate-50 dark:bg-slate-950 px-4 py-3 font-mono text-base font-black uppercase text-slate-950 dark:text-white placeholder-slate-400 focus:border-violet-600 focus:outline-none text-left read-only:cursor-default"
-                />
-                <datalist id="logistics-vehicles-datalist">
-                  {fleetVehicles.map((v) => {
-                    const primary = v.licensePlate || v.vehicleCode || '';
-                    return (
-                      <option
-                        key={v.id}
-                        value={primary}
-                        label={`${v.vehicleCode || 'LOGISTICS'} — ${v.make || ''} ${v.model || ''}`}
-                      />
-                    );
-                  })}
-                </datalist>
-                {!hasAssignedVehicleOnProfile && !selectedVehicle && fleetVehicles.length > 0 && (
-                  <div className="mt-2.5 rounded-xl border border-slate-300 dark:border-white/10 bg-slate-50 dark:bg-slate-950/90 p-2.5">
-                    <div className="mb-1.5 flex items-center justify-between">
-                      <span className="text-[10px] font-black uppercase tracking-wider text-violet-600 dark:text-violet-400">
-                        Logistics Vehicles ({fleetVehicles.length}) — Tap to Select:
-                      </span>
-                    </div>
-                    <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
-                      {fleetVehicles
-                        .filter((v) => {
-                          const q = customVehicleQuery.trim().toLowerCase();
-                          if (!q) return true;
-                          const plate = (v.licensePlate || '').toLowerCase();
-                          const code = (v.vehicleCode || '').toLowerCase();
-                          const model = `${v.make || ''} ${v.model || ''}`.toLowerCase();
-                          return plate.includes(q) || code.includes(q) || model.includes(q);
-                        })
-                        .map((v) => {
-                          const plateLabel = v.licensePlate || v.vehicleCode || '';
-                          const codeLabel = v.vehicleCode || 'LOGISTICS';
-                          const isMatched =
-                            customVehicleQuery.trim().toUpperCase() === plateLabel.toUpperCase() ||
-                            customVehicleQuery.trim().toUpperCase() === codeLabel.toUpperCase();
-                          return (
-                            <button
-                              key={v.id}
-                              type="button"
-                              onClick={() => {
-                                setSelectedVehicle(v);
-                                setCustomVehicleQuery(plateLabel);
-                                if (v.odometerReading) {
-                                  setOdometerInput(String(v.odometerReading));
-                                }
-                              }}
-                              className={`w-full flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-left transition ${
-                                isMatched
-                                  ? 'border-violet-500 bg-violet-600/20 text-white'
-                                  : 'border-slate-200 dark:border-white/10 bg-white dark:bg-slate-900/90 text-slate-800 dark:text-slate-200 hover:border-violet-500'
-                              }`}
-                            >
-                              <div>
-                                <span className="font-mono text-xs font-black text-slate-950 dark:text-white">
-                                  {plateLabel}
-                                </span>
-                                <span className="ml-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                                  {v.make} {v.model}
-                                </span>
-                              </div>
-                              <span className="rounded bg-violet-500/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-violet-600 dark:text-violet-300">
-                                {codeLabel}
-                              </span>
-                            </button>
-                          );
-                        })}
-                    </div>
-                  </div>
-                )}
-              </div>
+              {/* Fallback only: no vehicle list could be loaded, so let the driver type the Vehicle ID / Plate */}
+              {fleetVehicles.length === 0 && (
+                <div>
+                  <label className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-300 mb-1.5 block">
+                    {txt.customVehicleLabel}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder={txt.customVehiclePlaceholder}
+                    value={customVehicleQuery}
+                    onChange={(e) => setCustomVehicleQuery(e.target.value)}
+                    dir="ltr"
+                    className="w-full rounded-xl border-2 border-violet-400 dark:border-violet-500/50 bg-slate-50 dark:bg-slate-950 px-4 py-3 font-mono text-base font-black uppercase text-slate-950 dark:text-white placeholder-slate-400 focus:border-violet-600 focus:outline-none text-left"
+                  />
+                </div>
+              )}
 
               {/* Vehicle Summary Card (Only shown when a vehicle is selected or matched) */}
               {(selectedVehicle || matchedVehicleFromInput) && (
@@ -1648,7 +1733,7 @@ export default function DriverAppLauncher() {
                       : ''}
                   </div>
                   <div className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 pt-0.5">
-                    📱 Mobile GPS tracking ready
+                    {tr("📱 Mobile GPS tracking ready")}
                   </div>
                 </div>
               )}
@@ -1659,22 +1744,10 @@ export default function DriverAppLauncher() {
                   <label className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-300 flex items-center gap-1.5">
                     <Gauge className="h-4 w-4 text-cyan-600 dark:text-cyan-400" /> {txt.startingOdometerLabel}
                   </label>
-                  {(selectedVehicle?.odometerReading || matchedVehicleFromInput?.odometerReading) && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setOdometerInput(
-                          String(selectedVehicle?.odometerReading || matchedVehicleFromInput?.odometerReading)
-                        )
-                      }
-                      className="text-[11px] font-bold text-cyan-600 dark:text-cyan-400 hover:underline"
-                    >
-                      {txt.useLast}{' '}
-                      {Number(
-                        selectedVehicle?.odometerReading || matchedVehicleFromInput?.odometerReading
-                      ).toLocaleString()}{' '}
-                      km
-                    </button>
+                  {lastRecordedOdometer > 0 && (
+                    <span className="text-[11px] font-bold text-cyan-600 dark:text-cyan-400" data-testid="last-recorded-odometer">
+                      {txt.useLast} <span dir="ltr">{lastRecordedOdometer.toLocaleString()}</span> {tr("km")}
+                    </span>
                   )}
                 </div>
 
@@ -1684,25 +1757,32 @@ export default function DriverAppLauncher() {
                     required
                     min="0"
                     step="1"
-                    placeholder="Enter current odometer reading"
+                    placeholder={tr("Enter current odometer reading")}
                     value={odometerInput}
                     onChange={(e) => setOdometerInput(e.target.value)}
                     dir="ltr"
-                    className="w-full rounded-xl border-2 border-slate-300 dark:border-white/10 bg-slate-50 dark:bg-slate-950 px-4 py-3.5 font-mono text-xl font-black text-cyan-700 dark:text-cyan-300 placeholder-slate-400 focus:border-cyan-500 focus:outline-none pr-14 text-left"
+                    className="w-full rounded-xl border-2 border-slate-300 dark:border-white/10 bg-slate-50 dark:bg-slate-950 px-4 py-3.5 font-mono text-xl font-black text-cyan-700 dark:text-cyan-300 placeholder-slate-400 focus:border-cyan-500 focus:outline-none pe-14 text-left"
                   />
-                  <span className="absolute right-4 top-1/2 -translate-y-1/2 text-sm font-black text-slate-500 font-mono">
+                  <span className="absolute end-4 top-1/2 -translate-y-1/2 text-sm font-black text-slate-500 font-mono">
                     KM
                   </span>
                 </div>
-                <p className="mt-1 text-[11px] text-slate-400">
-                  {txt.odometerHint}
-                </p>
+                {odometerTooLow ? (
+                  <p role="alert" className="mt-1 text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                    {tr("Odometer cannot be less than the last recorded reading:")}{' '}
+                    <span dir="ltr">{lastRecordedOdometer.toLocaleString()}</span> {tr("km")}
+                  </p>
+                ) : (
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    {tr("Enter the current odometer reading from the vehicle dashboard to continue.")}
+                  </p>
+                )}
               </div>
 
               {/* Submit CTA */}
               <button
                 type="submit"
-                disabled={isStartingChecklist}
+                disabled={isStartingChecklist || !odometerIsValid}
                 className="w-full rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-4 py-3.5 text-sm font-bold text-white shadow-lg shadow-violet-600/30 transition hover:from-violet-500 hover:to-indigo-500 disabled:opacity-50 flex items-center justify-center gap-2"
               >
                 {isStartingChecklist ? (
@@ -1723,9 +1803,42 @@ export default function DriverAppLauncher() {
                   onClick={handleSignOutVehicle}
                   className="text-xs text-slate-500 hover:text-slate-300 transition"
                 >
-                  Need to switch account? Sign out
+                  {tr("Need to switch account? Sign out")}
                 </button>
               </div>
+
+              {/* 1-Tap Biometric Setup Card (Step 2, right after password login) */}
+              {bioCap.available && !bioEnrolled && (
+                <div className="rounded-2xl border border-violet-500/35 bg-violet-500/10 p-3.5 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-violet-600 text-white shadow">
+                      <Fingerprint className="h-5 w-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                        {tr("Enable Fingerprint / Face ID")}
+                      </p>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                        {tr("Faster 1-tap driver sign-in on your next shift")}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={bioEnrolling}
+                    onClick={() => void handleEnrollDriverBiometric()}
+                    className="shrink-0 rounded-xl bg-violet-600 hover:bg-violet-500 px-3 py-2 text-xs font-bold text-white disabled:opacity-50"
+                  >
+                    {bioEnrolling ? tr("Waiting…") : tr("Enable")}
+                  </button>
+                </div>
+              )}
+
+              {bioSuccessMsg && (
+                <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                  ✓ {bioSuccessMsg}
+                </div>
+              )}
             </form>
           </div>
         </div>
@@ -1750,14 +1863,14 @@ export default function DriverAppLauncher() {
             <div className="mt-3 flex items-baseline justify-between">
               <div>
                 <h2 className="text-2xl font-extrabold font-mono tracking-tight text-white">
-                  {activeVehicle.licensePlate || 'NO PLATE'}
+                  {activeVehicle.licensePlate || tr("NO PLATE")}
                 </h2>
                 <p className="text-xs text-slate-400">
                   {activeVehicle.make} {activeVehicle.model} {activeVehicle.year ? `(${activeVehicle.year})` : ''}
                 </p>
               </div>
               <span className="rounded-md bg-slate-800 px-2 py-1 font-mono text-xs text-slate-300 border border-white/10">
-                {activeVehicle.vehicleCode || 'No Code'}
+                {activeVehicle.vehicleCode || tr("No Code")}
               </span>
             </div>
 
@@ -1789,7 +1902,7 @@ export default function DriverAppLauncher() {
           <div className="rounded-3xl border-2 border-slate-300 dark:border-white/10 bg-white dark:bg-slate-900/90 p-6 shadow-xl backdrop-blur space-y-4">
             <div>
               <div className="flex items-center gap-1.5 text-xs font-black text-violet-600 dark:text-violet-400 uppercase tracking-wider mb-1">
-                <KeyRound className="h-4 w-4" /> Driver Sign In
+                <KeyRound className="h-4 w-4" /> {tr("Driver Sign In")}
               </div>
               <h2 className="text-lg font-black text-slate-950 dark:text-white">{txt.driverSignInTitle}</h2>
               <p className="text-xs font-semibold text-slate-600 dark:text-slate-400 mt-0.5">
@@ -1797,16 +1910,31 @@ export default function DriverAppLauncher() {
               </p>
             </div>
 
-            {bootInfo?.hasBiometricRegistered && webAuthnSupported && (
-              <button
-                type="button"
-                onClick={() => doBiometricLogin(bootInfo.usernameHint)}
-                disabled={phase === 'authing'}
-                className="w-full flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-4 py-3.5 text-sm font-bold text-white transition hover:from-violet-500 hover:to-indigo-500 disabled:opacity-50 shadow-md"
-              >
-                <Fingerprint className="h-5 w-5" />
-                {phase === 'authing' ? 'Verifying…' : 'Sign In with Biometric'}
-              </button>
+            {bioCap.available && (bioHint?.email || bootInfo?.hasBiometricRegistered) && (
+              <div className="space-y-3">
+                <button
+                  type="button"
+                  onClick={() => void doBiometricLogin(bioHint?.email || bootInfo?.usernameHint)}
+                  disabled={phase === 'authing'}
+                  className="w-full rounded-2xl bg-gradient-to-r from-violet-600 to-indigo-600 px-4 py-3.5 text-white transition hover:from-violet-500 hover:to-indigo-500 disabled:opacity-50 shadow-lg shadow-violet-600/30 active:scale-[0.98]"
+                >
+                  <div className="flex items-center justify-center gap-2 text-sm font-black">
+                    <Fingerprint className="h-5 w-5" />
+                    <span>{phase === 'authing' ? tr("Verifying…") : txt.biometricSignIn}</span>
+                  </div>
+                  {(bioHint?.email || bootInfo?.usernameHint) && (
+                    <div className="mt-0.5 text-[11px] font-semibold text-white/85 truncate" dir="ltr">
+                      {bioHint?.email || bootInfo?.usernameHint}
+                    </div>
+                  )}
+                </button>
+
+                <div className="flex items-center gap-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  <span className="h-px flex-1 bg-slate-300 dark:bg-white/10" />
+                  <span>{tr("or sign in with password")}</span>
+                  <span className="h-px flex-1 bg-slate-300 dark:bg-white/10" />
+                </div>
+              </div>
             )}
 
             <form
@@ -1823,7 +1951,7 @@ export default function DriverAppLauncher() {
                 <input
                   type="text"
                   required
-                  placeholder="jainu@trexla.ae"
+                  placeholder={tr("jainu@trexla.ae")}
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   dir="ltr"
@@ -1832,7 +1960,7 @@ export default function DriverAppLauncher() {
               </div>
               <div>
                 <label className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-300 mb-1.5 block">
-                  {txt.passwordLabel || 'Password'}
+                  {txt.passwordLabel || tr("Password")}
                 </label>
                 <div className="relative">
                   <input
@@ -1849,7 +1977,7 @@ export default function DriverAppLauncher() {
                     onClick={() => setShowPassword((prev) => !prev)}
                     className="absolute inset-y-0 end-0 flex items-center pe-3.5 text-slate-500 hover:text-slate-800 dark:hover:text-white transition"
                     tabIndex={-1}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    aria-label={showPassword ? tr("Hide password") : tr("Show password")}
                   >
                     {showPassword ? (
                       <EyeOff className="h-5 w-5 text-slate-600 dark:text-slate-400" />
@@ -1866,12 +1994,24 @@ export default function DriverAppLauncher() {
               >
                 {phase === 'authing' ? (
                   <>
-                    <RefreshCw className="h-4 w-4 animate-spin" /> Verifying…
+                    <RefreshCw className="h-4 w-4 animate-spin" /> {tr("Verifying…")}
                   </>
                 ) : (
                   txt.signInButton
                 )}
               </button>
+
+              {bioCap.available && !(bioHint?.email || bootInfo?.hasBiometricRegistered) && (
+                <button
+                  type="button"
+                  onClick={() => void doBiometricLogin(username)}
+                  disabled={phase === 'authing'}
+                  className="w-full flex items-center justify-center gap-2 rounded-xl border-2 border-violet-500/35 bg-violet-500/10 px-4 py-3 text-xs font-bold text-violet-700 dark:text-violet-300 transition hover:bg-violet-500/20 disabled:opacity-50"
+                >
+                  <Fingerprint className="h-4 w-4" />
+                  <span>{txt.biometricSignIn}</span>
+                </button>
+              )}
             </form>
           </div>
         </div>
@@ -1879,7 +2019,7 @@ export default function DriverAppLauncher() {
 
       {/* Footer */}
       <footer className="mt-6 text-center text-[11px] uppercase tracking-wider text-slate-600">
-        Fleet360 v2.5 · Mobile GPS &amp; Telematics
+        {tr("Fleet360 v2.5 · Mobile GPS & Telematics")}
       </footer>
 
       {/* Backend API Server Configuration Modal */}
@@ -1934,7 +2074,7 @@ export default function DriverAppLauncher() {
                 }}
                 className="rounded-xl border border-white/10 bg-slate-800 px-3 py-2.5 text-xs text-slate-300 hover:bg-slate-700 transition"
               >
-                Reset
+                {tr("Reset")}
               </button>
             </div>
           </div>

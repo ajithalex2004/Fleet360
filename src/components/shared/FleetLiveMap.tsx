@@ -26,6 +26,7 @@ import {
   type GMapsMarker,
   type GMapsCircle,
 } from '@/lib/google-maps-loader';
+import { formatAbuDhabiTime } from '@/lib/time/abu-dhabi';
 
 export interface VehiclePosition {
   id: string;
@@ -217,7 +218,7 @@ function generateShareUrls(p: VehiclePosition) {
   const driverText = p.driverName ? `Driver: ${p.driverName} (${p.driverPhone || 'No phone'})` : 'Driver: Unassigned';
   const jobText = p.jobTitle ? `Trip: ${p.jobTitle}` : p.isOnTrip ? 'Active Trip' : '';
   const mapsUrl = `https://maps.google.com/?q=${p.lat},${p.lng}`;
-  const now = new Date().toLocaleTimeString();
+  const now = formatAbuDhabiTime(new Date(), { includeSeconds: true });
 
   const msg = [
     `*Fleet360 Live Vehicle Location*`,

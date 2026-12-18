@@ -19,7 +19,7 @@ import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 import { expandRosterToTrip } from '@/lib/bus-ops/expand-roster';
 
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const policyError = await requireBusOpsRequest(req);
   if (policyError) return policyError;

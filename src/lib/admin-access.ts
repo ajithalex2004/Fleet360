@@ -116,6 +116,8 @@ export const ADMIN_ROUTE_POLICY: Record<string, Partial<Record<Method, AdminLeve
   'seed':                                        { GET: 'platform', POST: 'platform' },
   'seed/leasing':                                { POST: 'platform' },
   'service-config/categories':                   { GET: 'member', POST: 'admin' },
+  'service-config/departments':                  { GET: 'admin', PUT: 'admin' },
+  'service-config/templates/facilities':         { GET: 'admin', POST: 'admin' },
   'service-config/categories/[id]':              { PATCH: 'admin', DELETE: 'admin' },
   'service-config/scopes':                       { GET: 'member', POST: 'admin' },
   'service-config/scopes/[id]':                  { PATCH: 'admin', DELETE: 'admin' },
@@ -137,6 +139,7 @@ export const ADMIN_ROUTE_POLICY: Record<string, Partial<Record<Method, AdminLeve
   'tenants/[id]/api-keys/[id]/revoke':           { POST: 'admin' },
   'tenants/[id]/branding':                       { GET: 'admin', PUT: 'admin' },
   'tenants/[id]/branding/logo':                  { POST: 'admin' },
+  'tenants/[id]/fsm-catalog':                    { GET: 'admin', POST: 'admin' },  // load the FSM catalogue into a tenant
   'tenants/[id]/hard-delete':                    { POST: 'platform' },
   'tenants/[id]/invitations':                    { GET: 'admin', POST: 'admin' },
   // New User form: create or invite a member of this company.

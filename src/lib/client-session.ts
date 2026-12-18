@@ -44,6 +44,52 @@ export function clearClientSession() {
 }
 
 export function requestServerLogout(url = '/api/auth/logout') {
+  // Best-effort deactivate the current browser/APK push token before destroying the session
+  // so a signed-out device never receives push alerts meant for the previous user.
+  try {
+    const pushToken = localStorage.getItem('fleet360_push_device_token');
+    if (pushToken) {
+      localStorage.removeItem('fleet360_push_device_token');
+      void fetch('/api/push/devices', {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        keepalive: true,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: pushToken }),
+      }).catch(() => undefined);
+    }
+  } catch {
+    /* ignore push unregister failures on logout */
+  }
+
+  let backendToken: string | null = null;
+  try {
+    backendToken = localStorage.getItem('xl_backend_token');
+  } catch {
+    /* ignore storage access failures */
+  }
+
+  // When a Go backend JWT is stored in localStorage, prefer keepalive fetch so
+  // we can attach `Authorization: Bearer <token>` and revoke any standalone or
+  // pre-switch Go token atomically alongside HttpOnly cookies.
+  if (backendToken) {
+    try {
+      void fetch(url, {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        keepalive: true,
+        headers: {
+          Authorization: `Bearer ${backendToken}`,
+        },
+      }).catch(() => undefined);
+      return;
+    } catch {
+      /* fall back to sendBeacon */
+    }
+  }
+
   try {
     if (navigator.sendBeacon) {
       const sent = navigator.sendBeacon(url, new Blob([], { type: 'application/json' }));

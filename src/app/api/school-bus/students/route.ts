@@ -30,9 +30,9 @@ export async function GET(req: NextRequest) {
         const limit   = Math.min(100, Number(searchParams.get('limit') ?? 50));
         const offset  = (page - 1) * limit;
 
-        const conditions: string[] = ['s.deleted_at IS NULL'];
-        const params: unknown[] = [];
-        let pi = 1;
+        const conditions: string[] = ['s.tenant_id = $1', 's.deleted_at IS NULL'];
+        const params: unknown[] = [tenantId];
+        let pi = 2;
 
         if (active !== 'all') {
           conditions.push(`s.is_active = $${pi++}`);

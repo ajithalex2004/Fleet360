@@ -109,7 +109,6 @@ export async function GET(req: NextRequest) {
         tx.driverShift.findMany({
           where: {
             tenantId,
-            vehicleId: { in: vehicleIds },
             status: 'ACTIVE',
           },
           select: {
@@ -310,6 +309,9 @@ export async function GET(req: NextRequest) {
       const activeShiftByVehicleId = new Map(
         activeShifts.filter((s) => s.vehicleId).map((s) => [s.vehicleId!, s])
       );
+      const activeShiftByDriverId = new Map(
+        activeShifts.filter((s) => s.driverId).map((s) => [s.driverId, s])
+      );
 
       const devices = vehicles.map((v) => {
         const vehiclePings = pingsByVehicleId.get(v.id) || [];
@@ -342,11 +344,15 @@ export async function GET(req: NextRequest) {
         const prevPing = vehiclePings[1] || null;
 
         const hasHardwareDevice = Boolean(v.deviceId && v.deviceId.trim() !== '');
-        const activeShift = activeShiftByVehicleId.get(v.id);
+        const vehicleShift = activeShiftByVehicleId.get(v.id);
         const assignedDriver = (v.assignedDriverId ? driverById.get(v.assignedDriverId) : null)
-          || (activeShift ? driverById.get(activeShift.driverId) : null)
+          || (vehicleShift ? driverById.get(vehicleShift.driverId) : null)
           || driverByVehicleId.get(v.id)
           || null;
+        const activeShift =
+          vehicleShift ||
+          (assignedDriver ? activeShiftByDriverId.get(assignedDriver.id) : undefined) ||
+          (v.assignedDriverId ? activeShiftByDriverId.get(v.assignedDriverId) : undefined);
 
         const isMobileTracking = Boolean(
           !hasHardwareDevice && ((actualPing && actualPing.source === 'DRIVER_APP') || v.assignedDriverId || assignedDriver)

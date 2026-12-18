@@ -22,7 +22,6 @@ export const dynamic = 'force-dynamic';
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { withTenantRls } from '@/lib/rls';
 import { checkGoogleAuth, optimizeTours, GoogleApiError } from '@/lib/planning/fleet-routing/google-client';
 import { getRouteMatrix } from '@/lib/planning/fleet-routing/matrix-cache';
 import { buildOptimizeToursRequest } from '@/lib/planning/fleet-routing/input-builder';
@@ -30,7 +29,7 @@ import { parseSuccess, normaliseSkipReason } from '@/lib/planning/fleet-routing/
 import { resolveTimeWindow } from '@/lib/planning/fleet-routing/window-resolver';
 import type { ShipmentInput, VehicleInput } from '@/lib/planning/fleet-routing/types';
 
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 export const runtime = 'nodejs';
 
 // ── Fake fixtures (Dubai — Al Khail Gate area) ─────────────────────────────
@@ -56,7 +55,6 @@ export async function POST(req: NextRequest) {
   if (!authz.ok) {
     return NextResponse.json({ error: authz.error }, { status: authz.status });
   }
-  const { tenantId } = authz;
 
   if (process.env.NODE_ENV === 'production') {
     return NextResponse.json({ error: 'spike endpoint is dev-only' }, { status: 403 });

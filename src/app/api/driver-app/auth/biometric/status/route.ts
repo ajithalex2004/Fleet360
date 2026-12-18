@@ -3,89 +3,103 @@ export const dynamic = 'force-dynamic';
 /**
  * src/app/api/driver-app/auth/biometric/status/route.ts
  *
- * Boot-time status the launcher queries. Tells the client whether
- * this device has a registered credential, and whether there's a
- * live session. The launcher uses this to decide:
- *   - skip the launch screen and go straight to /today (if session)
- *   - show biometric prompt (if credential)
- *   - show password form (otherwise)
+ * Returns biometric enrollment status for the currently signed-in user
+ * (Driver App, Technician App, or Staff Web PWA).
  *
- * Auth: the device may have either a live session (cookie) or just
- * a registered credential. We support both: with cookie, return
- * hasSession=true; with credential but no cookie, return
- * hasBiometricRegistered=true so the launcher can prompt the user.
- *
- * Note: this endpoint deliberately doesn't 401 when there's no
- * session — that would prevent the launcher from ever showing the
- * password form. Instead it returns the bits the launcher needs.
+ * Auth:
+ *  - Verifies durable session directly via `resolveBiometricSession(req)`
+ *    (Bearer token, `xl-session`, or `xl-driver-session`).
+ *  - Deliberately returns `{ hasSession: false, hasBiometricRegistered: false }`
+ *    (HTTP 200) without touching tenant tables when unauthenticated so the
+ *    mobile launcher can cleanly show its login screen with zero enumeration.
  */
 
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
-import { getTenantContextOrNull } from '@/lib/tenant-session';
+import {
+  BIOMETRIC_NO_STORE_HEADERS,
+  isNativeAndroidCredential,
+  resolveBiometricSession,
+  resolveCanonicalUserForSession,
+} from '@/lib/auth/biometric';
 
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 export async function GET(req: NextRequest) {
-
-  const authz = requireAuthorizedTenant({ headers: req.headers, nextUrl: req.nextUrl });
-  if (!authz.ok) {
-    return NextResponse.json({ error: authz.error }, { status: authz.status });
+  const session = await resolveBiometricSession(req);
+  if (!session) {
+    return NextResponse.json(
+      {
+        hasSession: false,
+        hasBiometricRegistered: false,
+        hasWebAuthn: false,
+        hasNativeAndroid: false,
+        credentialCount: 0,
+        usernameHint: undefined,
+        devices: [],
+      },
+      { headers: BIOMETRIC_NO_STORE_HEADERS },
+    );
   }
-  const { tenantId } = authz;
 
-  return withTenantRls(prisma, tenantId, async (tx) => {
-    // The cookie name for the driver app is separate from the admin's
-      // so the two audiences are isolated. Both cookies use the same
-      // session token format (we just sign the role into the payload).
-      const driverSession = req.cookies.get('xl-driver-session')?.value;
-      const adminSession = req.cookies.get('xl-session')?.value;
-      // Use either cookie for the hasSession check. In a clean driver
-      // install, only xl-driver-session is set; admin installs never
-      // touch this endpoint so the admin cookie is irrelevant.
-      const hasSession = Boolean(driverSession || adminSession);
+  return withTenantRls(prisma, session.tenantId, async (tx) => {
+    const user = await resolveCanonicalUserForSession(tx, session);
+    if (!user) {
+      return NextResponse.json(
+        {
+          hasSession: true,
+          hasBiometricRegistered: false,
+          hasWebAuthn: false,
+          hasNativeAndroid: false,
+          credentialCount: 0,
+          usernameHint: undefined,
+          devices: [],
+        },
+        { headers: BIOMETRIC_NO_STORE_HEADERS },
+      );
+    }
 
-      // The username hint comes from the existing session so the launcher
-      // can pre-fill the WebAuthn ceremony without asking twice. If
-      // there's no session, return null and let the launcher prompt.
-      let usernameHint: string | undefined;
-      const ctx = getTenantContextOrNull(req);
-      if (ctx) {
-        const u = await tx.user.findUnique({
-          where: { id: ctx.userId },
-          select: { email: true },
-        });
-        usernameHint = u?.email ?? undefined;
-      }
+    const creds = await tx.$queryRaw<
+      Array<{
+        id: string;
+        device_name: string;
+        transports: string[] | null;
+        public_key: string;
+        last_used_at: Date | null;
+        created_at: Date;
+      }>
+    >`
+      SELECT id, device_name, transports, public_key, last_used_at, created_at
+      FROM webauthn_credentials
+      WHERE user_id = ${user.id}::uuid
+        AND tenant_id = ${session.tenantId}::uuid
+      ORDER BY last_used_at DESC NULLS LAST, created_at DESC
+    `;
 
-      // We don't know which user owns the registered credentials on
-      // THIS device (the device has only the credential id, not the
-      // user id). To support multi-user device sign-in, we'd store
-      // a device fingerprint in localStorage and look it up. For the
-      // first cut, the launcher asks for a username hint and the user
-      // types their email — the API confirms ownership.
-      //
-      // Returning hasBiometricRegistered = "this server has any
-      // credentials" is wrong; we want it to mean "this device has
-      // credentials for the user identified by usernameHint". For the
-      // first cut, if the user has a session, we look up their
-      // credentials. If not, we just return false and the launcher
-      // will go to the password path.
-      let hasBiometricRegistered = false;
-      if (ctx) {
-        const creds = await tx.$queryRaw<Array<{ id: string }>>`
-          SELECT id FROM webauthn_credentials
-          WHERE user_id = ${ctx.userId}::uuid
-          LIMIT 1
-        `;
-        hasBiometricRegistered = creds.length > 0;
-      }
+    const devices = creds.map((c) => {
+      const native = isNativeAndroidCredential(c.transports, c.public_key);
+      return {
+        id: c.id,
+        deviceName: c.device_name,
+        mode: native ? ('native-android' as const) : ('webauthn' as const),
+        lastUsedAt: c.last_used_at ? c.last_used_at.toISOString() : null,
+        createdAt: c.created_at.toISOString(),
+      };
+    });
 
-      return NextResponse.json({
-        hasSession,
-        hasBiometricRegistered,
-        usernameHint,
-      });
+    const hasNativeAndroid = devices.some((d) => d.mode === 'native-android');
+    const hasWebAuthn = devices.some((d) => d.mode === 'webauthn');
+
+    return NextResponse.json(
+      {
+        hasSession: true,
+        hasBiometricRegistered: devices.length > 0,
+        hasWebAuthn,
+        hasNativeAndroid,
+        credentialCount: devices.length,
+        usernameHint: user.email,
+        devices,
+      },
+      { headers: BIOMETRIC_NO_STORE_HEADERS },
+    );
   });
 }
-

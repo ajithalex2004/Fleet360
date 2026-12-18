@@ -23,6 +23,7 @@ import {
   Gauge,
 } from 'lucide-react';
 import { PageHeader, KpiCard, Panel } from '@/components/ui/page-theme';
+import { formatAbuDhabiIsoDate, formatAbuDhabiTime } from '@/lib/time/abu-dhabi';
 import {
   fetchDrayageWorkspaceCached,
   getCachedDrayageData,
@@ -378,7 +379,7 @@ export default function DrayageAnalyticsPage() {
     link.setAttribute('href', encoded);
     link.setAttribute(
       'download',
-      `drayage_analytics_${timeRange}d_${new Date().toISOString().slice(0, 10)}.csv`,
+      `drayage_analytics_${timeRange}d_${formatAbuDhabiIsoDate()}.csv`,
     );
     document.body.appendChild(link);
     link.click();
@@ -1112,7 +1113,7 @@ export default function DrayageAnalyticsPage() {
                   {(obsReport?.recentTraces || []).map((tr) => (
                     <tr key={tr.id} className="hover:bg-[var(--bg-surface-hover)] transition-colors">
                       <td className="py-2 px-3 font-mono text-[11px] text-[var(--text-muted)]">
-                        {new Date(tr.timestamp).toLocaleTimeString()}
+                        {formatAbuDhabiTime(tr.timestamp, { includeSeconds: true })}
                       </td>
                       <td className="py-2 px-3 font-mono font-semibold">
                         <span

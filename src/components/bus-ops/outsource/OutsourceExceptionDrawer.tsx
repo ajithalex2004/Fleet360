@@ -8,20 +8,18 @@
 'use client';
 
 import React, { useState } from 'react';
-import {
-  X,
-  AlertTriangle,
-  CheckCircle2,
-  Truck,
-  User,
-  ShieldAlert,
-  Send,
-  RefreshCw,
-} from 'lucide-react';
+import { X, CheckCircle2, ShieldAlert, RefreshCw } from 'lucide-react';
 import { OutsourceExceptionType } from '@prisma/client';
 
+interface OutsourceAward {
+  id: string;
+  tenantId?: string;
+  partnerId?: string;
+  request?: { requestNumber?: string | null } | null;
+}
+
 interface OutsourceExceptionDrawerProps {
-  award: any;
+  award: OutsourceAward | null;
   isOpen: boolean;
   onClose: () => void;
   onResolved: () => void;
@@ -35,7 +33,7 @@ export function OutsourceExceptionDrawer({
 }: OutsourceExceptionDrawerProps) {
   const [exceptionType, setExceptionType] = useState<OutsourceExceptionType>('VEHICLE_BREAKDOWN');
   const [description, setDescription] = useState('');
-  const [severity, setSeverity] = useState<'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'>('HIGH');
+  const [severity] = useState<'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL'>('HIGH');
 
   // Replacement resource state
   const [needsReplacement, setNeedsReplacement] = useState(true);
@@ -127,7 +125,7 @@ export function OutsourceExceptionDrawer({
               <label className="block text-slate-300 font-semibold mb-1">Exception Classification *</label>
               <select
                 value={exceptionType}
-                onChange={(e) => setExceptionType(e.target.value as any)}
+                onChange={(e) => setExceptionType(e.target.value as OutsourceExceptionType)}
                 className="w-full bg-slate-900 border border-slate-800 rounded-xl p-2.5 text-white focus:outline-none focus:border-rose-500"
               >
                 <option value="VEHICLE_BREAKDOWN">Vehicle Mechanical Breakdown</option>

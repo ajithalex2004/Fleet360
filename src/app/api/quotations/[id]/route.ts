@@ -76,9 +76,20 @@ export async function PUT(request: NextRequest, { params }: { params: Promise<{ 
             if (body.submitted_by !== undefined) data.submittedBy = body.submitted_by;
             if (body.notes !== undefined) data.notes = body.notes;
 
-            const updated = await tx.quotation.update({
-                where: { id },
+            const existing = await tx.quotation.findFirst({
+                where: { id, tenantId, deletedAt: null },
+                select: { id: true },
+            });
+            if (!existing) {
+                return NextResponse.json({ error: 'Quotation not found' }, { status: 404 });
+            }
+
+            await tx.quotation.updateMany({
+                where: { id, tenantId },
                 data,
+            });
+            const updated = await tx.quotation.findFirstOrThrow({
+                where: { id, tenantId },
                 include: {
                     MaintenanceRequest: true,
                     Garage: true,
@@ -145,10 +156,13 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
   return withTenantRls(prisma, tenantId, async (tx) => {
     const { id } = await params;
         try {
-            await tx.quotation.update({
-                where: { id },
+            const res = await tx.quotation.updateMany({
+                where: { id, tenantId },
                 data: { deletedAt: new Date() },
             });
+            if (res.count === 0) {
+                return NextResponse.json({ error: 'Quotation not found' }, { status: 404 });
+            }
             return NextResponse.json({ success: true });
             } catch (e) {
             console.error('Failed to delete quotation:', e);

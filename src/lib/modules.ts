@@ -115,15 +115,15 @@ export interface ModuleDef {
 export const MODULES: readonly ModuleDef[] = [
   {
     key: 'service-tickets',
-    name: 'Service & Support Ticketing',
-    shortName: 'Service Tickets',
-    description: 'One-stop ticketing for Maintenance, Renewal, Cleaning, Support, Incident, Towing & Complaint requests — shared SLA, assignment and notification engines with per-tenant access control.',
+    name: 'Field Service Management',
+    shortName: 'Field Service',
+    description: 'Field service requests for field service and fleet support: a configurable service catalogue, SLAs per priority, triage and departments, notifications and per-tenant access control.',
     href: '/service-tickets',
     iconName: 'Headphones',
     gradient: 'from-violet-600 to-purple-600',
     glow: 'shadow-violet-500/20',
     border: 'border-violet-500/30',
-    tags: ['7 Ticket Types', 'SLA', 'Assignment', 'Audit Trail'],
+    tags: ['Service Catalogue', 'SLA', 'Departments', 'Audit Trail'],
     subscription: 'always-on',
     status: 'live',
   },
@@ -154,6 +154,7 @@ export const MODULES: readonly ModuleDef[] = [
     tags: ['Workflow', 'Quotations', 'Work Orders', 'Analytics'],
     subscription: 'toggleable',
     status: 'live',
+    apiPathPrefixes: ['/api/maintenance', '/api/maintenance-requests', '/api/work-orders', '/api/garages'],
   },
   {
     key: 'leasing',
@@ -209,7 +210,7 @@ export const MODULES: readonly ModuleDef[] = [
     // corresponding folder — staff-transport endpoints (schedules, routes,
     // passengers, dispatch, geofences, live-map, alerts) all live under
     // /api/bus-ops.
-    apiPathPrefixes: ['/api/bus-ops'],
+    apiPathPrefixes: ['/api/bus-ops', '/api/route-optimizer'],
   },
   {
     key: 'school-bus',
@@ -292,7 +293,7 @@ export const MODULES: readonly ModuleDef[] = [
     tags: ['Documents', 'Fuel Logs', 'Fines', 'TCO'],
     subscription: 'toggleable',
     status: 'live',
-    apiPathPrefixes: ['/api/vehicles', '/api/fleet', '/api/drivers'],
+    apiPathPrefixes: ['/api/vehicles', '/api/fleet', '/api/drivers', '/api/telematics'],
   },
   {
     key: 'driver-mgmt',
@@ -366,6 +367,7 @@ export const MODULES: readonly ModuleDef[] = [
     tags: ['RTA', 'Insurance', 'Permits', 'Salik'],
     subscription: 'toggleable',
     status: 'live',
+    apiPathPrefixes: ['/api/compliance', '/api/documents'],
   },
   {
     key: 'customer',

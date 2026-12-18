@@ -193,7 +193,7 @@ export function WorkflowTab({ typeId, typeKey, typeName, categoryKey }: RuleTabP
     <div className="space-y-5 max-w-4xl">
       <Section
         title={`Workflows for ${typeName ?? typeKey}`}
-        hint="Each workflow is a sequenced approval / notification chain that runs when this service's gating event fires (e.g. ticket submitted, request raised). Filtered by procedure code.">
+        hint="Each workflow is a sequenced approval / notification chain that runs when this service's gating event fires (e.g. request submitted, request raised). Filtered by procedure code.">
         {error && (
           <div className="bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2 text-rose-300 text-xs flex items-center gap-2">
             <AlertCircle className="w-3.5 h-3.5" /> {error}

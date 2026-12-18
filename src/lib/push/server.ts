@@ -64,12 +64,28 @@ export type SendResult =
   | { ok: true; statusCode: number }
   | { ok: false; statusCode: number; reason: 'gone' | 'invalid' | 'transient' };
 
+/** Whether Web Push VAPID keys are configured in the environment. */
+export function isWebPushConfigured(): boolean {
+  return Boolean(process.env.VAPID_PUBLIC_KEY?.trim() && process.env.VAPID_PRIVATE_KEY?.trim());
+}
+
+/** Whether outbound push notifications are quarantined (e.g. in Staging). */
+export function isPushQuarantined(): boolean {
+  return (
+    process.env.DISABLE_OUTBOUND_NOTIFICATIONS === 'true' ||
+    process.env.MOCK_NOTIFICATIONS === 'true'
+  );
+}
+
 /** Send one push to one subscription. */
 export async function sendPush(
   sub: { endpoint: string; p256dh: string; auth: string },
   payload: PushPayload,
   opts: { ttlSeconds?: number } = {},
 ): Promise<SendResult> {
+  if (isPushQuarantined()) {
+    return { ok: false, statusCode: 0, reason: 'transient' };
+  }
   configureWebPush();
   const wpSub: WebPushSubscription = {
     endpoint: sub.endpoint,
