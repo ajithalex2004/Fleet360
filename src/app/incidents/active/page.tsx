@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { AlertCircle, Siren, Search, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { KpiCard, StatGrid } from '@/components/ui/page-theme';
+import { Pager } from '../pager';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 type IncStatus   = 'REPORTED' | 'OPEN' | 'UNDER_INVESTIGATION' | 'IN_PROGRESS' | 'ESCALATED' | 'RESOLVED' | 'CLOSED';
@@ -430,6 +431,10 @@ function IncidentDrawer({ incident, onClose, onUpdated }: { incident: Incident; 
 }
 
 // ── Main Page ─────────────────────────────────────────────────────────────────
+interface StatCounts { active: number; escalated: number; investigating: number; resolved: number; critical: number }
+const EMPTY_COUNTS: StatCounts = { active: 0, escalated: 0, investigating: 0, resolved: 0, critical: 0 };
+const PAGE_SIZE = 50;
+
 export default function ActiveIncidentsPage() {
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [loading,   setLoading]   = useState(true);
@@ -439,47 +444,46 @@ export default function ActiveIncidentsPage() {
   const [sevFilter, setSevFilter]   = useState<IncSeverity | 'ALL'>('ALL');
   const [showNew,   setShowNew]   = useState(false);
   const [selected,  setSelected]  = useState<Incident | null>(null);
+  const [query,     setQuery]     = useState('');
+  const [page,      setPage]      = useState(1);
+  const [total,     setTotal]     = useState(0);
+  const [pageCount, setPageCount] = useState(1);
+  const [statCounts, setStatCounts] = useState<StatCounts>(EMPTY_COUNTS);
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requestSeq  = useRef(0);
 
+  // Search, filters and paging run in SQL (GET /api/incidents?view=list), so
+  // older incidents are reachable and the KPI counts cover every incident.
   const load = useCallback(async () => {
+    const seq = ++requestSeq.current;
     setLoading(true);
     try {
-      const res = await fetch('/api/incidents', { cache: 'no-store' });
-      if (res.ok) { const d = await res.json(); setIncidents(d.incidents ?? []); }
+      const params = new URLSearchParams({
+        view: 'list', status: statusFilter, severity: sevFilter, type: typeFilter,
+        page: String(page), pageSize: String(PAGE_SIZE),
+      });
+      if (query) params.set('q', query);
+      const res = await fetch(`/api/incidents?${params}`, { cache: 'no-store' });
+      if (!res.ok || seq !== requestSeq.current) return;
+      const d = await res.json();
+      if (seq !== requestSeq.current) return;
+      setIncidents(d.incidents ?? []);
+      setTotal(d.total ?? 0);
+      setPageCount(d.pageCount ?? 1);
+      setStatCounts(d.counts ?? EMPTY_COUNTS);
+      if (typeof d.page === 'number' && d.page !== page) setPage(d.page);
     } catch { /* silent */ }
-    finally { setLoading(false); }
-  }, []);
+    finally { if (seq === requestSeq.current) setLoading(false); }
+  }, [statusFilter, sevFilter, typeFilter, query, page]);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => () => { if (searchTimer.current) clearTimeout(searchTimer.current); }, []);
 
   function handleSearch(v: string) {
     setSearch(v);
     if (searchTimer.current) clearTimeout(searchTimer.current);
-    searchTimer.current = setTimeout(load, 500);
+    searchTimer.current = setTimeout(() => { setPage(1); setQuery(v.trim()); }, 400);
   }
-
-  const ACTIVE_STATUSES: IncStatus[] = ['REPORTED', 'OPEN', 'UNDER_INVESTIGATION', 'IN_PROGRESS', 'ESCALATED'];
-
-  const filtered = incidents.filter(i => {
-    const matchType   = typeFilter === 'ALL' || i.incident_type === typeFilter;
-    const matchStatus = statusFilter === 'ALL'
-      ? true
-      : statusFilter === 'ACTIVE'
-        ? ACTIVE_STATUSES.includes(i.status)
-        : i.status === statusFilter;
-    const matchSev    = sevFilter === 'ALL' || i.severity === sevFilter;
-    const matchSearch = !search || [i.incident_no, i.description, i.location]
-      .some(v => v?.toLowerCase().includes(search.toLowerCase()));
-    return matchType && matchStatus && matchSev && matchSearch;
-  });
-
-  const statCounts = {
-    active:       incidents.filter(i => ACTIVE_STATUSES.includes(i.status)).length,
-    escalated:    incidents.filter(i => i.status === 'ESCALATED').length,
-    investigating:incidents.filter(i => i.status === 'UNDER_INVESTIGATION').length,
-    resolved:     incidents.filter(i => i.status === 'RESOLVED').length,
-    critical:     incidents.filter(i => i.severity === 'CRITICAL').length,
-  };
 
   return (
     <div className="space-y-6">
@@ -527,20 +531,20 @@ export default function ActiveIncidentsPage() {
         {/* Status filter */}
         <div className="flex gap-1 bg-[var(--bg-surface)]/60 border border-[var(--border-subtle)] rounded-xl overflow-hidden p-1">
           {(['ACTIVE', 'ALL', 'RESOLVED', 'CLOSED'] as const).map(s => (
-            <button key={s} onClick={() => setStatusFilter(s)}
+            <button key={s} onClick={() => { setStatusFilter(s); setPage(1); }}
               className={`text-xs px-3 py-1.5 rounded-lg transition-colors font-medium ${
                 statusFilter === s ? 'bg-red-500/20 text-red-300' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
               }`}>{s}</button>
           ))}
         </div>
 
-        <select value={sevFilter} onChange={e => setSevFilter(e.target.value as IncSeverity | 'ALL')}
+        <select value={sevFilter} onChange={e => { setSevFilter(e.target.value as IncSeverity | 'ALL'); setPage(1); }}
           className="bg-[var(--bg-surface)]/60 border border-[var(--border-subtle)] rounded-xl px-3 py-2.5 text-sm text-[var(--text-main)] focus:outline-none">
           <option value="ALL">All Severity</option>
           {SEVERITIES.map(s => <option key={s} value={s}>{SEVERITY_CFG[s].icon} {s}</option>)}
         </select>
 
-        <select value={typeFilter} onChange={e => setTypeFilter(e.target.value as IncType | 'ALL')}
+        <select value={typeFilter} onChange={e => { setTypeFilter(e.target.value as IncType | 'ALL'); setPage(1); }}
           className="bg-[var(--bg-surface)]/60 border border-[var(--border-subtle)] rounded-xl px-3 py-2.5 text-sm text-[var(--text-main)] focus:outline-none">
           <option value="ALL">All Types</option>
           {INCIDENT_TYPES.map(t => <option key={t} value={t}>{TYPE_ICON[t]} {t.replace('_', ' ')}</option>)}
@@ -550,14 +554,14 @@ export default function ActiveIncidentsPage() {
       {/* Incident table */}
       <div className="bg-[var(--bg-surface)]/60 border border-[var(--border-subtle)] rounded-2xl overflow-hidden">
         <div className="px-5 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
-          <span className="text-sm text-[var(--text-muted)] font-medium">{filtered.length} incident{filtered.length !== 1 ? 's' : ''}</span>
+          <span className="text-sm text-[var(--text-muted)] font-medium">{total} incident{total !== 1 ? 's' : ''}</span>
         </div>
 
         {loading ? (
           <div className="animate-pulse p-4 space-y-3">
             {[...Array(5)].map((_, i) => <div key={i} className="h-12 bg-[var(--bg-surface)] rounded-xl" />)}
           </div>
-        ) : filtered.length === 0 ? (
+        ) : incidents.length === 0 ? (
           <div className="py-16 text-center">
             <div className="text-5xl mb-3">🚨</div>
             <p className="text-[var(--text-muted)] text-sm">No incidents found</p>
@@ -578,7 +582,7 @@ export default function ActiveIncidentsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/5">
-                {filtered.map(inc => {
+                {incidents.map(inc => {
                   const stCfg = STATUS_CFG[inc.status] ?? STATUS_CFG.OPEN;
                   const svCfg = SEVERITY_CFG[inc.severity] ?? SEVERITY_CFG.MEDIUM;
                   return (
@@ -616,6 +620,7 @@ export default function ActiveIncidentsPage() {
             </table>
           </div>
         )}
+        <Pager page={page} pageCount={pageCount} total={total} pageSize={PAGE_SIZE} onPage={setPage} disabled={loading} />
       </div>
 
       {showNew && <ReportModal onClose={() => setShowNew(false)} onCreated={() => { setShowNew(false); load(); }} />}
