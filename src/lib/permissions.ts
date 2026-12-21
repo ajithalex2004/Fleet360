@@ -305,13 +305,13 @@ export const ALL_PERMISSIONS: readonly AppPermission[] = [
   { module: 'logistics', action: 'delete', resource: '*', label: 'Delete Logistics' },
   { module: 'logistics', action: 'approve', resource: '*', label: 'Approve Logistics' },
   { module: 'logistics', action: 'export', resource: '*', label: 'Export Logistics' },
-  // Incidents & Ambulance
-  { module: 'incidents', action: 'view', resource: '*', label: 'View Incidents & Ambulance' },
-  { module: 'incidents', action: 'create', resource: '*', label: 'Create Incidents & Ambulance' },
-  { module: 'incidents', action: 'edit', resource: '*', label: 'Edit Incidents & Ambulance' },
-  { module: 'incidents', action: 'delete', resource: '*', label: 'Delete Incidents & Ambulance' },
-  { module: 'incidents', action: 'approve', resource: '*', label: 'Approve Incidents & Ambulance' },
-  { module: 'incidents', action: 'export', resource: '*', label: 'Export Incidents & Ambulance' },
+  // Incident & Emergency Response System
+  { module: 'incidents', action: 'view', resource: '*', label: 'View Incident & Emergency Response System' },
+  { module: 'incidents', action: 'create', resource: '*', label: 'Create Incident & Emergency Response System' },
+  { module: 'incidents', action: 'edit', resource: '*', label: 'Edit Incident & Emergency Response System' },
+  { module: 'incidents', action: 'delete', resource: '*', label: 'Delete Incident & Emergency Response System' },
+  { module: 'incidents', action: 'approve', resource: '*', label: 'Approve Incident & Emergency Response System' },
+  { module: 'incidents', action: 'export', resource: '*', label: 'Export Incident & Emergency Response System' },
   // Dispatch
   { module: 'dispatch', action: 'view', resource: '*', label: 'View Dispatch' },
   { module: 'dispatch', action: 'create', resource: '*', label: 'Create Dispatch' },

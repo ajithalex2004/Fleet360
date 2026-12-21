@@ -485,7 +485,7 @@ export const MODULES: ModuleDef[] = [
     subPages: [
       { label: 'Dashboard', href: '/incidents',           icon: LayoutDashboard },
       { label: 'Active',    href: '/incidents/active',    icon: AlertTriangle },
-      { label: 'Ambulance', href: '/incidents/ambulance', icon: Send },
+      { label: 'Emergency Response', href: '/incidents/ambulance', icon: Send },
       { label: 'Reports',   href: '/incidents/reports',   icon: FileText },
     ],
   },

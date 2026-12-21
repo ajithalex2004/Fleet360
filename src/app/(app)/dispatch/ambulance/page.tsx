@@ -1,6 +1,6 @@
 'use client';
 /**
- * Redirect — Ambulance Dispatch has moved to the Incident & Ambulance Management module.
+ * Redirect — the ER Dispatch Board has moved to the Incident & Emergency Response System module.
  *
  * Ambulance operations are incident-driven: every call creates a patient record,
  * hospital handover, and MOHAP/DHA compliance trail. They belong alongside that
@@ -22,10 +22,10 @@ export default function AmbulanceDispatchRedirect() {
     <div className="flex flex-col items-center justify-center h-full gap-6 text-center py-20">
       <span className="text-6xl">🚑</span>
       <div className="space-y-2">
-        <h2 className="text-xl font-bold text-[var(--text-main)]">Ambulance Dispatch has moved</h2>
+        <h2 className="text-xl font-bold text-[var(--text-main)]">ER Dispatch Board has moved</h2>
         <p className="text-[var(--text-muted)] text-sm max-w-sm">
-          Ambulance dispatch is now part of the{' '}
-          <strong className="text-red-400">Incident & Ambulance Management</strong> module,
+          The ER Dispatch Board is now part of the{' '}
+          <strong className="text-red-400">Incident & Emergency Response System</strong> module,
           where clinical records, compliance trails, and dispatch are co-located.
         </p>
       </div>

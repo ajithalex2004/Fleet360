@@ -266,7 +266,7 @@ export const MODULES: readonly ModuleDef[] = [
   },
   {
     key: 'incidents',
-    name: 'Incident & Ambulance',
+    name: 'Incident & Emergency Response System',
     shortName: 'Incidents',
     description: 'Real-time incident reporting, ambulance dispatch, emergency response coordination and compliance tracking',
     href: '/incidents',

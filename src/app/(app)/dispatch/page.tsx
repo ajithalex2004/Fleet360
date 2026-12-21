@@ -93,9 +93,9 @@ export default function DispatchOverview() {
             <Siren className="w-5 h-5 text-rose-300" />
           </div>
           <div>
-            <p className="text-[var(--text-main)] font-semibold text-sm">Ambulance dispatch</p>
+            <p className="text-[var(--text-main)] font-semibold text-sm">ER Dispatch Board</p>
             <p className="text-[var(--text-faint)] text-xs mt-0.5">
-              P1/P2/P3 SLA timers, fleet availability and MOHAP/DHA compliance — managed in Incident &amp; Ambulance.
+              P1/P2/P3 SLA timers, fleet availability and MOHAP/DHA compliance — managed in Incident &amp; Emergency Response System.
             </p>
           </div>
         </div>

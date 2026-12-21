@@ -31,7 +31,7 @@ const MODULE_CHROME: Record<string, ModuleChrome> = {
   'driver-mgmt':    { moduleName: 'Driver Management',         moduleIcon: 'D',  accentColor: 'from-blue-500 to-indigo-600' },
   finance:          { moduleName: 'Finance & Billing',         moduleIcon: 'FN', accentColor: 'from-green-500 to-emerald-600' },
   fleet:            { moduleName: 'Fleet Management',          moduleIcon: 'F',  accentColor: 'from-orange-500 to-amber-600' },
-  incidents:        { moduleName: 'Incident & Ambulance',      moduleIcon: '🚨', accentColor: 'from-red-500 to-rose-600' },
+  incidents:        { moduleName: 'Incident & Emergency Response System', moduleIcon: '🚨', accentColor: 'from-red-500 to-rose-600' },
   leasing:          { moduleName: 'Vehicle Leasing',           moduleIcon: 'VL', accentColor: 'from-violet-500 to-purple-600' },
   locations:        { moduleName: 'Locations',                 moduleIcon: 'L',  accentColor: 'from-blue-500 to-indigo-600' },
   logistics:        { moduleName: 'Logistics',                 moduleIcon: '🚛', accentColor: 'from-amber-500 to-orange-600' },
