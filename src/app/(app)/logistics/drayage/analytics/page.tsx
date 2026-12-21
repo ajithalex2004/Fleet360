@@ -109,6 +109,16 @@ interface ProbeBenchmarkResult {
   probedAt: string;
 }
 
+// KPIs without underlying data render as a dash — never a made-up default.
+const NO_DATA = '—';
+const fmtPct = (v: number | null | undefined) => (v == null ? NO_DATA : `${v}%`);
+const fmtHrs = (v: number | null | undefined) => (v == null ? `${NO_DATA} (not yet measured)` : `${v} hrs avg`);
+
+const DEMURRAGE_ESTIMATE_TOOLTIP =
+  'Estimate, not measured: containers rescued within the 24h window × AED 770 plus completed jobs × AED 420 (flat per-job assumptions). Avoidance ratio = estimate ÷ (estimate + active demurrage exposure).';
+const MARGIN_TOOLTIP =
+  'Margin after driver allowances only: (revenue − driver allowances) ÷ revenue. Excludes fuel, tolls, maintenance and overhead.';
+
 export default function DrayageAnalyticsPage() {
   const { user } = usePermissions();
   const isSuperAdmin = user?.roleCode === 'SUPER_ADMIN';
@@ -389,11 +399,11 @@ export default function DrayageAnalyticsPage() {
   const summary = data?.summary;
   const completedJobsCount = (data?.jobs || []).filter((j) => j.status === 'COMPLETED').length;
   const activeFleet = (data?.drivers || []).filter((d) => d.status === 'ACTIVE').length;
-  const utilizationPct =
+  const utilizationPct: number | null =
     obsReport?.outcomes.fleetAndTriangulationEfficiency.primeMoverUtilizationPct ??
     (data && data.drivers.length > 0
-      ? Math.round(((summary?.activeJobsCount ?? 0) / Math.max(1, data.drivers.length)) * 100)
-      : 84);
+      ? Math.min(100, Math.round(((summary?.activeJobsCount ?? 0) / data.drivers.length) * 100))
+      : null);
 
   const outcomes = obsReport?.outcomes;
   const telemetry = obsReport?.telemetrySummary;
@@ -508,30 +518,38 @@ export default function DrayageAnalyticsPage() {
         <>
           {/* 5 Primary Commercial & Outcome KPI Cards */}
           <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
-            <KpiCard
-              label="Total Revenue"
-              value={`AED ${(summary?.totalRevenueAed ?? 0).toLocaleString()}`}
-              icon={DollarSign}
-              accent="emerald"
-              sub={`Net Margin ${outcomes?.fleetAndTriangulationEfficiency.netMarginPct ?? 82}%`}
-            />
-            <KpiCard
-              label="Demurrage Saved"
-              value={`AED ${(outcomes?.demurrageAndDetentionOutcomes.estimatedDemurrageSavedAed ?? 0).toLocaleString()}`}
-              icon={ShieldCheck}
-              accent="blue"
-              sub={`${outcomes?.demurrageAndDetentionOutcomes.netPenaltyAvoidanceRatioPct ?? 88}% avoidance ratio`}
-            />
+            <div title={MARGIN_TOOLTIP}>
+              <KpiCard
+                label="Total Revenue"
+                value={`AED ${(summary?.totalRevenueAed ?? 0).toLocaleString()}`}
+                icon={DollarSign}
+                accent="emerald"
+                sub={`Margin after driver allowances ${fmtPct(outcomes?.fleetAndTriangulationEfficiency.netMarginPct)}`}
+              />
+            </div>
+            <div title={DEMURRAGE_ESTIMATE_TOOLTIP}>
+              <KpiCard
+                label="Est. Demurrage Avoided"
+                value={
+                  outcomes
+                    ? `AED ${outcomes.demurrageAndDetentionOutcomes.estimatedDemurrageSavedAed.toLocaleString()}`
+                    : NO_DATA
+                }
+                icon={ShieldCheck}
+                accent="blue"
+                sub={`Est. avoidance ratio ${fmtPct(outcomes?.demurrageAndDetentionOutcomes.netPenaltyAvoidanceRatioPct)}`}
+              />
+            </div>
             <KpiCard
               label="PCS Slot Punctuality"
-              value={`${outcomes?.turnaroundVelocity.pcsSlotComplianceRatePct ?? 96}%`}
+              value={fmtPct(outcomes?.turnaroundVelocity.pcsSlotComplianceRatePct)}
               icon={CheckCircle2}
               accent="cyan"
               sub={`${completedJobsCount} turnarounds finalized`}
             />
             <KpiCard
               label="Fleet Utilization"
-              value={`${utilizationPct}%`}
+              value={fmtPct(utilizationPct)}
               icon={TrendingUp}
               accent="amber"
               sub={`${activeFleet} active compliant drivers`}
@@ -558,7 +576,7 @@ export default function DrayageAnalyticsPage() {
                   <div className="flex items-center justify-between p-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-subtle)]">
                     <span className="text-[var(--text-muted)]">L1 Port Gate-Out → Ramp Placement</span>
                     <span className="font-mono font-bold text-blue-400">
-                      {outcomes.turnaroundVelocity.avgPortToRampHours} hrs avg
+                      {fmtHrs(outcomes.turnaroundVelocity.avgPortToRampHours)}
                     </span>
                   </div>
                   <div className="flex items-center justify-between p-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-subtle)]">
@@ -566,13 +584,13 @@ export default function DrayageAnalyticsPage() {
                       Customer Ramp Dwell vs {outcomes.turnaroundVelocity.configuredEtcSlaHours}h ETC SLA
                     </span>
                     <span className="font-mono font-bold text-emerald-400">
-                      {outcomes.turnaroundVelocity.avgRampDwellHours} hrs ({outcomes.turnaroundVelocity.onTimeRampOffloadRatePct}% On-Time)
+                      {fmtHrs(outcomes.turnaroundVelocity.avgRampDwellHours)} ({fmtPct(outcomes.turnaroundVelocity.onTimeRampOffloadRatePct)} On-Time)
                     </span>
                   </div>
                   <div className="flex items-center justify-between p-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-subtle)]">
                     <span className="text-[var(--text-muted)]">L2 Empty Pickup → Terminal Deposit</span>
                     <span className="font-mono font-bold text-cyan-400">
-                      {outcomes.turnaroundVelocity.avgL2EmptyReturnHours} hrs avg
+                      {fmtHrs(outcomes.turnaroundVelocity.avgL2EmptyReturnHours)}
                     </span>
                   </div>
                 </div>
@@ -591,8 +609,11 @@ export default function DrayageAnalyticsPage() {
                       {outcomes.demurrageAndDetentionOutcomes.rescuedWithin24hCount} containers
                     </span>
                   </div>
-                  <div className="flex items-center justify-between p-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-subtle)]">
-                    <span className="text-[var(--text-muted)]">Port & Line Penalties Avoided</span>
+                  <div
+                    title={DEMURRAGE_ESTIMATE_TOOLTIP}
+                    className="flex items-center justify-between p-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-subtle)]"
+                  >
+                    <span className="text-[var(--text-muted)]">Est. Port & Line Penalties Avoided</span>
                     <span className="font-mono font-bold text-emerald-400">
                       AED {outcomes.demurrageAndDetentionOutcomes.estimatedDemurrageSavedAed.toLocaleString()}
                     </span>
@@ -623,14 +644,14 @@ export default function DrayageAnalyticsPage() {
                     </span>
                   </div>
                   <div className="flex items-center justify-between p-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-subtle)]">
-                    <span className="text-[var(--text-muted)]">Empty Deadhead Distance Eliminated</span>
+                    <span className="text-[var(--text-muted)]">Est. Empty Deadhead Distance Eliminated</span>
                     <span className="font-mono font-bold text-emerald-400">
                       {outcomes.fleetAndTriangulationEfficiency.deadheadKmSaved} km (AED{' '}
                       {outcomes.fleetAndTriangulationEfficiency.fuelSavedAed.toLocaleString()} fuel)
                     </span>
                   </div>
                   <div className="flex items-center justify-between p-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-subtle)]">
-                    <span className="text-[var(--text-muted)]">Corridor Carbon Footprint Reduction</span>
+                    <span className="text-[var(--text-muted)]">Est. Corridor Carbon Footprint Reduction</span>
                     <span className="font-mono font-bold text-emerald-400">
                       -{outcomes.fleetAndTriangulationEfficiency.co2ReducedKg} kg CO₂
                     </span>
@@ -949,10 +970,12 @@ export default function DrayageAnalyticsPage() {
                           ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
                           : slo.status === 'WARNING'
                           ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                          : slo.status === 'NO_DATA'
+                          ? 'bg-slate-500/15 text-[var(--text-muted)] border-slate-500/30'
                           : 'bg-rose-500/15 text-rose-400 border-rose-500/30'
                       }`}
                     >
-                      {slo.status}
+                      {slo.status === 'NO_DATA' ? 'NO DATA' : slo.status}
                     </span>
                   </div>
 
