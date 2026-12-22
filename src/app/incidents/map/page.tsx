@@ -68,6 +68,12 @@ export default function IncidentsMapPage() {
     }
   }, []);
 
+  // ?vehicle=<id> (Plot in map from the Vehicle Monitor) selects that vehicle.
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('vehicle');
+    if (id) { setSelected({ kind: 'vehicle', id }); setTab('all'); }
+  }, []);
+
   useEffect(() => {
     void load();
     const t = setInterval(() => { if (document.visibilityState === 'visible') void load(); }, REFRESH_MS);

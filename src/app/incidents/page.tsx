@@ -3,7 +3,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import {
   Siren, AlertTriangle, ClipboardList, CheckCircle2, Ambulance,
-  Activity, Plus, FileText, MapPinned,
+  Activity, Plus, FileText, MapPinned, Gauge,
 } from 'lucide-react';
 import { PageHeader, Panel, KpiCard, StatGrid } from '@/components/ui/page-theme';
 import { usePermissions } from '@/contexts/PermissionContext';
@@ -215,6 +215,7 @@ export default function IncidentsDashboard() {
             {[
               { href: '/incidents/active',    icon: AlertTriangle, label: 'Active incidents',   desc: 'View and manage open incidents' },
               { href: '/incidents/map',       icon: MapPinned,     label: 'Incident map',       desc: 'Open incidents, free vehicles and live tracking' },
+              { href: '/incidents/monitor',   icon: Gauge,         label: 'Vehicle monitor',    desc: 'Vehicle states, alerts and the Action Centre' },
               ...(showAmbulance
                 ? [{ href: '/ambulance', icon: Ambulance, label: 'Ambulance Management', desc: 'Emergency calls and the ER dispatch board' }]
                 : []),
