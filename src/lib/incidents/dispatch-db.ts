@@ -4,7 +4,7 @@
  * Rules live in ./dispatch-lifecycle; every function here runs inside the
  * caller's tenant-scoped transaction and also filters by tenant explicitly.
  */
-import { hasColumns } from '@/lib/incidents/coordinates';
+import { hasColumns, hasIncidentCoordinateColumns } from '@/lib/incidents/coordinates';
 import {
   type DispatchStage, type DispatchStatus, RESPONSE_VEHICLE_USAGE, STAGE_TIMESTAMP,
   canReassign, canReject, deriveIncidentStatus, dispatchTimes, isOpenDispatch, nextDispatchStages,
@@ -249,6 +249,8 @@ export async function moveDispatch(tx: Tx, args: {
 export interface DriverJobRow extends DispatchRow {
   incident_no: string | null; incident_type: string | null; severity: string | null;
   description: string | null; location: string | null; incident_date: Date | null;
+  /** The incident's GPS / map point; null when it has none or before migration 20261222090000_incident_coordinates. */
+  latitude: number | null; longitude: number | null;
 }
 
 /**
@@ -256,8 +258,11 @@ export interface DriverJobRow extends DispatchRow {
  * (assigned driver, or the vehicle of their active shift).
  */
 export async function listDriverDispatches(tx: Tx, tenantId: string, driverId: string, vehicleIds: readonly string[]): Promise<DriverJobRow[]> {
+  const point = (await hasIncidentCoordinateColumns(tx))
+    ? 'i.latitude, i.longitude'
+    : 'NULL::float8 AS latitude, NULL::float8 AS longitude';
   return tx.$queryRawUnsafe<DriverJobRow[]>(
-    `SELECT x.*, i.incident_no, i.incident_type, i.severity, i.description, i.location, i.incident_date
+    `SELECT x.*, i.incident_no, i.incident_type, i.severity, i.description, i.location, i.incident_date, ${point}
        FROM (${DISPATCH_SELECT}
               WHERE d.tenant_id = $1
                 AND d.status NOT IN ('COMPLETED', 'REJECTED', 'REASSIGNED', 'CANCELLED')

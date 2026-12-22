@@ -4,6 +4,8 @@
  * the response vehicle's driver accepts or rejects the job, then reports
  * Moving, Reached location, External help requested / arrived, and
  * Complete. Data: /api/driver-app/incident-jobs. Polls every 30 seconds.
+ * Shows nothing when the driver has no incident jobs (e.g. drayage drivers).
+ * Text goes through the driver app's translations (src/lib/i18n/driver-pages-i18n.ts).
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import { getApiEndpoint } from '@/lib/api-endpoint';
@@ -15,9 +17,28 @@ interface IncidentJob {
   incident_no: string | null; incident_type: string | null; severity: string | null;
   description: string | null; location: string | null; dispatched_at: string | null;
   external_resource: string | null; actions: DriverAction[];
+  incident_type_name?: string | null; incident_type_name_ar?: string | null;
+  latitude?: number | null; longitude?: number | null;
 }
 
-const STAGE_LABEL: Record<string, string> = {
+export const SEVERITY_LABEL: Record<string, string> = { CRITICAL: 'Critical', HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low' };
+
+/** Directions to the incident's GPS point when it has one, else a search for the typed location. */
+export function incidentMapUrl(job: Pick<IncidentJob, 'latitude' | 'longitude' | 'location'>): string | null {
+  if (job.latitude != null && job.longitude != null && Number.isFinite(job.latitude) && Number.isFinite(job.longitude)) {
+    return `https://www.google.com/maps/dir/?api=1&destination=${job.latitude},${job.longitude}`;
+  }
+  return job.location ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(job.location)}` : null;
+}
+
+/** The incident type's name in the driver's language: the tenant's Arabic name, else the English one through the dictionary. */
+export function incidentTypeLabel(job: Pick<IncidentJob, 'incident_type' | 'incident_type_name' | 'incident_type_name_ar'>, language: string, tr: (t: string) => string): string {
+  if (language === 'ar' && job.incident_type_name_ar) return job.incident_type_name_ar;
+  const name = job.incident_type_name ?? (job.incident_type ?? '').replace(/_/g, ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase());
+  return tr(name);
+}
+
+export const STAGE_LABEL: Record<string, string> = {
   DISPATCHED: 'New job', JOB_RECEIVED: 'New job', ACCEPTED: 'Accepted', MOVING: 'On the way',
   REACHED_LOCATION: 'On scene', EXTERNAL_SERVICE_REQUESTED: 'Waiting for external help',
   EXTERNAL_SERVICE_REACHED: 'External help on scene',
@@ -34,9 +55,11 @@ const BUTTON_TONE: Partial<Record<DriverAction, string>> = {
   complete: 'bg-emerald-600 hover:bg-emerald-500 text-white',
 };
 
-export default function IncidentJobsCard({ tr, getAuthHeaders }: {
+export default function IncidentJobsCard({ tr, getAuthHeaders, language = 'en' }: {
   tr: (text: string) => string;
   getAuthHeaders: () => Record<string, string>;
+  /** The app language, for the tenant's Arabic incident type names. */
+  language?: string;
 }) {
   const [jobs, setJobs] = useState<IncidentJob[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -97,20 +120,20 @@ export default function IncidentJobsCard({ tr, getAuthHeaders }: {
           <div className="flex items-start justify-between gap-2">
             <div>
               <p className="text-sm font-extrabold text-slate-900">{job.incident_no ?? tr('Incident')}</p>
-              <p className="text-xs text-slate-600">{(job.incident_type ?? '').replace(/_/g, ' ')} · {job.vehicle_code || job.vehicle_plate || ''}</p>
+              <p className="text-xs text-slate-600">{incidentTypeLabel(job, language, tr)} · {job.vehicle_code || job.vehicle_plate || ''}</p>
             </div>
             <div className="text-right space-y-1">
-              {job.severity && <span className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full ${SEVERITY_TONE[job.severity] ?? SEVERITY_TONE.LOW}`}>{job.severity}</span>}
+              {job.severity && <span className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full ${SEVERITY_TONE[job.severity] ?? SEVERITY_TONE.LOW}`}>{tr(SEVERITY_LABEL[job.severity] ?? job.severity)}</span>}
               <p className="text-[11px] font-bold text-red-700">{tr(STAGE_LABEL[job.status] ?? job.status)}</p>
             </div>
           </div>
 
-          {job.location && (
-            <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(job.location)}`} target="_blank" rel="noreferrer"
-              className="block text-xs text-blue-700 font-semibold underline underline-offset-2">📍 {job.location}</a>
+          {incidentMapUrl(job) && (
+            <a href={incidentMapUrl(job)!} target="_blank" rel="noreferrer"
+              className="block text-xs text-blue-700 font-semibold underline underline-offset-2">📍 {job.location || tr('Open in Maps')}</a>
           )}
           {job.description && <p className="text-xs text-slate-700">{job.description}</p>}
-          {job.external_resource && <p className="text-xs text-amber-800">🆘 {job.external_resource}</p>}
+          {job.external_resource && <p className="text-xs text-amber-800">🆘 {tr(job.external_resource)}</p>}
 
           {ask?.job.id === job.id ? (
             <div className="space-y-2 rounded-xl bg-slate-50 border border-slate-200 p-3">

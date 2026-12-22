@@ -3861,7 +3861,7 @@ export default function DriverTodayPage() {
       {/* Jobs List */}
       <main className="max-w-lg mx-auto p-4 space-y-3.5">
         {/* Incident dispatch jobs (response vehicles) */}
-        {viewMode === 'active' && <IncidentJobsCard tr={tr} getAuthHeaders={getAuthHeaders} />}
+        {viewMode === 'active' && <IncidentJobsCard tr={tr} getAuthHeaders={getAuthHeaders} language={language} />}
 
         {/* Fleet-Wide Broadcast Notifications Banner */}
         {(activeBroadcasts.length > 0 || showNotificationsPanel) && (
