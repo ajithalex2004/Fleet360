@@ -19,6 +19,7 @@ import {
 } from '@/lib/incidents/vehicle-monitor';
 import type { MonitorVehicle } from '@/lib/incidents/vehicle-monitor-db';
 import { useSiren } from './siren';
+import { useIncidentPrefs } from '../prefs';
 
 const VehicleTrackingHistoryModal = dynamic(() => import('@/components/telematics/VehicleTrackingHistoryModal'), { ssr: false });
 
@@ -50,7 +51,6 @@ function duration(iso: string | null, now: number): string {
   if (m < 48 * 60) return `${Math.floor(m / 60)} h ${m % 60} min`;
   return `${Math.floor(m / 1440)} d`;
 }
-const clock = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—');
 const vLabel = (v: MonitorVehicle) => v.code || v.plate || 'Vehicle';
 
 function Donut({ parts, title }: { parts: Array<{ label: string; value: number; color: string }>; title: string }) {
@@ -84,6 +84,8 @@ function Donut({ parts, title }: { parts: Array<{ label: string; value: number; 
 }
 
 function ActionCentre({ events }: { events: ActionEvent[] }) {
+  const { fmt } = useIncidentPrefs();
+  const clock = (iso: string | null) => fmt(iso, { hour: '2-digit', minute: '2-digit' });
   // Upward-scrolling marquee: the list is drawn twice and slid up by half,
   // so it loops seamlessly. Short lists don't scroll; hovering pauses it.
   const scroll = events.length > 5;
@@ -163,6 +165,7 @@ function SettingsForm({ settings, editable, onSaved }: { settings: MonitorSettin
 }
 
 export default function VehicleMonitorPage() {
+  const { fmt } = useIncidentPrefs();
   const [data, setData] = useState<MonitorData | null>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -245,7 +248,7 @@ export default function VehicleMonitorPage() {
           <h1 className="text-2xl font-bold text-[var(--text-main)]">Vehicle Monitor</h1>
           <p className="text-[var(--text-muted)] text-xs mt-0.5">
             Response vehicles, live. Overspeed limit {data?.settings.overspeedKmh ?? 100} km/h
-            {data?.generatedAt && <> · updated {new Date(data.generatedAt).toLocaleTimeString()}</>}
+            {data?.generatedAt && <> · updated {fmt(data.generatedAt, { timeStyle: 'medium' })}</>}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

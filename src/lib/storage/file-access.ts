@@ -24,6 +24,10 @@
  *                                          service_tickets row lists this URL
  *                                          in its attachments; staff of that
  *                                          tenant only, images only
+ *   incidents/{tenantId}/{incidentId}/…    incident attachment: an
+ *                                          operations.incident_attachments row
+ *                                          with this url, not removed; staff of
+ *                                          that tenant only
  *   booking-portal/{tenantId}/{domain}/{docType}/…  booking intake attachment
  *                                          (logistics commercial docs or
  *                                          school-bus student photo / parent ID);
@@ -61,6 +65,7 @@ export type FileAccessDecision =
         | 'rental-document'
         | 'tenant-attachment'
         | 'service-request-photo'
+        | 'incident-attachment'
         | 'booking-portal-attachment'
         | 'customer-portal-attachment';
       imageOnly: boolean;
@@ -331,6 +336,26 @@ export async function authorizeFileAccess(
     return rows.length > 0
       ? { allowed: true, category: 'service-request-photo', imageOnly: true }
       : deny('no service request with this photo');
+  }
+
+  if (root === 'incidents' && segments.length >= 4) {
+    if (caller.kind !== 'staff') return deny('incident attachments are staff-only');
+    const ownerTenant = segments[1];
+    const incidentId = segments[2];
+    if (ownerTenant !== caller.tenantId) return deny('incident attachment of another tenant');
+    const url = `${UPLOAD_URL_PREFIX}${key}`;
+    // A missing table (migration not applied yet) reads as "no such file".
+    const rows = await withTenantRls(prisma, ownerTenant, (tx) =>
+      tx.$queryRawUnsafe<{ id: string }[]>(
+        `SELECT id::text FROM operations.incident_attachments
+          WHERE tenant_id = $1 AND incident_id = $2 AND url = $3 AND deleted_at IS NULL
+          LIMIT 1`,
+        ownerTenant, incidentId, url,
+      ),
+    ).catch(() => []);
+    return rows.length > 0
+      ? { allowed: true, category: 'incident-attachment', imageOnly: false }
+      : deny('no incident attachment with this file');
   }
 
   if (root === 'booking-portal' && segments.length >= 5) {

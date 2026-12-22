@@ -8,6 +8,7 @@
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
+import { useIncidentPrefs } from './prefs';
 import {
   CANCEL_REASONS, DELAY_REASONS, EXTERNAL_RESOURCES, STATUS_UPDATE_REASONS,
   canReassign, defaultNextStage, nextDispatchStages, normalizeIncidentStatus,
@@ -175,7 +176,6 @@ const TIMELINE: Array<[keyof DispatchView, string]> = [
   ['external_reached_at', 'Ext. reached'], ['completed_at', 'Completed'],
 ];
 
-const time = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : null);
 
 function UpdateStatusForm({ incidentId, d, onDone, onCancel }: { incidentId: string; d: DispatchView; onDone: () => void; onCancel: () => void }) {
   const options = nextDispatchStages(d.status);
@@ -316,6 +316,8 @@ export function DispatchPanel({ incidentId, status, available, dispatches, actio
   details: { severity: string; description: string | null; location: string | null };
   onChanged: () => void;
 }) {
+  const { fmt } = useIncidentPrefs();
+  const time = (iso: string | null) => (iso ? fmt(iso, { hour: '2-digit', minute: '2-digit' }) : null);
   const [mode, setMode] = useState<'none' | 'dispatch' | 'cancel' | 'modify'>('none');
   const [rowMode, setRowMode] = useState<{ id: string; kind: 'status' | 'reassign' } | null>(null);
   const [tracking, setTracking] = useState<DispatchView | null>(null);

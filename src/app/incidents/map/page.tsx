@@ -11,6 +11,7 @@ import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import type { MapIncident, MapPlace, MapVehicle } from '@/lib/incidents/map';
 import { StatusBadge } from '../dispatch-ui';
+import { useIncidentPrefs } from '../prefs';
 import { SEVERITY_COLOR, vehicleColor, type MapLayers } from './map-style';
 
 const IncidentsMap = dynamic(() => import('./incidents-map'), {
@@ -39,6 +40,7 @@ function vehicleStateLabel(v: MapVehicle): string {
 }
 
 export default function IncidentsMapPage() {
+  const { fmt } = useIncidentPrefs();
   const [incidents, setIncidents] = useState<MapIncident[]>([]);
   const [vehicles, setVehicles] = useState<MapVehicle[]>([]);
   const [places, setPlaces] = useState<MapPlace[]>([]);
@@ -114,7 +116,7 @@ export default function IncidentsMapPage() {
           <p className="text-[var(--text-muted)] text-xs mt-0.5">
             {incidents.length} open incident{incidents.length === 1 ? '' : 's'} on the map · {counts.free} free vehicle{counts.free === 1 ? '' : 's'}
             {' '}({counts.freeOnline} reporting) · {counts.busy} on incidents
-            {updatedAt && <> · updated {new Date(updatedAt).toLocaleTimeString()}</>}
+            {updatedAt && <> · updated {fmt(updatedAt, { timeStyle: 'medium' })}</>}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -132,7 +134,7 @@ export default function IncidentsMapPage() {
       <div className="grid grid-cols-1 lg:grid-cols-[1fr_340px] gap-4 h-[calc(100vh-220px)] min-h-[520px]">
         <IncidentsMap
           incidents={incidents} vehicles={vehicles} places={places} layers={layers}
-          selected={selected} onSelect={onSelect} onTrack={onTrack}
+          selected={selected} onSelect={onSelect} onTrack={onTrack} fmt={fmt}
         />
 
         <aside className="flex flex-col min-h-0 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">

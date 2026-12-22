@@ -491,6 +491,7 @@ export const MODULES: ModuleDef[] = [
       { label: 'Vehicle Monitor', href: '/incidents/monitor', icon: Gauge },
       { label: 'Reports',   href: '/incidents/reports',   icon: FileText },
       { label: 'Incident Types', href: '/incidents/types', icon: ClipboardList },
+      { label: 'My Settings', href: '/incidents/settings', icon: Sliders },
     ],
   },
   {

@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Pager } from '../pager';
 import { StatusBadge } from '../dispatch-ui';
+import { useIncidentPrefs } from '../prefs';
 import KpiReport from './kpi-report';
 import TableReport, { type TableReportKind } from './table-report';
 
@@ -21,6 +22,7 @@ interface ReportRow {
 }
 
 function IncidentListReport() {
+  const { fmt } = useIncidentPrefs();
   const [incidents, setIncidents] = useState<ReportRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -126,7 +128,7 @@ function IncidentListReport() {
                   </td>
                   <td className="px-5 py-3 text-[var(--text-muted)] text-xs max-w-xs truncate">{inc.location ?? '—'}</td>
                   <td className="px-5 py-3 text-[var(--text-muted)] text-xs">
-                    {inc.incident_date ? new Date(inc.incident_date).toLocaleDateString('en-AE') : '—'}
+                    {fmt(inc.incident_date, { dateStyle: 'short' })}
                   </td>
                 </tr>
               ))}

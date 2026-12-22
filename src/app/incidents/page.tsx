@@ -6,6 +6,7 @@ import {
   Activity, Plus, FileText, MapPinned, Gauge,
 } from 'lucide-react';
 import { PageHeader, Panel, KpiCard, StatGrid } from '@/components/ui/page-theme';
+import { useIncidentPrefs } from './prefs';
 import { usePermissions } from '@/contexts/PermissionContext';
 import { canOpenModule } from '@/lib/nav/module-visibility';
 import { StatusBadge } from './dispatch-ui';
@@ -37,6 +38,7 @@ const SEVERITY_BADGE: Record<string, string> = {
 };
 
 export default function IncidentsDashboard() {
+  const { fmt } = useIncidentPrefs();
   const [data, setData] = useState<IncidentStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
@@ -79,7 +81,7 @@ export default function IncidentsDashboard() {
           <>
             <span className="inline-flex items-center gap-1.5 text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1.5 rounded-full">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              Live · {lastUpdated.toLocaleTimeString()}
+              Live · {fmt(lastUpdated, { timeStyle: 'medium' })}
             </span>
             <Link href="/incidents/active"
               className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 px-4 py-2 text-sm font-semibold text-white hover:opacity-90 transition-all shadow-lg shadow-rose-500/30">
@@ -195,7 +197,7 @@ export default function IncidentsDashboard() {
                         <td className="py-3"><StatusBadge status={inc.status} /></td>
                         <td className="py-3 text-[var(--text-muted)] text-xs max-w-xs truncate">{inc.location ?? '—'}</td>
                         <td className="py-3 text-[var(--text-muted)] text-xs">
-                          {inc.incident_date ? new Date(inc.incident_date).toLocaleDateString('en-AE') : '—'}
+                          {fmt(inc.incident_date, { dateStyle: 'short' })}
                         </td>
                       </tr>
                     ))}
