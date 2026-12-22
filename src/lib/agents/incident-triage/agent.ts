@@ -4,15 +4,18 @@
  * 1. Fetches active (reported, open, investigating, in progress, escalated),
  *    unassessed incidents from operations.incidents
  * 2. Classifies each using the rules-engine classifier
- * 3. Locates the incident (its vehicle's live GPS, else its geocoded
- *    location; see ./proximity) and finds the nearest available unit
+ * 3. Locates the incident (its reported point, else its vehicle's live GPS,
+ *    else its geocoded location; see ./proximity) and finds the nearest
+ *    available unit
  * 4. Applies severity-tiered AI routing:
  *    - LOW / MEDIUM: Deterministic emergency protocol dispatch (0 tokens, 0ms)
  *    - CRITICAL / HIGH: aiGateway ECONOMY_TEXT emergency coordination advisory
  * 5. Upserts to incident_triage_assessments
  * 6. Escalates severity on the original incident if AI severity differs
  */
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { hasIncidentCoordinateColumns } from '@/lib/incidents/coordinates';
 import { AgentDefinition, AgentEvent, AgentRunResult, AgentRunTelemetry } from '../types';
 import { classifyIncident } from './classifier';
 import { aiGateway } from '../gateway';
@@ -33,6 +36,9 @@ interface IncidentRow {
   location: string | null;
   vehicle_id: string | null;
   incident_date: string | null;
+  /** Point captured when the incident was reported (GPS / map pin), if any. */
+  incident_lat: number | null;
+  incident_lng: number | null;
   /** Live position of the incident's vehicle, when it has one. */
   vehicle_lat: number | null;
   vehicle_lng: number | null;
@@ -56,12 +62,17 @@ export function buildDeterministicTriageRecommendation(
 async function runIncidentTriage(event: AgentEvent): Promise<AgentRunResult> {
   const t0 = Date.now();
 
-  // 1. Fetch unassessed incidents
+  // 1. Fetch unassessed incidents. The reported point is read only once
+  //    migration 20261222090000_incident_coordinates has added its columns.
+  const reportedPoint = await hasIncidentCoordinateColumns(prisma)
+    ? Prisma.sql`i.latitude::float8 AS incident_lat, i.longitude::float8 AS incident_lng`
+    : Prisma.sql`NULL::float8 AS incident_lat, NULL::float8 AS incident_lng`;
   const incidents = await prisma.$queryRaw<IncidentRow[]>`
     SELECT
       i.id::text, i.incident_no, i.incident_type, i.severity,
       i.description, i.location, i.vehicle_id::text, i.incident_date::text,
-      iv.current_lat::float8 AS vehicle_lat, iv.current_lng::float8 AS vehicle_lng
+      iv.current_lat::float8 AS vehicle_lat, iv.current_lng::float8 AS vehicle_lng,
+      ${reportedPoint}
     FROM operations.incidents i
     LEFT JOIN incident_triage_assessments a ON a.incident_id = i.id::text
     LEFT JOIN vehicles iv ON iv.id::text = i.vehicle_id::text AND iv.tenant_id::text = i.tenant_id::text
@@ -130,7 +141,7 @@ async function runIncidentTriage(event: AgentEvent): Promise<AgentRunResult> {
       const nearestUnit = nearest?.unit ?? null;
       const etaMin = nearest?.etaMin ?? null;
       const unitNote = !position
-        ? 'Incident position unknown (no vehicle GPS fix and the location could not be geocoded) — nearest unit not determined'
+        ? 'Incident position unknown (no reported point, no vehicle GPS fix, and the location could not be geocoded) — nearest unit not determined'
         : !nearestUnit
           ? 'No available unit with a known position'
           : `${nearestUnit.vehicle_code}, ${nearest!.distanceKm.toFixed(1)} km away (ETA ~${etaMin} min)`;

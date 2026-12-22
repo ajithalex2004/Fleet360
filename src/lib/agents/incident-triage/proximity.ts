@@ -4,18 +4,19 @@
  *
  * The agent used to measure every unit's distance from a fixed point in
  * central Dubai, so the "nearest unit" and its ETA ignored where the
- * incident actually was. Incidents carry no coordinates, so the position is
- * resolved in order from:
- *   1. the live GPS position of the vehicle the incident is about
+ * incident actually was. The position is resolved in order from:
+ *   1. the point captured when the incident was reported (device GPS or a
+ *      map pin, operations.incidents.latitude / longitude), then
+ *   2. the live GPS position of the vehicle the incident is about
  *      (vehicles.current_lat / current_lng), then
- *   2. the incident's free-text location, through the tenant's geocoder.
+ *   3. the incident's free-text location, through the tenant's geocoder.
  * When neither yields a position, no nearest unit or ETA is reported rather
  * than a made-up one.
  */
 
 export interface LatLng { lat: number; lng: number }
 
-export type PositionSource = 'VEHICLE_GPS' | 'GEOCODED_LOCATION';
+export type PositionSource = 'REPORTED_POINT' | 'VEHICLE_GPS' | 'GEOCODED_LOCATION';
 
 export interface IncidentPosition extends LatLng { source: PositionSource }
 
@@ -68,11 +69,17 @@ export type GeocodeFn = (address: string, tenantId: string) => Promise<{ latitud
  * `geocodeCache` avoids geocoding the same text twice in one run.
  */
 export async function resolveIncidentPosition(
-  inc: { vehicle_lat: number | null; vehicle_lng: number | null; location: string | null },
+  inc: {
+    incident_lat?: number | null; incident_lng?: number | null;
+    vehicle_lat: number | null; vehicle_lng: number | null; location: string | null;
+  },
   tenantId: string,
   geocode: GeocodeFn,
   geocodeCache: Map<string, LatLng | null> = new Map(),
 ): Promise<IncidentPosition | null> {
+  if (isRealPosition(inc.incident_lat, inc.incident_lng)) {
+    return { lat: Number(inc.incident_lat), lng: Number(inc.incident_lng), source: 'REPORTED_POINT' };
+  }
   if (isRealPosition(inc.vehicle_lat, inc.vehicle_lng)) {
     return { lat: Number(inc.vehicle_lat), lng: Number(inc.vehicle_lng), source: 'VEHICLE_GPS' };
   }

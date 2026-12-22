@@ -5,6 +5,7 @@ import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { hasIncidentCoordinateColumns, parseIncidentCoordinates } from '@/lib/incidents/coordinates';
 const zero = () => Promise.resolve([{ count: BigInt(0) }]);
 
 // ── POST — create a new incident ─────────────────────────────────────────────
@@ -30,42 +31,54 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ error: 'incidentType is required' }, { status: 400 });
         }
 
+        // Optional point from the reporter's GPS or a map pin.
+        const coords = parseIncidentCoordinates(body);
+        if (!coords.ok) {
+          return NextResponse.json({ error: coords.error }, { status: 400 });
+        }
+        const point = coords.value;
+        // Stored only once migration 20261222090000_incident_coordinates has
+        // run; before that the incident is saved with its text location.
+        const storePoint = point !== null && await hasIncidentCoordinateColumns(tx);
+
+        const typedLocation = typeof location === 'string' && location.trim() ? location.trim() : null;
+        const locationText = typedLocation
+          ?? (point ? `${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}` : null);
+
         // Generate incident number: INC-YYYYMMDD-XXXX
         const today = new Date();
         const dateStr = today.toISOString().slice(0, 10).replace(/-/g, '');
         const rand = Math.floor(Math.random() * 9000) + 1000;
         const incidentNo = `INC-${dateStr}-${rand}`;
 
+        const columns = [
+          'tenant_id', 'incident_no', 'incident_type', 'severity', 'description', 'location',
+          'vehicle_id', 'driver_id', 'incident_date',
+        ];
+        const values: unknown[] = [
+          tenantId, incidentNo, incidentType, severity,
+          description ?? null, locationText,
+          vehicleId ?? null, driverId ?? null,
+          incidentDate ? new Date(incidentDate) : today,
+        ];
+        if (storePoint && point) {
+          columns.push('latitude', 'longitude', 'location_accuracy_m', 'location_source');
+          values.push(point.latitude, point.longitude, point.accuracyM, point.source);
+        }
+        const placeholders = values.map((_, i) => `$${i + 1}`).join(', ');
+
+        // A failed statement aborts the transaction, so there is no retry
+        // here: the old "fallback" insert ran on an already-aborted
+        // transaction and could never succeed.
         await tx.$executeRawUnsafe(
           `INSERT INTO operations.incidents
-             (id, tenant_id, incident_no, incident_type, severity, status, description, location,
-              vehicle_id, driver_id, incident_date, created_at, updated_at)
+             (id, ${columns.join(', ')}, status, created_at, updated_at)
            VALUES
-             (gen_random_uuid(), $1, $2, $3, $4, 'OPEN', $5, $6, $7, $8, $9, NOW(), NOW())
-           RETURNING id, incident_no`,
-          tenantId,
-          incidentNo,
-          incidentType,
-          severity,
-          description ?? null,
-          location ?? null,
-          vehicleId ?? null,
-          driverId ?? null,
-          incidentDate ? new Date(incidentDate) : today,
-        ).catch(async () => {
-          // Fallback: try without optional foreign key columns (in case they don't exist)
-          return tx.$executeRawUnsafe(
-            `INSERT INTO operations.incidents
-               (id, tenant_id, incident_no, incident_type, severity, status, description, location, incident_date, created_at, updated_at)
-             VALUES
-               (gen_random_uuid(), $1, $2, $3, $4, 'OPEN', $5, $6, $7, NOW(), NOW())`,
-            tenantId, incidentNo, incidentType, severity,
-            description ?? null, location ?? null,
-            incidentDate ? new Date(incidentDate) : today,
-          );
-        });
+             (gen_random_uuid(), ${placeholders}, 'OPEN', NOW(), NOW())`,
+          ...values,
+        );
 
-        return NextResponse.json({ success: true, incidentNo }, { status: 201 });
+        return NextResponse.json({ success: true, incidentNo, coordinatesSaved: storePoint }, { status: 201 });
         } catch (err) {
         console.error('[incidents POST]', err);
         return NextResponse.json({ error: 'Failed to create incident' }, { status: 500 });

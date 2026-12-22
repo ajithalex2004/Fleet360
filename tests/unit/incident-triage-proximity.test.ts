@@ -13,6 +13,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   isRealPosition, resolveIncidentPosition, findNearestUnit, haversineKm, type GeocodeFn,
 } from '@/lib/agents/incident-triage/proximity';
+import { _resetIncidentCoordinateColumnsCacheForTests } from '@/lib/incidents/coordinates';
 
 const MARINA = { lat: 25.0805, lng: 55.1403 };   // Dubai Marina
 const DEIRA  = { lat: 25.2697, lng: 55.3095 };   // Deira
@@ -32,7 +33,17 @@ describe('resolveIncidentPosition', () => {
   const geocodeTo = (lat: number, lng: number, confidence = 0.9) =>
     vi.fn<Parameters<GeocodeFn>, ReturnType<GeocodeFn>>(async () => ({ latitude: lat, longitude: lng, confidence }));
 
-  it("uses the incident vehicle's live GPS first, without geocoding", async () => {
+  it('uses the point captured when the incident was reported before anything else', async () => {
+    const geocode = geocodeTo(DEIRA.lat, DEIRA.lng);
+    const pos = await resolveIncidentPosition({
+      incident_lat: DEIRA.lat, incident_lng: DEIRA.lng,
+      vehicle_lat: MARINA.lat, vehicle_lng: MARINA.lng, location: 'Marina',
+    }, 't1', geocode);
+    expect(pos).toEqual({ ...DEIRA, source: 'REPORTED_POINT' });
+    expect(geocode).not.toHaveBeenCalled();
+  });
+
+  it("uses the incident vehicle's live GPS next, without geocoding", async () => {
     const geocode = geocodeTo(DEIRA.lat, DEIRA.lng);
     const pos = await resolveIncidentPosition(
       { vehicle_lat: MARINA.lat, vehicle_lng: MARINA.lng, location: 'Deira' }, 't1', geocode);
@@ -84,10 +95,13 @@ describe('findNearestUnit', () => {
 
 const mocks = vi.hoisted(() => ({
   queryRaw: vi.fn(),
+  queryRawUnsafe: vi.fn(),
   executeRawUnsafe: vi.fn(),
   geocode: vi.fn(),
 }));
-vi.mock('@/lib/prisma', () => ({ prisma: { $queryRaw: mocks.queryRaw, $executeRawUnsafe: mocks.executeRawUnsafe } }));
+vi.mock('@/lib/prisma', () => ({
+  prisma: { $queryRaw: mocks.queryRaw, $queryRawUnsafe: mocks.queryRawUnsafe, $executeRawUnsafe: mocks.executeRawUnsafe },
+}));
 vi.mock('@/lib/logistics/geocoder', () => ({ geocode: mocks.geocode }));
 vi.mock('@/lib/agents/gateway', () => ({ aiGateway: { chat: vi.fn(async () => ({ content: 'AI advice', telemetry: {} })) } }));
 vi.mock('@/lib/agents/governance/gated-actions', () => ({ submitGatedAction: vi.fn(async () => ({ outcome: 'QUEUED' })) }));
@@ -105,6 +119,9 @@ describe('INCIDENT_TRIAGE_AGENT run', () => {
     mocks.queryRaw.mockReset();
     mocks.executeRawUnsafe.mockReset().mockResolvedValue(1);
     mocks.geocode.mockReset();
+    // Coordinate columns absent unless a test says otherwise.
+    mocks.queryRawUnsafe.mockReset().mockResolvedValue([{ n: 0 }]);
+    _resetIncidentCoordinateColumnsCacheForTests();
   });
 
   const run = async () => {
@@ -137,6 +154,29 @@ describe('INCIDENT_TRIAGE_AGENT run', () => {
     expect(args[9]).toBe('AMB-MARINA');
     expect(args[10]).toBe(2);
     expect((result.output as { assessments: Array<{ positionSource: string }> }).assessments[0].positionSource).toBe('GEOCODED_LOCATION');
+  });
+
+  it('reads the reported point once the coordinate columns exist, and measures from it', async () => {
+    mocks.queryRawUnsafe.mockResolvedValue([{ n: 4 }]);
+    mocks.queryRaw
+      .mockResolvedValueOnce([incident({ incident_lat: DEIRA.lat, incident_lng: DEIRA.lng, location: 'Marina' })])
+      .mockResolvedValueOnce([
+        { id: 'a', vehicle_code: 'AMB-DEIRA', status: 'AVAILABLE', current_lat: DEIRA.lat + 0.01, current_lng: DEIRA.lng },
+        { id: 'b', vehicle_code: 'AMB-MARINA', status: 'AVAILABLE', current_lat: MARINA.lat, current_lng: MARINA.lng },
+      ]);
+    const result = await run();
+    const [, ...values] = mocks.queryRaw.mock.calls[0];
+    expect(JSON.stringify(values)).toContain('i.latitude::float8 AS incident_lat');
+    expect(upsertArgs()[9]).toBe('AMB-DEIRA');
+    expect(mocks.geocode).not.toHaveBeenCalled();
+    expect((result.output as { assessments: Array<{ positionSource: string }> }).assessments[0].positionSource).toBe('REPORTED_POINT');
+  });
+
+  it('selects NULL for the reported point before the migration has run', async () => {
+    mocks.queryRaw.mockResolvedValueOnce([]);
+    await run();
+    const [, ...values] = mocks.queryRaw.mock.calls[0];
+    expect(JSON.stringify(values)).toContain('NULL::float8 AS incident_lat');
   });
 
   it('records no unit or ETA, and says why, when the incident cannot be located', async () => {

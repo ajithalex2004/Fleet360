@@ -4,6 +4,7 @@ import { AlertCircle, Siren, Search, CheckCircle2, AlertTriangle } from 'lucide-
 import Link from 'next/link';
 import { KpiCard, StatGrid } from '@/components/ui/page-theme';
 import { Pager } from '../pager';
+import IncidentLocationField, { formatPoint, mapsUrl, type IncidentPoint } from '../location-field';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 type IncStatus   = 'REPORTED' | 'OPEN' | 'UNDER_INVESTIGATION' | 'IN_PROGRESS' | 'ESCALATED' | 'RESOLVED' | 'CLOSED';
@@ -21,6 +22,9 @@ interface Incident {
   assigned_to?: string | null; escalation_level?: string | null;
   resolution_notes?: string | null;
   notes?: Note[];
+  // Present once migration 20261222090000_incident_coordinates has run.
+  latitude?: number | null; longitude?: number | null;
+  location_accuracy_m?: number | null; location_source?: 'GPS' | 'MAP' | null;
   // List rows carry the triage headline; the detail call carries the full assessment.
   triage_ai_severity?: IncSeverity | null;
   triage_severity_changed?: boolean | null;
@@ -72,6 +76,7 @@ function ReportModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
     description: '', location: '',
     incidentDate: new Date().toISOString().slice(0, 10),
   });
+  const [point, setPoint] = useState<IncidentPoint | null>(null);
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setForm(f => ({ ...f, [k]: e.target.value }));
 
@@ -81,7 +86,13 @@ function ReportModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
     try {
       const res = await fetch('/api/incidents', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(form),
+        body: JSON.stringify({
+          ...form,
+          ...(point ? {
+            latitude: point.latitude, longitude: point.longitude,
+            locationAccuracyM: point.accuracyM, locationSource: point.source,
+          } : {}),
+        }),
       });
       if (res.ok) onCreated(); else { const d = await res.json(); setErr(d.error ?? 'Failed'); }
     } catch { setErr('Network error'); }
@@ -114,8 +125,12 @@ function ReportModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
           </div>
           <div className="space-y-1">
             <label className="text-xs text-[var(--text-muted)]">Location</label>
-            <input value={form.location} onChange={set('location')} placeholder="Where did it occur?"
-              className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-sm text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none focus:border-red-500/40" />
+            <IncidentLocationField
+              text={form.location}
+              point={point}
+              onTextChange={v => setForm(f => ({ ...f, location: v }))}
+              onPointChange={setPoint}
+              inputClassName="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-sm text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none focus:border-red-500/40" />
           </div>
           <div className="space-y-1">
             <label className="text-xs text-[var(--text-muted)]">Description *</label>
@@ -414,6 +429,18 @@ function IncidentDrawer({ incident, onClose, onUpdated }: { incident: Incident; 
               </div>
             ) : null)}
           </div>
+
+          {inc.latitude != null && inc.longitude != null && (
+            <a href={mapsUrl({ latitude: inc.latitude, longitude: inc.longitude })} target="_blank" rel="noreferrer"
+              className="-mt-2 inline-flex items-center gap-1.5 text-xs text-emerald-300 hover:text-emerald-200">
+              🗺️ {formatPoint({ latitude: inc.latitude, longitude: inc.longitude })}
+              <span className="text-[var(--text-faint)]">
+                · {inc.location_source === 'GPS'
+                    ? `GPS${inc.location_accuracy_m != null ? ` ±${Math.round(inc.location_accuracy_m)} m` : ''}`
+                    : 'Map pin'} · Open in Google Maps ↗
+              </span>
+            </a>
+          )}
 
           {!loadingD && <TriagePanel triage={detail?.triage} pending={detail?.pending_escalation} status={inc.status} />}
 
