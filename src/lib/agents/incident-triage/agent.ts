@@ -16,6 +16,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { hasIncidentCoordinateColumns } from '@/lib/incidents/coordinates';
+import { tenantHasModule } from '@/lib/module-policies';
 import { AgentDefinition, AgentEvent, AgentRunResult, AgentRunTelemetry } from '../types';
 import { classifyIncident } from './classifier';
 import { aiGateway } from '../gateway';
@@ -96,8 +97,11 @@ async function runIncidentTriage(event: AgentEvent): Promise<AgentRunResult> {
     };
   }
 
-  // 2. Fetch available ambulance / response units
-  const ambulances = await prisma.$queryRaw<AmbulanceRow[]>`
+  // 2. Fetch available ambulance / response units. Ambulances belong to the
+  //    Ambulance Management module: a tenant without it gets triage without
+  //    a nearest-unit suggestion. (Errors count as having it, as before.)
+  const hasAmbulanceModule = await tenantHasModule(event.tenant_id, 'ambulance-mgmt');
+  const ambulances = !hasAmbulanceModule ? [] as AmbulanceRow[] : await prisma.$queryRaw<AmbulanceRow[]>`
     SELECT v.id::text, v.vehicle_code, v.status,
            v.current_lat::float8, v.current_lng::float8
     FROM vehicles v
@@ -140,7 +144,9 @@ async function runIncidentTriage(event: AgentEvent): Promise<AgentRunResult> {
       const nearest = findNearestUnit(position, ambulances);
       const nearestUnit = nearest?.unit ?? null;
       const etaMin = nearest?.etaMin ?? null;
-      const unitNote = !position
+      const unitNote = !hasAmbulanceModule
+        ? 'Ambulance Management is not enabled for this tenant — no unit lookup'
+        : !position
         ? 'Incident position unknown (no reported point, no vehicle GPS fix, and the location could not be geocoded) — nearest unit not determined'
         : !nearestUnit
           ? 'No available unit with a known position'
@@ -157,7 +163,7 @@ async function runIncidentTriage(event: AgentEvent): Promise<AgentRunResult> {
           triage.actionsSuggested[0] ?? 'Follow standard operating procedure and document damages',
           etaMin,
         );
-        if (!position) recommendation += ' Confirm the exact incident location to identify the nearest unit.';
+        if (!position && hasAmbulanceModule) recommendation += ' Confirm the exact incident location to identify the nearest unit.';
         deterministicCount++;
         avoidedTokens += 200;
       } else {

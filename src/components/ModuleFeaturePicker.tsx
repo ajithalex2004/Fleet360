@@ -56,7 +56,7 @@ const MODULE_GROUP_SPECS: readonly ModuleGroupSpec[] = [
     keys: ['fleet', 'maintenance', 'driver-mgmt', 'assets'] },
   { label: 'Operations & Emergency', icon: '🚨', color: 'rose',
     description: 'Dispatch control, incidents, ambulance and service requests',
-    keys: ['dispatch', 'incidents', 'service-tickets', 'vendors'] },
+    keys: ['dispatch', 'incidents', 'ambulance-mgmt', 'service-tickets', 'vendors'] },
   { label: 'Customers & Apps', icon: '📱', color: 'teal',
     description: 'Customer master data, the customer app and the mobile PWAs',
     keys: ['customer-mgmt', 'customer', 'mobile-apps'] },

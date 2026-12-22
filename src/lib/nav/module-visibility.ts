@@ -12,6 +12,7 @@
  *                     and the role holds at least one permission in it
  */
 import { LEGACY_MODULE_ALIASES } from '@/lib/modules';
+import { PERMISSION_FALLBACK_MODULES } from '@/lib/ambulance-split';
 
 export interface ModuleViewer {
   roleCode: string | null | undefined;
@@ -40,7 +41,10 @@ function keysFor(module: string): string[] {
 export function holdsAnyPermissionIn(permissions: readonly string[], module: string): boolean {
   if (permissions.includes('*:*:*')) return true;
   if ((module === 'drayage' || module === 'logistics') && permissions.some((p) => p.startsWith('logistics:') || p.startsWith('drayage:'))) return true;
-  return keysFor(module).some((m) => permissions.some((p) => p.startsWith(`${m}:`)));
+  // Permissions of the module a split-out module came from also count during
+  // the transition (src/lib/ambulance-split.ts), as in hasPermission().
+  const keys = [...keysFor(module), ...(PERMISSION_FALLBACK_MODULES[module] ?? [])];
+  return keys.some((m) => permissions.some((p) => p.startsWith(`${m}:`)));
 }
 
 function tenantHas(enabled: readonly string[] | null | undefined, module: string): boolean {

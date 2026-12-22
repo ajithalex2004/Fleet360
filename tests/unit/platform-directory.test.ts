@@ -52,10 +52,10 @@ vi.mock('@/app/platform/PlatformSessionSlot', () => ({
 import PlatformPage from '@/app/platform/page';
 
 describe('Platform Split Directory & Live Module Inspector', () => {
-  it('defines all 24 unique modules across the 6 filter categories with real routes', () => {
-    expect(PLATFORM_DIRECTORY).toHaveLength(24);
+  it('defines all 25 unique modules across the 6 filter categories with real routes', () => {
+    expect(PLATFORM_DIRECTORY).toHaveLength(25); // + Ambulance Management (split from Incidents)
     const ids = new Set(PLATFORM_DIRECTORY.map((m) => m.id));
-    expect(ids.size).toBe(24);
+    expect(ids.size).toBe(25);
 
     const countsByCat = PLATFORM_DIRECTORY.reduce<Record<string, number>>((acc, m) => {
       acc[m.filterKey] = (acc[m.filterKey] ?? 0) + 1;
@@ -65,7 +65,7 @@ describe('Platform Split Directory & Live Module Inspector', () => {
     expect(countsByCat).toEqual({
       ai: 2,
       transport: 6,
-      core: 6,
+      core: 7,
       assets: 4,
       safety: 4,
       finance: 2,
@@ -85,7 +85,7 @@ describe('Platform Split Directory & Live Module Inspector', () => {
   });
 
   it('filters modules accurately by category and free-text query', () => {
-    expect(filterPlatformModules(PLATFORM_DIRECTORY, 'all', '')).toHaveLength(24);
+    expect(filterPlatformModules(PLATFORM_DIRECTORY, 'all', '')).toHaveLength(25);
     expect(filterPlatformModules(PLATFORM_DIRECTORY, 'transport', '')).toHaveLength(6);
 
     const salikMatches = filterPlatformModules(PLATFORM_DIRECTORY, 'all', 'Salik');

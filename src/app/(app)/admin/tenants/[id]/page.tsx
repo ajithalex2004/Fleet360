@@ -1363,8 +1363,8 @@ export default function TenantDetailPage() {
             desc="Automatically assign the nearest best-scored driver to confirmed trips using weighted multi-factor scoring"
             enabled={ts.autoDispatchEnabled}
             onToggle={v => set('autoDispatchEnabled', v)}
-            locked={!enabledModules.some(m => ['dispatch','bus-ops','school-bus','incidents'].includes(m))}
-            lockedModules={['dispatch','bus-ops','school-bus','incidents']}
+            locked={!enabledModules.some(m => ['dispatch','bus-ops','school-bus','incidents','ambulance-mgmt'].includes(m))}
+            lockedModules={['dispatch','bus-ops','school-bus','incidents','ambulance-mgmt']}
             onUnlock={() => setTab('modules')}
           >
             {/* Dispatch Parameters */}

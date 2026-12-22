@@ -33,7 +33,7 @@
  */
 import type { ModuleKey } from '@/lib/modules';
 
-export const POLICY_VERSION = '2026-12-14.4';
+export const POLICY_VERSION = '2026-12-22.1';
 
 export type Rule =
   | { kind: 'module'; module: ModuleKey; action?: 'view' | 'create' | 'edit' | 'delete' | 'approve' | 'export' }
@@ -156,10 +156,10 @@ export const AREAS: Readonly<Record<string, AreaRule>> = {
   // tokens (no staff permissions); the Go handler scopes to the tenant.
   'logistics/rates/quote': SELF,
   dispatch: m('dispatch'),
-  'dispatch/ambulance-calls': m('incidents'),   // Go /api/v1/dispatch/ambulance-calls
+  'dispatch/ambulance-calls': m('ambulance-mgmt'),   // Go /api/v1/dispatch/ambulance-calls
   dispatcher: m('dispatch'),
   incidents: m('incidents'),
-  ambulance: m('incidents'),
+  ambulance: m('ambulance-mgmt'),
   fleet: m('fleet'),
   vehicles: m('fleet'),
   telematics: m('fleet'),

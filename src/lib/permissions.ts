@@ -39,6 +39,7 @@
 
 import type { ModuleKey } from '@/lib/modules';
 import { LEGACY_MODULE_ALIASES } from '@/lib/modules';
+import { PERMISSION_FALLBACK_MODULES } from '@/lib/ambulance-split';
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -74,6 +75,7 @@ export const MODULES = [
   'customer', 'mobile-apps', 'ai-platform', 'vendors',
   // Appended (the permission claim catalogue is append-only).
   'drayage',
+  'ambulance-mgmt',
 ] as const satisfies readonly Module[];
 
 export const ACTIONS = [
@@ -474,6 +476,13 @@ export const ALL_PERMISSIONS: readonly AppPermission[] = [
   { module: 'rental', action: 'edit',    resource: 'preauth',     label: 'Edit RAC Pre-Auth Holds' },
   { module: 'rental', action: 'delete',  resource: 'preauth',     label: 'Delete RAC Pre-Auth Holds' },
   { module: 'rental', action: 'approve', resource: 'preauth',     label: 'Release / Override RAC Pre-Auth Holds' },
+  // ── AMBULANCE MANAGEMENT (split from incidents; appended: catalogue is append-only) ──
+  { module: 'ambulance-mgmt', action: 'view',    resource: '*', label: 'View Ambulance Management' },
+  { module: 'ambulance-mgmt', action: 'create',  resource: '*', label: 'Log Emergency Calls & Dispatch Ambulances' },
+  { module: 'ambulance-mgmt', action: 'edit',    resource: '*', label: 'Update Emergency Calls' },
+  { module: 'ambulance-mgmt', action: 'delete',  resource: '*', label: 'Delete Emergency Calls' },
+  { module: 'ambulance-mgmt', action: 'approve', resource: '*', label: 'Approve Ambulance Management Actions' },
+  { module: 'ambulance-mgmt', action: 'export',  resource: '*', label: 'Export Ambulance Management Data' },
 ];
 
 // Helper: all modules view only permissions
@@ -667,6 +676,13 @@ const CANONICAL_TO_LEGACY: ReadonlyMap<string, readonly string[]> = (() => {
     const list = m.get(canonical);
     if (list) list.push(alias);
     else m.set(canonical, [alias]);
+  }
+  // Modules split out of another also honour the parent's permissions
+  // during the transition (src/lib/ambulance-split.ts).
+  for (const [module, parents] of Object.entries(PERMISSION_FALLBACK_MODULES)) {
+    const list = m.get(module) ?? [];
+    for (const p of parents) if (!list.includes(p)) list.push(p);
+    m.set(module, list);
   }
   return m;
 })();

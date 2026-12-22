@@ -1,6 +1,6 @@
 {
- "policyVersion": "2026-12-14.4",
- "catalogueVersion": "6da8dd3a",
+ "policyVersion": "2026-12-22.1",
+ "catalogueVersion": "9ec8b247",
  "catalogue": [
   "leasing:view:*",
   "leasing:create:inquiries",
@@ -325,7 +325,13 @@
   "rental:create:preauth",
   "rental:edit:preauth",
   "rental:delete:preauth",
-  "rental:approve:preauth"
+  "rental:approve:preauth",
+  "ambulance-mgmt:view:*",
+  "ambulance-mgmt:create:*",
+  "ambulance-mgmt:edit:*",
+  "ambulance-mgmt:delete:*",
+  "ambulance-mgmt:approve:*",
+  "ambulance-mgmt:export:*"
  ],
  "moduleAliases": {
   "rental": [
@@ -338,8 +344,9 @@
   "driver-mgmt": [
    "drivers"
   ],
-  "incidents": [
-   "ambulance"
+  "ambulance-mgmt": [
+   "ambulance",
+   "incidents"
   ],
   "school-bus": [
    "school_bus"
@@ -441,11 +448,11 @@
    "prefix": "ambulance",
    "read": {
     "kind": "module",
-    "module": "incidents"
+    "module": "ambulance-mgmt"
    },
    "write": {
     "kind": "module",
-    "module": "incidents"
+    "module": "ambulance-mgmt"
    }
   },
   {
@@ -697,11 +704,11 @@
    "prefix": "dispatch/ambulance-calls",
    "read": {
     "kind": "module",
-    "module": "incidents"
+    "module": "ambulance-mgmt"
    },
    "write": {
     "kind": "module",
-    "module": "incidents"
+    "module": "ambulance-mgmt"
    }
   },
   {

@@ -7,8 +7,10 @@
  * the last good value, or registry defaults, so sign-in never breaks over it.
  */
 import { prisma } from '@/lib/prisma';
+import { withTenantRls } from '@/lib/rls';
 import { listPlans } from '@/lib/plans';
-import { MODULES } from '@/lib/modules';
+import { MODULES, resolveModuleKey, type ModuleKey } from '@/lib/modules';
+import { AMBULANCE_SPLIT_MARKER, withAmbulanceGrandfather } from '@/lib/ambulance-split';
 import {
   effectiveTenantModules, resolvePolicies, type ModulePolicies, type ModulePolicy,
 } from '@/lib/module-policy-rules';
@@ -79,8 +81,61 @@ export async function saveModulePolicies(
   return { ok: true, policies: await getModulePolicies() };
 }
 
+// ── Ambulance Management split (src/lib/ambulance-split.ts) ─────────────────
+
+let splitCache: { migrated: boolean; at: number } | null = null;
+
+/** Whether migration 20261222100000_ambulance_mgmt_module has run (its platform_settings marker exists). */
+export async function ambulanceSplitMigrated(): Promise<boolean> {
+  if (splitCache?.migrated) return true;
+  if (splitCache && Date.now() - splitCache.at < TTL_MS) return splitCache.migrated;
+  let migrated = false;
+  try {
+    const rows = await prisma.$queryRawUnsafe<{ n: number | bigint }[]>(
+      `SELECT COUNT(*) AS n FROM platform_settings WHERE key = $1`, AMBULANCE_SPLIT_MARKER,
+    );
+    migrated = Number(rows[0]?.n ?? 0) > 0;
+  } catch {
+    // Unknown: keep granting, the safe side for a module split.
+    migrated = false;
+  }
+  splitCache = { migrated, at: Date.now() };
+  return migrated;
+}
+
+export function _resetAmbulanceSplitCacheForTests(): void {
+  splitCache = null;
+}
+
 /** Effective modules for a tenant from its stored switches and plan (see effectiveTenantModules). */
 export async function tenantModulesFor(stored: readonly string[], plan: string | null | undefined): Promise<string[]> {
-  const [policies, rank] = await Promise.all([getModulePolicies(), getPlanRank()]);
-  return effectiveTenantModules(stored, plan, policies, rank);
+  const [policies, rank, migrated] = await Promise.all([getModulePolicies(), getPlanRank(), ambulanceSplitMigrated()]);
+  const resolved = stored.map((s) => resolveModuleKey(s) ?? s);
+  return effectiveTenantModules(withAmbulanceGrandfather(resolved, migrated), plan, policies, rank);
+}
+
+/**
+ * Whether a tenant has `module`, from its enabled tenant_modules rows and
+ * plan, for server code that runs outside a request (agents, jobs).
+ * Errors answer `fallback`.
+ */
+export async function tenantHasModule(tenantId: string, module: ModuleKey, fallback = true): Promise<boolean> {
+  try {
+    // Under the tenant's RLS context: tenant_modules is tenant-isolated and
+    // agents run outside a request.
+    const rows = await withTenantRls(prisma, tenantId, (tx) => tx.$queryRawUnsafe<{ module: string | null; plan: string | null }[]>(
+      `SELECT tm.module, t.plan
+         FROM tenants t
+         LEFT JOIN tenant_modules tm ON tm.tenant_id = t.id AND COALESCE(tm.is_enabled, TRUE)
+        WHERE t.id = $1`,
+      tenantId,
+    ), { skipSessionRevocationGuard: true });
+    if (rows.length === 0) return fallback;
+    const stored = rows.map((r) => r.module).filter((m): m is string => !!m);
+    // No module list recorded means no restriction (as in the UI's ModuleGuard).
+    if (stored.length === 0) return true;
+    return (await tenantModulesFor(stored, rows[0].plan)).includes(module);
+  } catch {
+    return fallback;
+  }
 }

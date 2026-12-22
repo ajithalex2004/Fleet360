@@ -6,6 +6,8 @@ import {
   Activity, Plus, FileText,
 } from 'lucide-react';
 import { PageHeader, Panel, StatusPill, KpiCard, StatGrid } from '@/components/ui/page-theme';
+import { usePermissions } from '@/contexts/PermissionContext';
+import { canOpenModule } from '@/lib/nav/module-visibility';
 
 interface IncidentStats {
   totalIncidents: number;
@@ -37,6 +39,12 @@ export default function IncidentsDashboard() {
   const [data, setData] = useState<IncidentStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
+  // Ambulance figures and links belong to the Ambulance Management module:
+  // shown only to viewers who may open it.
+  const { user, tenant, permissions } = usePermissions();
+  const showAmbulance = canOpenModule('ambulance-mgmt', {
+    roleCode: user?.roleCode, enabledModules: tenant?.enabledModules, permissions,
+  });
 
   const load = useCallback(async () => {
     try {
@@ -108,6 +116,7 @@ export default function IncidentsDashboard() {
               icon={CheckCircle2}
               accent="emerald"
             />
+            {showAmbulance && <>
             <KpiCard
               label="Ambulance fleet"
               value={data?.ambulanceVehicles ?? 0}
@@ -122,6 +131,7 @@ export default function IncidentsDashboard() {
               icon={Activity}
               accent="emerald"
             />
+            </>}
             <KpiCard
               label="Critical alerts"
               value={data?.criticalAlerts ?? 0}
@@ -131,7 +141,7 @@ export default function IncidentsDashboard() {
             />
           </StatGrid>
 
-          {(data?.ambulanceVehicles ?? 0) > 0 && (
+          {showAmbulance && (data?.ambulanceVehicles ?? 0) > 0 && (
             <Panel title="Ambulance fleet readiness" icon={Activity} accent="rose"
               actions={
                 <span className={`text-sm font-bold ${ambulancePct >= 60 ? 'text-emerald-300' : ambulancePct >= 30 ? 'text-amber-300' : 'text-rose-300'}`}>
@@ -203,7 +213,9 @@ export default function IncidentsDashboard() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {[
               { href: '/incidents/active',    icon: AlertTriangle, label: 'Active incidents',   desc: 'View and manage open incidents' },
-              { href: '/incidents/ambulance', icon: Ambulance,     label: 'Emergency Response', desc: 'Track and deploy ambulance fleet' },
+              ...(showAmbulance
+                ? [{ href: '/ambulance', icon: Ambulance, label: 'Ambulance Management', desc: 'Emergency calls and the ER dispatch board' }]
+                : []),
               { href: '/incidents/reports',   icon: FileText,      label: 'Incident reports',   desc: 'Historical reports and analytics' },
             ].map(link => {
               const Icon = link.icon;

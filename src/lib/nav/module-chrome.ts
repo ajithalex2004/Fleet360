@@ -19,6 +19,7 @@ export interface ModuleChrome {
 
 const MODULE_CHROME: Record<string, ModuleChrome> = {
   admin:            { moduleName: 'Admin',                     moduleIcon: 'A',  accentColor: 'from-red-500 to-rose-600' },
+  ambulance:        { moduleName: 'Ambulance Management',      moduleIcon: '🚑', accentColor: 'from-rose-600 to-red-700' },
   'ai-platform':    { moduleName: 'AI Platform',               moduleIcon: 'AI', accentColor: 'from-purple-500 to-indigo-600' },
   approvals:        { moduleName: 'Approvals',                 moduleIcon: 'A',  accentColor: 'from-violet-500 to-purple-600' },
   assets:           { moduleName: 'Assets & Inventory',        moduleIcon: '🏗️', accentColor: 'from-yellow-400 to-amber-600' },

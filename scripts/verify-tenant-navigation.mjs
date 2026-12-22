@@ -49,7 +49,7 @@ async function main() {
     bus_ops: 'bus-ops',
     drivers: 'driver-mgmt',
     staff: 'bus-ops',
-    ambulance: 'incidents',
+    ambulance: 'ambulance-mgmt',
     school_bus: 'school-bus',
     'port-drayage': 'drayage',
     'port_drayage': 'drayage',
