@@ -89,7 +89,10 @@ const cache = new Map<string, { present: boolean; checkedAt: number }>();
 
 /** True once every column of the set exists. Cached; errors count as missing. */
 export async function hasColumns(db: RawQueryable, set: ColumnSet): Promise<boolean> {
-  const key = `${set.schema}.${set.table}`;
+  // Keyed by the column set, not just the table: several migrations add
+  // different columns to operations.incidents, and one not having run must
+  // not make the others look missing.
+  const key = `${set.schema}.${set.table}:${[...set.columns].sort().join(',')}`;
   const hit = cache.get(key);
   if (hit?.present) return true;
   if (hit && Date.now() - hit.checkedAt < RECHECK_MISSING_MS) return false;

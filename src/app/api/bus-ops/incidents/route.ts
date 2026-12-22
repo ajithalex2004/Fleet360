@@ -10,6 +10,7 @@ import { raiseAlert } from '@/lib/alerts/raise';
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 import { hasIncidentCoordinateColumns, parseIncidentCoordinates } from '@/lib/incidents/coordinates';
 import { findIncidentZone, incidentZoneColumnsExist } from '@/lib/incidents/zone';
+import { incidentSourceColumnsExist } from '@/lib/incidents/source';
 import type { Prisma } from '@prisma/client';
 const CACHE_TAG = 'bus-ops:incidents';
 
@@ -105,6 +106,14 @@ export async function POST(req: NextRequest) {
         const incident = await tx.tripIncident.create({
           data: { ...body, incidentNo, tenantId } as Prisma.TripIncidentUncheckedCreateInput,
         });
+
+        // Incident source for the Incident Source Report: the driver app or the ops UI.
+        if (await incidentSourceColumnsExist(tx)) {
+          await tx.$executeRawUnsafe(
+            `UPDATE operations.incidents SET incident_source = $1 WHERE id::text = $2 AND tenant_id::text = $3`,
+            source === 'driver-app' ? 'DRIVER' : 'CONTROL_ROOM', incident.id, tenantId,
+          );
+        }
 
         let coordinatesSaved = false;
         if (point && await hasIncidentCoordinateColumns(tx)) {

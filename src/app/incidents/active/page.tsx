@@ -8,6 +8,7 @@ import IncidentLocationField, { formatPoint, mapsUrl, type IncidentPoint } from 
 import { DispatchPanel, StatusBadge, VehiclePicker, type DispatchView, type IncidentActions } from '../dispatch-ui';
 import { ACTIVE_INCIDENT_STATUSES, normalizeIncidentStatus } from '@/lib/incidents/dispatch-lifecycle';
 import { useIncidentTypes } from '../use-incident-types';
+import { INCIDENT_SOURCES, sourceLabel } from '@/lib/incidents/source';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 /** Stored status: a dispatch-lifecycle status, or a legacy / Bus Ops value (normalizeIncidentStatus reads both). */
@@ -30,6 +31,8 @@ interface Incident {
   // Present once migration 20261222090000_incident_coordinates has run.
   latitude?: number | null; longitude?: number | null;
   location_accuracy_m?: number | null; location_source?: 'GPS' | 'MAP' | null;
+  // Present once migration 20261225090000_incident_source_caller has run.
+  incident_source?: string | null; caller_mobile?: string | null;
   // List rows carry the triage headline; the detail call carries the full assessment.
   triage_ai_severity?: IncSeverity | null;
   triage_severity_changed?: boolean | null;
@@ -73,6 +76,7 @@ function ReportModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
     incidentType: 'ACCIDENT' as IncType, severity: 'MEDIUM' as IncSeverity,
     description: '', location: '',
     incidentDate: new Date().toISOString().slice(0, 10),
+    incidentSource: 'CONTROL_ROOM', callerMobile: '',
   });
   const [point, setPoint] = useState<IncidentPoint | null>(null);
   const incidentTypes = useIncidentTypes();
@@ -145,6 +149,20 @@ function ReportModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
             <label className="text-xs text-[var(--text-muted)]">Incident Date</label>
             <input type="date" value={form.incidentDate} onChange={set('incidentDate')}
               className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-sm text-[var(--text-main)] focus:outline-none" />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-xs text-[var(--text-muted)]">Incident source</label>
+              <select value={form.incidentSource} onChange={set('incidentSource')}
+                className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-sm text-[var(--text-main)] focus:outline-none">
+                {INCIDENT_SOURCES.map(s => <option key={s.code} value={s.code}>{s.label}</option>)}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs text-[var(--text-muted)]">Caller mobile</label>
+              <input type="tel" inputMode="tel" value={form.callerMobile} onChange={set('callerMobile')} placeholder="+971 50 123 4567"
+                className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-sm text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none" />
+            </div>
           </div>
           <div className="space-y-1">
             {dispatchVehicleId ? (
@@ -421,6 +439,8 @@ function IncidentDrawer({ incident, onClose, onUpdated }: { incident: Incident; 
               ['📅 Date',      inc.incident_date ? new Date(inc.incident_date).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : null],
               ['🚗 Vehicle',   (inc as unknown as Record<string, unknown>).vehicle_plate as string | null],
               ['👤 Driver',    (inc as unknown as Record<string, unknown>).driver_name as string | null],
+              ['📞 Source',    inc.incident_source ? sourceLabel(inc.incident_source) : null],
+              ['📱 Caller',    inc.caller_mobile ?? null],
               ['🧑 Assigned',  inc.assigned_to],
             ].map(([label, val]) => val ? (
               <div key={label as string} className="flex gap-3 text-xs">

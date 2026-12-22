@@ -7,6 +7,7 @@ import { prisma } from '@/lib/prisma';
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 import { hasIncidentCoordinateColumns, parseIncidentCoordinates } from '@/lib/incidents/coordinates';
 import { findIncidentZone, incidentZoneColumnsExist } from '@/lib/incidents/zone';
+import { incidentSourceColumnsExist, parseSourceAndCaller } from '@/lib/incidents/source';
 import {
   DispatchError, addIncidentNote, createDispatch, dispatchAvailable, listDispatches, syncIncidentStatus, vehicleLabel,
 } from '@/lib/incidents/dispatch-db';
@@ -49,6 +50,10 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ error: coords.error }, { status: 400 });
         }
         const point = coords.value;
+        const reporter = parseSourceAndCaller(body);
+        if (!reporter.ok) {
+          return NextResponse.json({ error: reporter.error }, { status: 400 });
+        }
         // Stored only once migration 20261222090000_incident_coordinates has
         // run; before that the incident is saved with its text location.
         const storePoint = point !== null && await hasIncidentCoordinateColumns(tx);
@@ -82,6 +87,11 @@ export async function POST(req: NextRequest) {
             columns.push('in_zone', 'zone_place_id');
             values.push(zone.inZone, zone.placeId);
           }
+        }
+        // Who reported it and the requester's mobile (migration 20261225090000_incident_source_caller).
+        if ((reporter.source || reporter.callerMobile) && await incidentSourceColumnsExist(tx)) {
+          columns.push('incident_source', 'caller_mobile');
+          values.push(reporter.source, reporter.callerMobile);
         }
         const placeholders = values.map((_, i) => `$${i + 1}`).join(', ');
 
