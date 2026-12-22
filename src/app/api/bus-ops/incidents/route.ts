@@ -9,6 +9,7 @@ import { raiseAlert } from '@/lib/alerts/raise';
 
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 import { hasIncidentCoordinateColumns, parseIncidentCoordinates } from '@/lib/incidents/coordinates';
+import { findIncidentZone, incidentZoneColumnsExist } from '@/lib/incidents/zone';
 import type { Prisma } from '@prisma/client';
 const CACHE_TAG = 'bus-ops:incidents';
 
@@ -114,6 +115,13 @@ export async function POST(req: NextRequest) {
             point.latitude, point.longitude, point.accuracyM, point.source, incident.id, tenantId,
           );
           coordinatesSaved = true;
+          if (await incidentZoneColumnsExist(tx)) {
+            const zone = await findIncidentZone(tx, tenantId, { lat: point.latitude, lng: point.longitude });
+            await tx.$executeRawUnsafe(
+              `UPDATE operations.incidents SET in_zone = $1, zone_place_id = $2 WHERE id::text = $3 AND tenant_id::text = $4`,
+              zone.inZone, zone.placeId, incident.id, tenantId,
+            );
+          }
         }
 
         // Alert Engine — reference migration. Instead of writing tx.alert

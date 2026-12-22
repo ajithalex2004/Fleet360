@@ -7,12 +7,14 @@ import { Pager } from '../pager';
 import IncidentLocationField, { formatPoint, mapsUrl, type IncidentPoint } from '@/components/incidents/IncidentLocationField';
 import { DispatchPanel, StatusBadge, VehiclePicker, type DispatchView, type IncidentActions } from '../dispatch-ui';
 import { ACTIVE_INCIDENT_STATUSES, normalizeIncidentStatus } from '@/lib/incidents/dispatch-lifecycle';
+import { useIncidentTypes } from '../use-incident-types';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 /** Stored status: a dispatch-lifecycle status, or a legacy / Bus Ops value (normalizeIncidentStatus reads both). */
 type IncStatus   = string;
 type IncSeverity = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
-type IncType     = 'ACCIDENT' | 'BREAKDOWN' | 'DELAY' | 'MEDICAL' | 'PASSENGER_COMPLAINT' | 'OTHER';
+/** Incident type code (Incidents › Incident Types; tenants can add their own). */
+type IncType     = string;
 
 interface Note { id: string; note_type: string; content: string; author: string | null; created_at: string }
 interface Incident {
@@ -61,7 +63,6 @@ const SEVERITY_CFG: Record<IncSeverity, { label: string; color: string; bg: stri
 const TYPE_ICON: Record<string, string> = {
   ACCIDENT: '💥', BREAKDOWN: '🔧', DELAY: '⏱️', MEDICAL: '🚑', PASSENGER_COMPLAINT: '📢', OTHER: '⚠️',
 };
-const INCIDENT_TYPES: IncType[] = ['ACCIDENT', 'BREAKDOWN', 'DELAY', 'MEDICAL', 'PASSENGER_COMPLAINT', 'OTHER'];
 const SEVERITIES: IncSeverity[] = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'];
 
 // ── Report Modal ──────────────────────────────────────────────────────────────
@@ -74,6 +75,7 @@ function ReportModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
     incidentDate: new Date().toISOString().slice(0, 10),
   });
   const [point, setPoint] = useState<IncidentPoint | null>(null);
+  const incidentTypes = useIncidentTypes();
   // Optional: dispatch a free response vehicle as the incident is created (IMS guide 1.1).
   const [pickVehicle, setPickVehicle] = useState(false);
   const [dispatchVehicleId, setDispatchVehicleId] = useState<string | null>(null);
@@ -113,7 +115,7 @@ function ReportModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
               <label className="text-xs text-[var(--text-muted)]">Type</label>
               <select value={form.incidentType} onChange={set('incidentType')}
                 className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-sm text-[var(--text-main)] focus:outline-none focus:border-red-500/40">
-                {INCIDENT_TYPES.map(t => <option key={t} value={t}>{TYPE_ICON[t]} {t.replace('_', ' ')}</option>)}
+                {incidentTypes.map(t => <option key={t.code} value={t.code}>{TYPE_ICON[t.code] ?? '⚠️'} {t.name}</option>)}
               </select>
             </div>
             <div className="space-y-1">
@@ -561,6 +563,7 @@ const EMPTY_COUNTS: StatCounts = { active: 0, awaiting: 0, enRoute: 0, onScene: 
 const PAGE_SIZE = 50;
 
 export default function ActiveIncidentsPage() {
+  const incidentTypes = useIncidentTypes();
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [loading,   setLoading]   = useState(true);
   const [search,    setSearch]    = useState('');
@@ -672,7 +675,7 @@ export default function ActiveIncidentsPage() {
         <select value={typeFilter} onChange={e => { setTypeFilter(e.target.value as IncType | 'ALL'); setPage(1); }}
           className="bg-[var(--bg-surface)]/60 border border-[var(--border-subtle)] rounded-xl px-3 py-2.5 text-sm text-[var(--text-main)] focus:outline-none">
           <option value="ALL">All Types</option>
-          {INCIDENT_TYPES.map(t => <option key={t} value={t}>{TYPE_ICON[t]} {t.replace('_', ' ')}</option>)}
+          {incidentTypes.map(t => <option key={t.code} value={t.code}>{TYPE_ICON[t.code] ?? '⚠️'} {t.name}</option>)}
         </select>
       </div>
 
@@ -717,7 +720,7 @@ export default function ActiveIncidentsPage() {
                         {inc.description && <p className="text-[var(--text-faint)] text-xs mt-0.5 truncate max-w-[200px]">{inc.description}</p>}
                       </td>
                       <td className="px-3 py-3 text-[var(--text-muted)] text-xs">
-                        {TYPE_ICON[inc.incident_type] ?? '⚠️'} {inc.incident_type.replace('_', ' ')}
+                        {TYPE_ICON[inc.incident_type] ?? '⚠️'} {incidentTypes.find(t => t.code === inc.incident_type)?.name ?? inc.incident_type.replace(/_/g, ' ')}
                       </td>
                       <td className="px-3 py-3">
                         <span className={`text-xs px-2 py-0.5 rounded-full border ${svCfg.bg} ${svCfg.color} ${svCfg.border}`}>

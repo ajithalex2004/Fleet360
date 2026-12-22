@@ -73,10 +73,13 @@ describe('hasIncidentCoordinateColumns', () => {
 const state = vi.hoisted(() => ({
   columns: 4,
   inserts: [] as Array<{ sql: string; args: unknown[] }>,
+  zones: [] as unknown[],
 }));
 const tx = vi.hoisted(() => ({
   $queryRawUnsafe: async (sql: string, ...args: unknown[]) => {
-    if (/information_schema\.columns/.test(sql)) return [{ n: BigInt(state.columns) }];
+    // hasColumns(schema, table, columns[]): answer "all present" (the set's length) or none.
+    if (/information_schema\.columns/.test(sql)) return [{ n: BigInt(state.columns ? (args[2] as string[]).length : 0) }];
+    if (/FROM spatial\.places/.test(sql)) return state.zones;
     if (/INSERT INTO operations\.incidents/.test(sql)) { state.inserts.push({ sql, args }); return [{ id: 'inc-new' }]; }
     return [];
   },
@@ -96,6 +99,7 @@ describe('POST /api/incidents with a location point', () => {
     _resetIncidentCoordinateColumnsCacheForTests();
     state.columns = 4;
     state.inserts = [];
+    state.zones = [];
   });
 
   const post = async (body: Record<string, unknown>) => {
@@ -126,6 +130,17 @@ describe('POST /api/incidents with a location point', () => {
     expect(insertedValue('location_source')).toBe('GPS');
     expect(insertedValue('location')).toBe('SZR Exit 41');
     expect(insertedValue('tenant_id')).toBe('tenant-a');
+  });
+
+  it('records whether the point falls inside an Operational Zone', async () => {
+    state.zones = [{ id: 'zone-1', shape: 'CIRCLE', center_lat: 25.08, center_lng: 55.14, radius_m: 3000, polygon: null }];
+    await post({ incidentType: 'ACCIDENT', latitude: 25.0805, longitude: 55.1403, locationSource: 'GPS' });
+    expect(insertedValue('in_zone')).toBe(true);
+    expect(insertedValue('zone_place_id')).toBe('zone-1');
+    state.inserts = [];
+    await post({ incidentType: 'ACCIDENT', latitude: 24.45, longitude: 54.38, locationSource: 'MAP' });
+    expect(insertedValue('in_zone')).toBe(false);
+    expect(insertedValue('zone_place_id')).toBeNull();
   });
 
   it('still creates the incident, without the point, before the migration has run', async () => {

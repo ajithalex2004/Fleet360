@@ -2,6 +2,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Pager } from '../pager';
 import { StatusBadge } from '../dispatch-ui';
+import KpiReport from './kpi-report';
 
 const SEVERITY_BADGE: Record<string,string> = {
   CRITICAL:'bg-red-500/20 text-red-400 border-red-500/30',
@@ -18,7 +19,7 @@ interface ReportRow {
   incident_date: string | null;
 }
 
-export default function IncidentReportsPage() {
+function IncidentListReport() {
   const [incidents, setIncidents] = useState<ReportRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -67,8 +68,8 @@ export default function IncidentReportsPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold text-[var(--text-main)]">Incident Reports</h1>
-          <p className="text-[var(--text-muted)] text-xs mt-0.5">Full incident history and analytics</p>
+          <h2 className="text-lg font-bold text-[var(--text-main)]">Incident list</h2>
+          <p className="text-[var(--text-muted)] text-xs mt-0.5">Full incident history</p>
         </div>
         <div className="text-xs text-[var(--text-muted)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] px-3 py-1.5 rounded-lg">
           {total} {typeFilter === 'ALL' && !query ? 'total' : 'matching'} incident{total !== 1 ? 's' : ''}
@@ -133,6 +134,35 @@ export default function IncidentReportsPage() {
           <Pager page={page} pageCount={pageCount} total={total} pageSize={PAGE_SIZE} onPage={setPage} disabled={loading} />
         </div>
       )}
+    </div>
+  );
+}
+
+const TABS = [
+  { id: 'list', label: 'Incident list' },
+  { id: 'response', label: 'Response KPI' },
+  { id: 'clearance', label: 'Clearing KPI' },
+] as const;
+
+export default function IncidentReportsPage() {
+  const [tab, setTab] = useState<(typeof TABS)[number]['id']>('list');
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-[var(--text-main)]">Incident Reports</h1>
+        <p className="text-[var(--text-muted)] text-xs mt-0.5">Incident history and response / clearance KPIs</p>
+      </div>
+      <div className="flex gap-1 border-b border-[var(--border-subtle)]">
+        {TABS.map((t) => (
+          <button key={t.id} type="button" onClick={() => setTab(t.id)}
+            className={`px-4 py-2 text-sm font-semibold border-b-2 -mb-px transition-colors ${
+              tab === t.id ? 'border-red-500 text-[var(--text-main)]' : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-main)]'
+            }`}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+      {tab === 'list' ? <IncidentListReport /> : <KpiReport key={tab} kind={tab} />}
     </div>
   );
 }
