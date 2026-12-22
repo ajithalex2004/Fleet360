@@ -7,10 +7,13 @@
  * Reassign). Rules come from src/lib/incidents/dispatch-lifecycle.ts.
  */
 import React, { useCallback, useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
   CANCEL_REASONS, DELAY_REASONS, EXTERNAL_RESOURCES, STATUS_UPDATE_REASONS,
   canReassign, defaultNextStage, nextDispatchStages, normalizeIncidentStatus,
 } from '@/lib/incidents/dispatch-lifecycle';
+
+const VehicleTrackingHistoryModal = dynamic(() => import('@/components/telematics/VehicleTrackingHistoryModal'), { ssr: false });
 
 // ── Status display ──────────────────────────────────────────────────────────
 
@@ -315,6 +318,7 @@ export function DispatchPanel({ incidentId, status, available, dispatches, actio
 }) {
   const [mode, setMode] = useState<'none' | 'dispatch' | 'cancel' | 'modify'>('none');
   const [rowMode, setRowMode] = useState<{ id: string; kind: 'status' | 'reassign' } | null>(null);
+  const [tracking, setTracking] = useState<DispatchView | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -413,6 +417,10 @@ export function DispatchPanel({ incidentId, status, available, dispatches, actio
                   {d.clearance_time_min != null && <> · Clearance <span className="text-[var(--text-main)]">{d.clearance_time_min} min</span></>}
                 </p>
               )}
+              <button type="button" onClick={() => setTracking(d)}
+                className="mt-1 text-[10px] text-sky-300 hover:text-sky-200">
+                🛰️ Track this dispatch&apos;s route ›
+              </button>
               {(d.reject_reason || d.external_resource || d.delay_reason) && (
                 <p className="mt-1 text-[10px] text-[var(--text-muted)]">
                   {d.reject_reason && <>Rejected: {d.reject_reason} </>}
@@ -447,6 +455,16 @@ export function DispatchPanel({ incidentId, status, available, dispatches, actio
             </div>
           );
         })}
+        {tracking && (
+          <VehicleTrackingHistoryModal
+            vehicleId={tracking.vehicle_id}
+            vehicleCodeOrPlate={vLabel(tracking)}
+            historyUrl="/api/incidents/map/track"
+            baseParams={{ dispatchId: tracking.id }}
+            allLabel="This Dispatch"
+            onClose={() => setTracking(null)}
+          />
+        )}
       </div>
     </div>
   );

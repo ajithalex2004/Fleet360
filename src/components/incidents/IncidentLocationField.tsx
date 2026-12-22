@@ -2,13 +2,14 @@
 /**
  * Location input for incident and emergency forms: free text, plus a point
  * from the reporter's device GPS ("Use current location") or a pin on Google
- * Maps ("Pick on map"). The point is optional; typing a place is still enough.
+ * Maps ("Pick on map") or, where the form allows it, one of the tenant's saved
+ * geofences ("Pick geofence"). The point is optional; typing a place is still enough.
  * Used by the Report Incident form, the bus-ops driver incident form and the
  * Emergency Calls new-call form.
  */
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Crosshair, MapPin, X } from 'lucide-react';
+import { Crosshair, Hexagon, MapPin, X } from 'lucide-react';
 import GoogleMapPickerModal, { type PickedLocation } from '@/components/logistics/GoogleMapPickerModal';
 import { loadGoogleMaps } from '@/lib/google-maps-loader';
 
@@ -16,8 +17,28 @@ export interface IncidentPoint {
   latitude: number;
   longitude: number;
   accuracyM: number | null;
-  source: 'GPS' | 'MAP';
+  source: 'GPS' | 'MAP' | 'GEOFENCE';
+  /** Name of the picked geofence, when source is GEOFENCE. */
+  placeName?: string;
 }
+
+/** A saved geofence or zone, as GET /api/incidents/map?only=places returns it. */
+export interface GeofenceOption {
+  id: string; name: string; type: string; address: string | null;
+  center: { lat: number; lng: number }; radiusM: number | null;
+}
+
+export function pointSourceLabel(p: { source?: string | null; accuracyM?: number | null; placeName?: string }): string {
+  if (p.source === 'GPS') return `GPS${p.accuracyM != null ? ` ±${Math.round(p.accuracyM)} m` : ''}`;
+  if (p.source === 'GEOFENCE') return p.placeName ? `Geofence: ${p.placeName}` : 'Geofence';
+  return 'Map pin';
+}
+
+const PLACE_TYPE_LABEL: Record<string, string> = {
+  OPERATIONAL_ZONE: 'Operational zones', GEOFENCE: 'Geofences', DEPOT: 'Depots', GARAGE: 'Garages',
+  WAREHOUSE: 'Warehouses', STOP: 'Stops',
+};
+const placeTypeLabel = (t: string) => PLACE_TYPE_LABEL[t] ?? t.replace(/_/g, ' ').toLowerCase().replace(/^./, (c) => c.toUpperCase());
 
 export function formatPoint(p: { latitude: number; longitude: number }): string {
   return `${p.latitude.toFixed(5)}, ${p.longitude.toFixed(5)}`;
@@ -52,6 +73,7 @@ async function reverseGeocode(lat: number, lng: number): Promise<string | null> 
 export default function IncidentLocationField({
   text, point, onTextChange, onPointChange, inputClassName,
   placeholder = 'Where did it occur?', pickerTitle = 'Pick the incident location', required = false,
+  allowGeofence = false,
 }: {
   text: string;
   point: IncidentPoint | null;
@@ -61,7 +83,11 @@ export default function IncidentLocationField({
   placeholder?: string;
   pickerTitle?: string;
   required?: boolean;
+  /** Offer "Pick geofence" (reads /api/incidents/map, so only on Incidents forms). */
+  allowGeofence?: boolean;
 }) {
+  const [geofences, setGeofences] = useState<GeofenceOption[] | null>(null);
+  const [choosingFence, setChoosingFence] = useState(false);
   const [locating, setLocating] = useState(false);
   const [picking, setPicking] = useState(false);
   const [error, setError] = useState('');
@@ -110,6 +136,36 @@ export default function IncidentLocationField({
     fillText(loc.address || loc.name || formatPoint(p));
   }
 
+  async function openGeofences() {
+    setError('');
+    setChoosingFence(true);
+    if (geofences) return;
+    try {
+      const res = await fetch('/api/incidents/map?only=places', { cache: 'no-store' });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) { setError(d.error ?? 'Could not load the geofences.'); setChoosingFence(false); return; }
+      setGeofences(d.places ?? []);
+    } catch {
+      setError('Could not load the geofences.');
+      setChoosingFence(false);
+    }
+  }
+
+  function onPickGeofence(id: string) {
+    const g = geofences?.find(x => x.id === id);
+    if (!g) return;
+    setChoosingFence(false);
+    onPointChange({ latitude: g.center.lat, longitude: g.center.lng, accuracyM: g.radiusM != null ? Math.round(g.radiusM) : null, source: 'GEOFENCE', placeName: g.name });
+    // A picked geofence names the place better than a geocoded address, so it replaces our own filled-in text.
+    const label = g.address ? `${g.name}, ${g.address}` : g.name;
+    if (!text.trim() || text === autoText) { onTextChange(label); setAutoText(label); }
+  }
+
+  const fenceGroups = (geofences ?? []).reduce<Record<string, GeofenceOption[]>>((acc, g) => {
+    (acc[g.type] ??= []).push(g);
+    return acc;
+  }, {});
+
   function clearPoint() {
     onPointChange(null);
     if (autoText && text === autoText) onTextChange('');
@@ -130,14 +186,41 @@ export default function IncidentLocationField({
         <button type="button" className={btn} onClick={() => setPicking(true)}>
           <MapPin className="w-3.5 h-3.5" /> Pick on map
         </button>
+        {allowGeofence && (
+          <button type="button" className={btn} onClick={() => void openGeofences()}>
+            <Hexagon className="w-3.5 h-3.5" /> Pick geofence
+          </button>
+        )}
       </div>
+
+      {choosingFence && (
+        <div className="flex items-center gap-2">
+          {geofences === null ? (
+            <span className="text-xs text-[var(--text-muted)]">Loading geofences…</span>
+          ) : geofences.length === 0 ? (
+            <span className="text-xs text-[var(--text-muted)]">No geofences or zones are set up yet.</span>
+          ) : (
+            <select autoFocus defaultValue="" onChange={e => onPickGeofence(e.target.value)} className={inputClassName}>
+              <option value="" disabled>Choose a geofence or zone…</option>
+              {Object.entries(fenceGroups).sort(([a], [b]) => placeTypeLabel(a).localeCompare(placeTypeLabel(b))).map(([type, list]) => (
+                <optgroup key={type} label={placeTypeLabel(type)}>
+                  {list.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}
+                </optgroup>
+              ))}
+            </select>
+          )}
+          <button type="button" onClick={() => setChoosingFence(false)} className="text-[var(--text-muted)] hover:text-[var(--text-main)]" aria-label="Close geofence list">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {point && (
         <div className="flex items-center gap-2 text-xs rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-emerald-200">
           <MapPin className="w-3.5 h-3.5 shrink-0" />
           <a href={mapsUrl(point)} target="_blank" rel="noreferrer" className="font-mono hover:underline">{formatPoint(point)}</a>
           <span className="text-emerald-300/80">
-            · {point.source === 'GPS' ? `GPS${point.accuracyM != null ? ` ±${point.accuracyM} m` : ''}` : 'Map pin'}
+            · {pointSourceLabel(point)}
           </span>
           <button type="button" onClick={clearPoint} className="ml-auto text-emerald-300 hover:text-white" aria-label="Remove point">
             <X className="w-3.5 h-3.5" />

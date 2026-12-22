@@ -4,7 +4,7 @@ import { AlertCircle, Siren, Search, CheckCircle2, AlertTriangle } from 'lucide-
 import Link from 'next/link';
 import { KpiCard, StatGrid } from '@/components/ui/page-theme';
 import { Pager } from '../pager';
-import IncidentLocationField, { formatPoint, mapsUrl, type IncidentPoint } from '@/components/incidents/IncidentLocationField';
+import IncidentLocationField, { formatPoint, mapsUrl, pointSourceLabel, type IncidentPoint } from '@/components/incidents/IncidentLocationField';
 import { DispatchPanel, StatusBadge, VehiclePicker, type DispatchView, type IncidentActions } from '../dispatch-ui';
 import { ACTIVE_INCIDENT_STATUSES, normalizeIncidentStatus } from '@/lib/incidents/dispatch-lifecycle';
 import { useIncidentTypes } from '../use-incident-types';
@@ -30,7 +30,7 @@ interface Incident {
   notes?: Note[];
   // Present once migration 20261222090000_incident_coordinates has run.
   latitude?: number | null; longitude?: number | null;
-  location_accuracy_m?: number | null; location_source?: 'GPS' | 'MAP' | null;
+  location_accuracy_m?: number | null; location_source?: 'GPS' | 'MAP' | 'GEOFENCE' | null;
   // Present once migration 20261225090000_incident_source_caller has run.
   incident_source?: string | null; caller_mobile?: string | null;
   // List rows carry the triage headline; the detail call carries the full assessment.
@@ -137,6 +137,7 @@ function ReportModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
               point={point}
               onTextChange={v => setForm(f => ({ ...f, location: v }))}
               onPointChange={setPoint}
+              allowGeofence
               inputClassName="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-sm text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none focus:border-red-500/40" />
           </div>
           <div className="space-y-1">
@@ -455,9 +456,7 @@ function IncidentDrawer({ incident, onClose, onUpdated }: { incident: Incident; 
               className="-mt-2 inline-flex items-center gap-1.5 text-xs text-emerald-300 hover:text-emerald-200">
               🗺️ {formatPoint({ latitude: inc.latitude, longitude: inc.longitude })}
               <span className="text-[var(--text-faint)]">
-                · {inc.location_source === 'GPS'
-                    ? `GPS${inc.location_accuracy_m != null ? ` ±${Math.round(inc.location_accuracy_m)} m` : ''}`
-                    : 'Map pin'} · Open in Google Maps ↗
+                · {pointSourceLabel({ source: inc.location_source, accuracyM: inc.location_accuracy_m })} · Open in Google Maps ↗
               </span>
             </a>
           )}
@@ -626,6 +625,16 @@ export default function ActiveIncidentsPage() {
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => () => { if (searchTimer.current) clearTimeout(searchTimer.current); }, []);
+
+  // ?incident=<id> (links from the Incident Map) opens that incident's panel.
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('incident');
+    if (!id) return;
+    fetch(`/api/incidents/${encodeURIComponent(id)}`, { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : null))
+      .then((d: Incident | null) => { if (d?.id) setSelected(d); })
+      .catch(() => { /* the list still loads */ });
+  }, []);
 
   function handleSearch(v: string) {
     setSearch(v);

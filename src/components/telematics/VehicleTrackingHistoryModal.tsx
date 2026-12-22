@@ -59,6 +59,12 @@ interface Props {
   vehicleId: string;
   vehicleCodeOrPlate?: string;
   onClose: () => void;
+  /** History endpoint; Incidents passes its own, limited to response vehicles. */
+  historyUrl?: string;
+  /** Sent with every request (e.g. a dispatchId whose window the endpoint uses). */
+  baseParams?: Record<string, string>;
+  /** Label of the "no date filter" button; what it covers depends on the endpoint. */
+  allLabel?: string;
 }
 
 function getHeadingCompass(deg: number): string {
@@ -71,6 +77,9 @@ export default function VehicleTrackingHistoryModal({
   vehicleId,
   vehicleCodeOrPlate,
   onClose,
+  historyUrl = '/api/telematics/history',
+  baseParams,
+  allLabel = 'All Recorded',
 }: Props) {
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState<HistoryData | null>(null);
@@ -105,6 +114,7 @@ export default function VehicleTrackingHistoryModal({
       }
 
       const params = new URLSearchParams({
+        ...(baseParams ?? {}),
         ...(vehicleId ? { vehicleId } : {}),
         ...(vehicleCodeOrPlate ? { search: vehicleCodeOrPlate } : {}),
         ...(fromDate ? { from: fromDate } : {}),
@@ -112,7 +122,7 @@ export default function VehicleTrackingHistoryModal({
         limit: '1000',
       });
 
-      const res = await fetch(`/api/telematics/history?${params.toString()}`);
+      const res = await fetch(`${historyUrl}?${params.toString()}`);
       if (!res.ok) {
         const errJson = await res.json().catch(() => ({}));
         throw new Error(errJson.error || `HTTP ${res.status}`);
@@ -124,7 +134,9 @@ export default function VehicleTrackingHistoryModal({
     } finally {
       setLoading(false);
     }
-  }, [vehicleId, vehicleCodeOrPlate, dateRange]);
+    // baseParams is compared by value so an inline object doesn't refetch every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vehicleId, vehicleCodeOrPlate, dateRange, historyUrl, JSON.stringify(baseParams ?? {})]);
 
   useEffect(() => {
     fetchHistory();
@@ -309,7 +321,7 @@ export default function VehicleTrackingHistoryModal({
             <Calendar className="w-4 h-4 text-cyan-400 mr-1" />
             <span className="text-[var(--text-muted)] font-medium mr-1">Timeframe:</span>
             {[
-              { id: 'all', label: 'All Recorded' },
+              { id: 'all', label: allLabel },
               { id: 'today', label: 'Today' },
               { id: 'yesterday', label: 'Yesterday' },
               { id: '7days', label: 'Last 7 Days' },
