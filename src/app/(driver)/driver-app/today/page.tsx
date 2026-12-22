@@ -31,6 +31,7 @@ import {
   X,
 } from 'lucide-react';
 import { getApiEndpoint } from '@/lib/api-endpoint';
+import IncidentJobsCard from '@/components/driver/IncidentJobsCard';
 import { MobileSettingsMenu } from '@/components/mobile/MobileSettingsMenu';
 import { useMobileI18n } from '@/contexts/MobileLanguageContext';
 import { translateDriverText } from '@/lib/i18n/driver-app-i18n';
@@ -3859,6 +3860,9 @@ export default function DriverTodayPage() {
 
       {/* Jobs List */}
       <main className="max-w-lg mx-auto p-4 space-y-3.5">
+        {/* Incident dispatch jobs (response vehicles) */}
+        {viewMode === 'active' && <IncidentJobsCard tr={tr} getAuthHeaders={getAuthHeaders} />}
+
         {/* Fleet-Wide Broadcast Notifications Banner */}
         {(activeBroadcasts.length > 0 || showNotificationsPanel) && (
           <div className="bg-amber-50 border-2 border-amber-400 rounded-2xl p-4 shadow-md space-y-2.5">

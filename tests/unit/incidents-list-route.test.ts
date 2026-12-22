@@ -22,7 +22,7 @@ const tx = vi.hoisted(() => ({
   $queryRawUnsafe: async (sql: string, ...args: unknown[]) => {
     state.queries.push({ sql, args });
     if (/FILTER \(WHERE/.test(sql)) {
-      return [{ active: 7n, escalated: 2n, investigating: 3n, resolved: 4n, critical: 1n }];
+      return [{ active: 7n, awaiting: 2n, en_route: 3n, on_scene: 4n, critical: 1n }];
     }
     if (/SELECT DISTINCT incident_type/.test(sql)) {
       return [{ incident_type: 'ACCIDENT' }, { incident_type: 'MEDICAL' }];
@@ -47,6 +47,7 @@ vi.mock('@/lib/tenant-context', () => ({
 
 import { NextRequest } from 'next/server';
 import { GET } from '@/app/api/incidents/route';
+import { ACTIVE_STATUS_VALUES } from '@/lib/incidents/dispatch-lifecycle';
 
 const call = (qs: string) => GET(new NextRequest(`http://x/api/incidents?${qs}`));
 const listQuery = () => state.queries.find(q => /ORDER BY i\.incident_date DESC NULLS LAST/.test(q.sql))!;
@@ -69,7 +70,8 @@ describe('GET /api/incidents?view=list', () => {
     expect(list.sql).toContain('LIMIT 25 OFFSET 25');
     expect(list.args).toEqual([
       'tenant-a',
-      ['REPORTED', 'OPEN', 'UNDER_INVESTIGATION', 'IN_PROGRESS', 'ESCALATED'],
+      // Active = dispatch-lifecycle statuses before COMPLETED/CANCELLED, plus legacy / Bus Ops values.
+      [...ACTIVE_STATUS_VALUES],
       'CRITICAL',
       'ACCIDENT',
       '%50\\%\\_off%',
@@ -77,19 +79,23 @@ describe('GET /api/incidents?view=list', () => {
 
     expect(body).toMatchObject({
       total: 120, page: 2, pageSize: 25, pageCount: 5,
-      counts: { active: 7, escalated: 2, investigating: 3, resolved: 4, critical: 1 },
+      counts: { active: 7, awaiting: 2, enRoute: 3, onScene: 4, critical: 1 },
       types: ['ACCIDENT', 'MEDICAL'],
     });
     expect(body.incidents[0].incident_date).toBe('2026-01-02T00:00:00.000Z');
   });
 
-  it('treats ALL as no filter and a specific status as an equality match', async () => {
+  it('treats ALL as no filter and maps a status to its stored values', async () => {
     await call('view=list&status=ALL');
     expect(listQuery().sql).not.toMatch(/status =/);
     state.queries = [];
-    await call('view=list&status=RESOLVED');
-    expect(listQuery().sql).toContain('status = $2');
-    expect(listQuery().args).toEqual(['tenant-a', 'RESOLVED']);
+    // A lifecycle status also matches the legacy values that mean the same.
+    await call('view=list&status=COMPLETED');
+    expect(listQuery().sql).toContain('i.status = ANY($2::text[])');
+    expect(listQuery().args).toEqual(['tenant-a', ['COMPLETED', 'RESOLVED', 'CLOSED']]);
+    state.queries = [];
+    await call('view=list&status=MOVING');
+    expect(listQuery().args).toEqual(['tenant-a', ['MOVING']]);
   });
 
   it('caps the page size and clamps a page past the end', async () => {

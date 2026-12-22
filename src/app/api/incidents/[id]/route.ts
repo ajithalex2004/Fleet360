@@ -7,16 +7,37 @@ import { prisma } from '@/lib/prisma';
 import { OutsourceEngine } from '@/lib/exchange/outsource-engine';
 import { MarketplaceService } from '@/lib/exchange/marketplace-service';
 import { toTriageView, jsonStringField, type TriageDbRow } from '@/lib/incidents/triage-view';
+import {
+  addIncidentNote, dispatchAvailable, dispatchJson, listDispatches, moveDispatch, syncIncidentStatus, vehicleLabel,
+} from '@/lib/incidents/dispatch-db';
+import {
+  canCancelIncident, incidentActions, isOpenDispatch, normalizeIncidentStatus,
+} from '@/lib/incidents/dispatch-lifecycle';
 
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 /**
- * Full incident lifecycle: REPORTED → UNDER_INVESTIGATION → ESCALATED → RESOLVED → CLOSED
+ * One incident. Its status follows the dispatch lifecycle
+ * (src/lib/incidents/dispatch-lifecycle.ts): NEW until a vehicle is
+ * dispatched, then the furthest stage its vehicles have reached, COMPLETED
+ * when they all finish, or CANCELLED. Dispatching and per-vehicle updates
+ * live in ./dispatches.
  *
- * PATCH /api/incidents/:id  — advance status, add notes, escalate, or outsource recovery to Exchange
- * GET   /api/incidents/:id  — full incident detail with notes
+ * PATCH /api/incidents/:id
+ *   { action: 'update_details', severity?, description?, location? }  — Modify (NEW incidents only)
+ *   { action: 'cancel', reason, note? }                                  — Cancel (until a vehicle reaches the site)
+ *   { action: 'outsource_recovery', recoveryType?, destinationWorkshop? } — external recovery via the Exchange
+ * GET   /api/incidents/:id  — detail with notes, triage, dispatches and the actions that apply
  */
 
-const VALID_STATUS = ['REPORTED', 'OPEN', 'UNDER_INVESTIGATION', 'IN_PROGRESS', 'ESCALATED', 'RESOLVED', 'CLOSED'];
+async function loadStatus(
+  tx: { $queryRawUnsafe: <T>(sql: string, ...v: unknown[]) => Promise<T> },
+  id: string, tenantId: string,
+): Promise<string | null | undefined> {
+  const rows = await tx.$queryRawUnsafe<Array<{ status: string | null }>>(
+    `SELECT status FROM operations.incidents WHERE id::text = $1 AND tenant_id::text = $2 LIMIT 1`, id, tenantId,
+  );
+  return rows.length ? rows[0].status : undefined;
+}
 
 export async function PATCH(req: NextRequest, props: { params: Promise<{ id: string }> }) {
   const params = await props.params;
@@ -90,13 +111,19 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
           },
         });
 
-        await tx.$executeRawUnsafe(
-          `UPDATE operations.incidents
-              SET status = 'IN_PROGRESS', updated_at = NOW()
-            WHERE id = $1 AND tenant_id::text = $2`,
-          params.id,
-          tenantId,
-        );
+        // The vehicle on site now waits for the external recovery service.
+        let status = normalizeIncidentStatus(await loadStatus(tx, params.id, tenantId));
+        if (await dispatchAvailable(tx)) {
+          const onSite = (await listDispatches(tx, tenantId, params.id)).find((d) => d.status === 'REACHED_LOCATION');
+          if (onSite) {
+            await moveDispatch(tx, {
+              tenantId, dispatch: onSite, to: 'EXTERNAL_SERVICE_REQUESTED',
+              by: req.headers.get('x-user-id') || 'Dispatch Desk',
+              externalResource: `Recovery via Exchange (RFQ ${rfq.requestNumber}, ${recoveryType})`,
+            });
+            status = normalizeIncidentStatus(await syncIncidentStatus(tx, tenantId, params.id));
+          }
+        }
 
         await tx.$executeRawUnsafe(
           `INSERT INTO incident_notes (incident_id, note_type, content, author, tenant_id)
@@ -110,7 +137,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
         return NextResponse.json({
           success: true,
           id: params.id,
-          status: 'IN_PROGRESS',
+          status,
           exchangeRequest: {
             id: rfq.id,
             requestNumber: rfq.requestNumber,
@@ -119,62 +146,47 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
         });
       }
 
-      if (action === 'transition' || (!action && body.status)) {
-        const status          = body.status;
-        const resolvedBy      = body.resolvedBy;
-        const resolutionNotes = body.resolutionNotes;
-        const escalationLevel = body.escalationLevel;
-        const assignedTo      = body.assignedTo;
+      if (action === 'cancel') {
+        const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
+        const note = typeof body.note === 'string' ? body.note.trim() : '';
+        if (!reason) return NextResponse.json({ error: 'A reason is required to cancel the incident' }, { status: 400 });
+        const current = await loadStatus(tx, params.id, tenantId);
+        if (current === undefined) return NextResponse.json({ error: 'Incident not found' }, { status: 404 });
 
-        if (!status || !VALID_STATUS.includes(status)) {
-          return NextResponse.json({ error: `Invalid status. Allowed: ${VALID_STATUS.join(', ')}` }, { status: 400 });
+        const withDispatch = await dispatchAvailable(tx);
+        const dispatches = withDispatch ? await listDispatches(tx, tenantId, params.id) : [];
+        if (!canCancelIncident(current ?? '', dispatches.map((d) => d.status))) {
+          return NextResponse.json({
+            error: 'Only an incident no vehicle has reached yet can be cancelled',
+          }, { status: 409 });
         }
-
-        const setClauses: string[] = ['status = $2', 'updated_at = NOW()'];
-        const values: unknown[] = [params.id, status];
-
-        if (status === 'RESOLVED' || status === 'CLOSED') {
-          setClauses.push('resolved_at = NOW()');
+        const by = req.headers.get('x-user-name') || req.headers.get('x-user-id') || 'Dispatcher';
+        for (const d of dispatches.filter((x) => isOpenDispatch(x.status))) {
+          await moveDispatch(tx, { tenantId, dispatch: d, to: 'CANCELLED', by, reason });
         }
-        if (status === 'ESCALATED') {
-          setClauses.push('escalated_at = NOW()');
-        }
-        if (status === 'UNDER_INVESTIGATION') {
-          setClauses.push('investigation_started_at = NOW()');
-        }
-        if (resolvedBy)      { values.push(resolvedBy);      setClauses.push(`resolved_by = $${values.length}`); }
-        if (resolutionNotes) { values.push(resolutionNotes); setClauses.push(`resolution_notes = $${values.length}`); }
-        if (escalationLevel) { values.push(escalationLevel); setClauses.push(`escalation_level = $${values.length}`); }
-        if (assignedTo)      { values.push(assignedTo);      setClauses.push(`assigned_to = $${values.length}`); }
-
-        values.push(tenantId);
-        const updated = await tx.$executeRawUnsafe(
-          `UPDATE operations.incidents SET ${setClauses.join(', ')}
-            WHERE id = $1 AND tenant_id::text = $${values.length}`,
-          ...values,
-        );
-        if (updated === 0) {
-          return NextResponse.json({ error: 'Incident not found' }, { status: 404 });
-        }
-
-        const noteContent = resolutionNotes
-          ? `Status changed to ${status}. ${resolutionNotes}`
-          : `Status changed to ${status}${assignedTo ? ` — Assigned to ${assignedTo}` : ''}`;
-
+        const fullReason = note ? `${reason} — ${note}` : reason;
         await tx.$executeRawUnsafe(
-          `INSERT INTO incident_notes (incident_id, note_type, content, author, tenant_id)
-           VALUES ($1, $2, $3, $4, $5)`,
-          params.id,
-          status === 'ESCALATED' ? 'ESCALATION' : status === 'RESOLVED' ? 'RESOLUTION' : 'UPDATE',
-          noteContent,
-          resolvedBy || assignedTo || 'System',
-          tenantId,
+          withDispatch
+            ? `UPDATE operations.incidents SET status = 'CANCELLED', cancelled_at = NOW(), cancel_reason = $3, updated_at = NOW()
+                WHERE id::text = $1 AND tenant_id::text = $2`
+            : `UPDATE operations.incidents SET status = 'CANCELLED', updated_at = NOW()
+                WHERE id::text = $1 AND tenant_id::text = $2`,
+          ...(withDispatch ? [params.id, tenantId, fullReason] : [params.id, tenantId]),
         );
-
-        return NextResponse.json({ success: true, id: params.id, status });
+        await addIncidentNote(tx, {
+          tenantId, incidentId: params.id, author: by, type: 'UPDATE',
+          content: `Incident cancelled: ${fullReason}${dispatches.some((d) => isOpenDispatch(d.status))
+            ? ` (dispatch cancelled for ${dispatches.filter((d) => isOpenDispatch(d.status)).map(vehicleLabel).join(', ')})` : ''}`,
+        });
+        return NextResponse.json({ success: true, id: params.id, status: 'CANCELLED' });
       }
 
       if (action === 'update_details') {
+        const current = await loadStatus(tx, params.id, tenantId);
+        if (current === undefined) return NextResponse.json({ error: 'Incident not found' }, { status: 404 });
+        if (normalizeIncidentStatus(current) !== 'NEW') {
+          return NextResponse.json({ error: 'Only a NEW incident can be modified' }, { status: 409 });
+        }
         const { severity, description, location } = body;
         const setClauses: string[] = ['updated_at = NOW()'];
         const values: unknown[] = [params.id];
@@ -259,12 +271,19 @@ export async function GET(_: NextRequest, props: { params: Promise<{ id: string 
         params.id,
       );
 
+      const withDispatch = await dispatchAvailable(tx);
+      const dispatches = withDispatch ? await listDispatches(tx, tenantId, params.id) : [];
+
       return NextResponse.json({
         ...incident,
         incident_date: (incident.incident_date as Date)?.toISOString?.() ?? incident.incident_date,
         created_at:    (incident.created_at    as Date)?.toISOString?.() ?? incident.created_at,
         updated_at:    (incident.updated_at    as Date)?.toISOString?.() ?? incident.updated_at,
         notes,
+        status: normalizeIncidentStatus(incident.status as string | null),
+        dispatch_available: withDispatch,
+        dispatches: dispatches.map(dispatchJson),
+        actions: incidentActions(String(incident.status ?? ''), dispatches.map((d) => d.status)),
         triage: triage ? toTriageView(triage) : null,
         pending_escalation: pendingEscalation ? {
           id: pendingEscalation.id,

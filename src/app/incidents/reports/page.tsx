@@ -1,18 +1,13 @@
 'use client';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Pager } from '../pager';
+import { StatusBadge } from '../dispatch-ui';
 
 const SEVERITY_BADGE: Record<string,string> = {
   CRITICAL:'bg-red-500/20 text-red-400 border-red-500/30',
   HIGH:'bg-orange-500/20 text-orange-400 border-orange-500/30',
   MEDIUM:'bg-amber-500/20 text-amber-400 border-amber-500/30',
   LOW:'bg-slate-500/20 text-[var(--text-muted)] border-slate-500/30',
-};
-const STATUS_BADGE: Record<string,string> = {
-  OPEN:'bg-red-500/20 text-red-400 border-red-500/30',
-  IN_PROGRESS:'bg-amber-500/20 text-amber-400 border-amber-500/30',
-  RESOLVED:'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
-  CLOSED:'bg-slate-500/20 text-[var(--text-muted)] border-slate-500/30',
 };
 
 const PAGE_SIZE = 50;
@@ -125,7 +120,7 @@ export default function IncidentReportsPage() {
                     {inc.severity && <span className={`px-2 py-0.5 rounded-full text-xs font-medium border ${SEVERITY_BADGE[inc.severity] ?? SEVERITY_BADGE.LOW}`}>{inc.severity}</span>}
                   </td>
                   <td className="px-5 py-3">
-                    {inc.status && <span className={`px-2 py-0.5 rounded-full text-xs font-medium border ${STATUS_BADGE[inc.status] ?? STATUS_BADGE.OPEN}`}>{inc.status}</span>}
+                    <StatusBadge status={inc.status} />
                   </td>
                   <td className="px-5 py-3 text-[var(--text-muted)] text-xs max-w-xs truncate">{inc.location ?? '—'}</td>
                   <td className="px-5 py-3 text-[var(--text-muted)] text-xs">

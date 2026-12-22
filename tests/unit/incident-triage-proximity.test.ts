@@ -136,7 +136,13 @@ describe('INCIDENT_TRIAGE_AGENT run', () => {
     const [strings, ...values] = mocks.queryRaw.mock.calls[0];
     expect((strings as string[]).join('?')).toMatch(/i\.status = ANY\(\?::text\[\]\)/);
     expect(values).toContainEqual(TRIAGE_STATUSES);
-    expect(TRIAGE_STATUSES).toEqual(['REPORTED', 'OPEN', 'UNDER_INVESTIGATION', 'IN_PROGRESS', 'ESCALATED']);
+    // Every active lifecycle status, plus the legacy / Bus Ops values.
+    expect(TRIAGE_STATUSES).toEqual(expect.arrayContaining([
+      'NEW', 'DISPATCHED', 'MOVING', 'REACHED_LOCATION', 'EXTERNAL_SERVICE_REACHED',
+      'REPORTED', 'OPEN', 'UNDER_INVESTIGATION', 'IN_PROGRESS', 'ESCALATED',
+    ]));
+    expect(TRIAGE_STATUSES).not.toContain('COMPLETED');
+    expect(TRIAGE_STATUSES).not.toContain('CANCELLED');
   });
 
   it('measures the nearest unit from the geocoded incident location', async () => {

@@ -782,7 +782,7 @@ model Vehicle {
   fuelType     String? @map("fuel_type")
 
   // -- Classification -------------------------------------------------------
-  vehicleUsage    String? @map("vehicle_usage") // RENTAL|STAFF|SCHOOL_BUS|LOGISTICS|AMBULANCE|POOL|EXECUTIVE
+  vehicleUsage    String? @map("vehicle_usage") // RENTAL|STAFF|SCHOOL_BUS|LOGISTICS|AMBULANCE|POOL|EXECUTIVE|RESPONSE (incident response: patrol, recovery, tow)
   vehicleGroup    String? @map("vehicle_group") // ECONOMY|LUXURY|BUS|VAN|PICKUP|SUV...
   vehicleClass    String? @map("vehicle_class") // COMPACT|MID_SIZE|FULL_SIZE...
   seatingCapacity Int?    @map("seating_capacity")
