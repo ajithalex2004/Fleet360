@@ -95,6 +95,7 @@ import {
   UserCheck,
   FileCheck,
   Mail,
+  MapPinned,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -486,6 +487,7 @@ export const MODULES: ModuleDef[] = [
     subPages: [
       { label: 'Dashboard', href: '/incidents',           icon: LayoutDashboard },
       { label: 'Active',    href: '/incidents/active',    icon: AlertTriangle },
+      { label: 'Map',       href: '/incidents/map',       icon: MapPinned },
       { label: 'Reports',   href: '/incidents/reports',   icon: FileText },
       { label: 'Incident Types', href: '/incidents/types', icon: ClipboardList },
     ],

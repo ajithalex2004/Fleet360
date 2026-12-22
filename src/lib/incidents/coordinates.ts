@@ -10,7 +10,8 @@
  * are created and read exactly as before.
  */
 
-export const LOCATION_SOURCES = ['GPS', 'MAP'] as const;
+/** GPS: the device's location. MAP: a pin dropped on a map. GEOFENCE: a saved geofence or zone was picked. */
+export const LOCATION_SOURCES = ['GPS', 'MAP', 'GEOFENCE'] as const;
 export type LocationSource = typeof LOCATION_SOURCES[number];
 
 export interface IncidentCoordinates {

@@ -3,7 +3,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import {
   Siren, AlertTriangle, ClipboardList, CheckCircle2, Ambulance,
-  Activity, Plus, FileText,
+  Activity, Plus, FileText, MapPinned,
 } from 'lucide-react';
 import { PageHeader, Panel, KpiCard, StatGrid } from '@/components/ui/page-theme';
 import { usePermissions } from '@/contexts/PermissionContext';
@@ -214,6 +214,7 @@ export default function IncidentsDashboard() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {[
               { href: '/incidents/active',    icon: AlertTriangle, label: 'Active incidents',   desc: 'View and manage open incidents' },
+              { href: '/incidents/map',       icon: MapPinned,     label: 'Incident map',       desc: 'Open incidents, free vehicles and live tracking' },
               ...(showAmbulance
                 ? [{ href: '/ambulance', icon: Ambulance, label: 'Ambulance Management', desc: 'Emergency calls and the ER dispatch board' }]
                 : []),
