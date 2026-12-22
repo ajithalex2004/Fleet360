@@ -27,6 +27,7 @@ const STATUS_COLORS: Record<string,string> = {
   RESOLVED:      'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
   CLOSED:        'bg-slate-500/20 text-[var(--text-muted)] border-slate-500/30',
 };
+const BUS_OPS_STATUSES = ['OPEN', 'INVESTIGATING', 'RESOLVED', 'CLOSED'];
 
 export default function IncidentsPage() {
   const [incidents, setIncidents]   = useState<Incident[]>([]);
@@ -158,9 +159,12 @@ export default function IncidentsPage() {
                   <td className="px-4 py-3 text-sm text-[var(--text-main)] max-w-xs truncate">{inc.description ?? '-'}</td>
                   <td className="px-4 py-3 text-sm">{inc.injuriesReported ? <span className="text-rose-400">Yes</span> : <span className="text-[var(--text-muted)]">No</span>}</td>
                   <td className="px-4 py-3">
-                    <span className={`px-2 py-0.5 rounded-full text-xs font-medium border ${STATUS_COLORS[inc.status ?? 'OPEN']}`}>{inc.status ?? 'OPEN'}</span>
+                    <span className={`px-2 py-0.5 rounded-full text-xs font-medium border ${STATUS_COLORS[inc.status ?? 'OPEN'] ?? STATUS_COLORS.INVESTIGATING}`}>{(inc.status ?? 'OPEN').replace(/_/g, ' ')}</span>
                   </td>
                   <td className="px-4 py-3">
+                    {/* Incidents dispatched from the Incident & Emergency Response System follow
+                        its dispatch lifecycle; their status is changed there, not here. */}
+                    {BUS_OPS_STATUSES.includes(inc.status ?? 'OPEN') ? (
                     <select value={inc.status ?? 'OPEN'} onChange={e=>updateStatus(inc.id, e.target.value)}
                       className="text-xs px-2 py-1 rounded bg-[var(--bg-surface-hover)] border border-[var(--border-subtle)] text-[var(--text-main)] focus:outline-none">
                       <option value="OPEN">OPEN</option>
@@ -168,6 +172,9 @@ export default function IncidentsPage() {
                       <option value="RESOLVED">RESOLVED</option>
                       <option value="CLOSED">CLOSED</option>
                     </select>
+                    ) : (
+                      <a href="/incidents/active" className="text-xs text-sky-400 hover:text-sky-300">Managed in Incidents →</a>
+                    )}
                   </td>
                 </tr>
               ))}

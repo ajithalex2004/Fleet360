@@ -75,8 +75,12 @@ const state = vi.hoisted(() => ({
   inserts: [] as Array<{ sql: string; args: unknown[] }>,
 }));
 const tx = vi.hoisted(() => ({
-  $queryRawUnsafe: async (sql: string) => (/information_schema\.columns/.test(sql) ? [{ n: BigInt(state.columns) }] : []),
-  $executeRawUnsafe: async (sql: string, ...args: unknown[]) => { state.inserts.push({ sql, args }); return 1; },
+  $queryRawUnsafe: async (sql: string, ...args: unknown[]) => {
+    if (/information_schema\.columns/.test(sql)) return [{ n: BigInt(state.columns) }];
+    if (/INSERT INTO operations\.incidents/.test(sql)) { state.inserts.push({ sql, args }); return [{ id: 'inc-new' }]; }
+    return [];
+  },
+  $executeRawUnsafe: async () => 1,
 }));
 vi.mock('@/lib/prisma', () => ({ prisma: {} }));
 vi.mock('@/lib/rls', () => ({
@@ -113,7 +117,9 @@ describe('POST /api/incidents with a location point', () => {
     });
     expect(r.status).toBe(201);
     expect(r.body.coordinatesSaved).toBe(true);
+    expect(r.body).toMatchObject({ id: 'inc-new', status: 'NEW' });
     expect(state.inserts).toHaveLength(1);
+    expect(state.inserts[0].sql).toContain("'NEW'");
     expect(insertedValue('latitude')).toBe(25.0805);
     expect(insertedValue('longitude')).toBe(55.1403);
     expect(insertedValue('location_accuracy_m')).toBe(8);

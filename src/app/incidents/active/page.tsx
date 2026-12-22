@@ -5,9 +5,12 @@ import Link from 'next/link';
 import { KpiCard, StatGrid } from '@/components/ui/page-theme';
 import { Pager } from '../pager';
 import IncidentLocationField, { formatPoint, mapsUrl, type IncidentPoint } from '@/components/incidents/IncidentLocationField';
+import { DispatchPanel, StatusBadge, VehiclePicker, type DispatchView, type IncidentActions } from '../dispatch-ui';
+import { ACTIVE_INCIDENT_STATUSES, normalizeIncidentStatus } from '@/lib/incidents/dispatch-lifecycle';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
-type IncStatus   = 'REPORTED' | 'OPEN' | 'UNDER_INVESTIGATION' | 'IN_PROGRESS' | 'ESCALATED' | 'RESOLVED' | 'CLOSED';
+/** Stored status: a dispatch-lifecycle status, or a legacy / Bus Ops value (normalizeIncidentStatus reads both). */
+type IncStatus   = string;
 type IncSeverity = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 type IncType     = 'ACCIDENT' | 'BREAKDOWN' | 'DELAY' | 'MEDICAL' | 'PASSENGER_COMPLAINT' | 'OTHER';
 
@@ -31,6 +34,10 @@ interface Incident {
   triage_dispatch_priority?: string | null;
   triage?: Triage | null;
   pending_escalation?: { id: string; to_severity: string | null; requested_at: string | null } | null;
+  // Dispatch lifecycle (detail call only).
+  dispatch_available?: boolean;
+  dispatches?: DispatchView[];
+  actions?: IncidentActions;
 }
 
 /** Assessment from the incident-triage agent (see src/lib/incidents/triage-view.ts). */
@@ -51,16 +58,6 @@ const SEVERITY_CFG: Record<IncSeverity, { label: string; color: string; bg: stri
   LOW:      { label: 'Low',      icon: '🟢', color: 'text-[var(--text-muted)]',  bg: 'bg-slate-500/20',  border: 'border-slate-500/30'  },
 };
 
-const STATUS_CFG: Record<IncStatus, { label: string; icon: string; color: string; bg: string; border: string; next: string | null }> = {
-  REPORTED:             { label: 'Reported',             icon: '📢', color: 'text-sky-300',     bg: 'bg-sky-500/10',     border: 'border-sky-500/30',     next: 'UNDER_INVESTIGATION' },
-  OPEN:                 { label: 'Open',                 icon: '🔓', color: 'text-red-300',     bg: 'bg-red-500/10',     border: 'border-red-500/30',     next: 'UNDER_INVESTIGATION' },
-  UNDER_INVESTIGATION:  { label: 'Investigating',        icon: '🔍', color: 'text-amber-300',   bg: 'bg-amber-500/10',   border: 'border-amber-500/30',   next: 'RESOLVED'             },
-  IN_PROGRESS:          { label: 'In Progress',          icon: '⚙️', color: 'text-amber-300',   bg: 'bg-amber-500/10',   border: 'border-amber-500/30',   next: 'RESOLVED'             },
-  ESCALATED:            { label: 'Escalated',            icon: '🚨', color: 'text-red-300',     bg: 'bg-red-500/10',     border: 'border-red-500/30',     next: 'RESOLVED'             },
-  RESOLVED:             { label: 'Resolved',             icon: '✅', color: 'text-emerald-300', bg: 'bg-emerald-500/10', border: 'border-emerald-500/30', next: 'CLOSED'               },
-  CLOSED:               { label: 'Closed',               icon: '🔒', color: 'text-[var(--text-muted)]',   bg: 'bg-slate-500/10',   border: 'border-slate-500/30',   next: null                   },
-};
-
 const TYPE_ICON: Record<string, string> = {
   ACCIDENT: '💥', BREAKDOWN: '🔧', DELAY: '⏱️', MEDICAL: '🚑', PASSENGER_COMPLAINT: '📢', OTHER: '⚠️',
 };
@@ -77,6 +74,9 @@ function ReportModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
     incidentDate: new Date().toISOString().slice(0, 10),
   });
   const [point, setPoint] = useState<IncidentPoint | null>(null);
+  // Optional: dispatch a free response vehicle as the incident is created (IMS guide 1.1).
+  const [pickVehicle, setPickVehicle] = useState(false);
+  const [dispatchVehicleId, setDispatchVehicleId] = useState<string | null>(null);
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setForm(f => ({ ...f, [k]: e.target.value }));
 
@@ -92,6 +92,7 @@ function ReportModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
             latitude: point.latitude, longitude: point.longitude,
             locationAccuracyM: point.accuracyM, locationSource: point.source,
           } : {}),
+          ...(dispatchVehicleId ? { dispatchVehicleId } : {}),
         }),
       });
       if (res.ok) onCreated(); else { const d = await res.json(); setErr(d.error ?? 'Failed'); }
@@ -143,6 +144,23 @@ function ReportModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
             <input type="date" value={form.incidentDate} onChange={set('incidentDate')}
               className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-sm text-[var(--text-main)] focus:outline-none" />
           </div>
+          <div className="space-y-1">
+            {dispatchVehicleId ? (
+              <div className="flex items-center gap-2 text-xs rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-3 py-1.5 text-indigo-200">
+                📡 A response vehicle will be dispatched when you submit.
+                <button type="button" onClick={() => setDispatchVehicleId(null)} className="ml-auto text-indigo-300 hover:text-white">Remove</button>
+              </div>
+            ) : (
+              <button type="button" onClick={() => setPickVehicle(v => !v)}
+                className="text-xs text-indigo-300 hover:text-indigo-200">
+                {pickVehicle ? 'Hide vehicles' : '📡 Dispatch a vehicle now (optional)'}
+              </button>
+            )}
+            {pickVehicle && !dispatchVehicleId && (
+              <VehiclePicker title="Choose a free response vehicle" onPick={(id) => { setDispatchVehicleId(id); setPickVehicle(false); }}
+                onClose={() => setPickVehicle(false)} />
+            )}
+          </div>
           {err && <p className="text-red-400 text-xs bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2">{err}</p>}
           <div className="flex justify-end gap-3 pt-2">
             <button type="button" onClick={onClose} className="text-sm text-[var(--text-muted)] px-4 py-2 rounded-lg border border-[var(--border-subtle)] hover:text-[var(--text-main)] transition-colors">Cancel</button>
@@ -159,8 +177,8 @@ function ReportModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
 
 // ── AI Triage ─────────────────────────────────────────────────────────────────
 const SEVERITY_RANK: Record<string, number> = { LOW: 1, MEDIUM: 2, HIGH: 3, CRITICAL: 4 };
-// Mirrors TRIAGE_STATUSES in src/lib/agents/incident-triage/agent.ts.
-const TRIAGE_STATUSES: IncStatus[] = ['REPORTED', 'OPEN', 'UNDER_INVESTIGATION', 'IN_PROGRESS', 'ESCALATED'];
+// The triage agent assesses active incidents (src/lib/agents/incident-triage/agent.ts).
+const isTriaged = (status: string) => (ACTIVE_INCIDENT_STATUSES as readonly string[]).includes(normalizeIncidentStatus(status));
 
 function severityShift(reported: string | null | undefined, ai: string | null | undefined): 'up' | 'down' | null {
   const r = SEVERITY_RANK[reported ?? ''] ?? 0;
@@ -194,7 +212,7 @@ function TriagePanel({ triage, pending, status }: {
       <div>
         {heading}
         <p className="text-xs text-[var(--text-faint)] bg-[var(--bg-surface)]/60 border border-[var(--border-subtle)] rounded-xl p-3">
-          {TRIAGE_STATUSES.includes(status)
+          {isTriaged(status)
             ? 'Not assessed yet. The triage agent assesses active incidents when it runs.'
             : 'No assessment. The triage agent only assesses active incidents, not resolved or closed ones.'}
         </p>
@@ -294,15 +312,10 @@ function IncidentDrawer({ incident, onClose, onUpdated }: { incident: Incident; 
   const [detail,    setDetail]    = useState<Incident | null>(null);
   const [loadingD,  setLoadingD]  = useState(true);
   const [note,      setNote]      = useState('');
-  const [noteType,  setNoteType]  = useState<'INVESTIGATION' | 'ESCALATION' | 'UPDATE' | 'RESOLUTION'>('INVESTIGATION');
+  const [noteType,  setNoteType]  = useState<'INVESTIGATION' | 'ESCALATION' | 'UPDATE' | 'RESOLUTION'>('UPDATE');
   const [author,    setAuthor]    = useState('');
   const [saving,    setSaving]    = useState(false);
   const [advancing, setAdvancing] = useState(false);
-  const [showEscalate, setShowEscalate] = useState(false);
-  const [escalateTo, setEscalateTo]     = useState('');
-  const [resolveNote, setResolveNote]   = useState('');
-  const [resolveBy,   setResolveBy]     = useState('');
-  const [showResolve, setShowResolve]   = useState(false);
   const [showOutsource, setShowOutsource] = useState(false);
   const [recoveryType, setRecoveryType] = useState('FLATBED');
   const [destinationWorkshop, setDestinationWorkshop] = useState('Al Quoz Central Fleet Workshop');
@@ -333,18 +346,6 @@ function IncidentDrawer({ incident, onClose, onUpdated }: { incident: Incident; 
     finally { setSaving(false); }
   }
 
-  async function transition(status: IncStatus, extra?: Record<string, string>) {
-    setAdvancing(true);
-    try {
-      await fetch(`/api/incidents/${incident.id}`, {
-        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'transition', status, ...extra }),
-      });
-      load(); onUpdated();
-    } catch { /* silent */ }
-    finally { setAdvancing(false); }
-  }
-
   async function outsourceRecovery() {
     setAdvancing(true);
     setExchangeRfqNotice(null);
@@ -370,12 +371,11 @@ function IncidentDrawer({ incident, onClose, onUpdated }: { incident: Incident; 
   }
 
   const inc = detail ?? incident;
-  const stCfg = STATUS_CFG[inc.status] ?? STATUS_CFG.OPEN;
   const svCfg = SEVERITY_CFG[inc.severity] ?? SEVERITY_CFG.MEDIUM;
+  const lifecycle = normalizeIncidentStatus(inc.status);
   const canOutsourceRecovery =
     (inc.incident_type === 'BREAKDOWN' || inc.incident_type === 'ACCIDENT') &&
-    inc.status !== 'RESOLVED' &&
-    inc.status !== 'CLOSED';
+    lifecycle !== 'COMPLETED' && lifecycle !== 'CANCELLED';
 
   const NOTE_TYPE_COLORS: Record<string, string> = {
     INVESTIGATION: 'text-amber-400', ESCALATION: 'text-red-400', UPDATE: 'text-blue-400', RESOLUTION: 'text-emerald-400',
@@ -394,9 +394,7 @@ function IncidentDrawer({ incident, onClose, onUpdated }: { incident: Incident; 
                 <p className="text-[var(--text-main)] font-bold">{inc.incident_no ?? inc.id.slice(0, 8)}</p>
               </div>
               <div className="flex gap-2 mt-1.5">
-                <span className={`text-xs px-2 py-0.5 rounded-full border ${stCfg.bg} ${stCfg.color} ${stCfg.border}`}>
-                  {stCfg.icon} {stCfg.label}
-                </span>
+                <StatusBadge status={inc.status} />
                 <span className={`text-xs px-2 py-0.5 rounded-full border ${svCfg.bg} ${svCfg.color} ${svCfg.border}`}>
                   {svCfg.icon} {svCfg.label}
                 </span>
@@ -444,42 +442,25 @@ function IncidentDrawer({ incident, onClose, onUpdated }: { incident: Incident; 
 
           {!loadingD && <TriagePanel triage={detail?.triage} pending={detail?.pending_escalation} status={inc.status} />}
 
-          {/* Workflow Actions */}
-          {inc.status !== 'CLOSED' && (
+          {!loadingD && detail && (
+            <DispatchPanel
+              incidentId={inc.id}
+              status={detail.status ?? inc.status}
+              available={!!detail.dispatch_available}
+              dispatches={detail.dispatches ?? []}
+              actions={detail.actions ?? null}
+              details={{ severity: inc.severity, description: inc.description, location: inc.location }}
+              onChanged={() => { void load(); onUpdated(); }}
+            />
+          )}
+
+          {/* External recovery via the Exchange (the guide's external resource ticket) */}
+          {canOutsourceRecovery && (
             <div>
-              <p className="text-xs text-red-400 uppercase tracking-wider font-semibold mb-2">Actions</p>
-              <div className="flex flex-wrap gap-2">
-                {inc.status === 'REPORTED' || inc.status === 'OPEN' ? (
-                  <button disabled={advancing} onClick={() => transition('UNDER_INVESTIGATION')}
-                    className="text-xs font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/30 px-3 py-2 rounded-lg hover:bg-amber-500/30 transition-colors disabled:opacity-50">
-                    🔍 Start Investigation
-                  </button>
-                ) : null}
-                {canOutsourceRecovery ? (
-                  <button disabled={advancing} onClick={() => setShowOutsource(v => !v)}
-                    className="text-xs font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 px-3 py-2 rounded-lg hover:bg-cyan-500/30 transition-colors disabled:opacity-50">
-                    🌐 Outsource Recovery to Exchange
-                  </button>
-                ) : null}
-                {(inc.status === 'UNDER_INVESTIGATION' || inc.status === 'IN_PROGRESS') ? (
-                  <button disabled={advancing} onClick={() => setShowEscalate(true)}
-                    className="text-xs font-semibold bg-red-500/20 text-red-300 border border-red-500/30 px-3 py-2 rounded-lg hover:bg-red-500/30 transition-colors disabled:opacity-50">
-                    🚨 Escalate
-                  </button>
-                ) : null}
-                {inc.status !== 'RESOLVED' ? (
-                  <button disabled={advancing} onClick={() => setShowResolve(true)}
-                    className="text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-3 py-2 rounded-lg hover:bg-emerald-500/30 transition-colors disabled:opacity-50">
-                    ✅ Resolve
-                  </button>
-                ) : null}
-                {inc.status === 'RESOLVED' ? (
-                  <button disabled={advancing} onClick={() => transition('CLOSED')}
-                    className="text-xs font-semibold bg-[var(--bg-surface-hover)] text-[var(--text-muted)] border border-[var(--border-subtle)] px-3 py-2 rounded-lg hover:bg-[var(--bg-surface-hover)] transition-colors disabled:opacity-50">
-                    🔒 Close
-                  </button>
-                ) : null}
-              </div>
+              <button disabled={advancing} onClick={() => setShowOutsource(v => !v)}
+                className="text-xs font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 px-3 py-2 rounded-lg hover:bg-cyan-500/30 transition-colors disabled:opacity-50">
+                🌐 Outsource Recovery to Exchange
+              </button>
 
               {/* Outsource Recovery to Private Partner Exchange Network form */}
               {showOutsource && (
@@ -518,52 +499,18 @@ function IncidentDrawer({ incident, onClose, onUpdated }: { incident: Incident; 
                 </div>
               )}
 
-              {/* Escalate form */}
-              {showEscalate && (
-                <div className="mt-3 bg-red-500/10 border border-red-500/20 rounded-xl p-3 space-y-2">
-                  <p className="text-xs text-red-300 font-semibold">Escalate to</p>
-                  <input value={escalateTo} onChange={e => setEscalateTo(e.target.value)} placeholder="e.g. Fleet Manager, Safety Officer…"
-                    className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-xs text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none" />
-                  <div className="flex gap-2">
-                    <button onClick={() => setShowEscalate(false)} className="text-xs text-[var(--text-muted)] hover:text-[var(--text-main)] px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] transition-colors">Cancel</button>
-                    <button disabled={advancing || !escalateTo.trim()} onClick={() => { transition('ESCALATED', { escalationLevel: escalateTo, assignedTo: escalateTo }); setShowEscalate(false); }}
-                      className="text-xs font-semibold bg-red-600 hover:bg-red-500 text-white px-3 py-1.5 rounded-lg transition-colors disabled:opacity-50">
-                      {advancing ? '…' : 'Escalate'}
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Resolve form */}
-              {showResolve && (
-                <div className="mt-3 bg-emerald-500/10 border border-emerald-500/20 rounded-xl p-3 space-y-2">
-                  <p className="text-xs text-emerald-300 font-semibold">Resolution Details</p>
-                  <textarea value={resolveNote} onChange={e => setResolveNote(e.target.value)} rows={2}
-                    placeholder="How was this resolved?"
-                    className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-xs text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none resize-none" />
-                  <input value={resolveBy} onChange={e => setResolveBy(e.target.value)} placeholder="Resolved by (name)"
-                    className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-xs text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none" />
-                  <div className="flex gap-2">
-                    <button onClick={() => setShowResolve(false)} className="text-xs text-[var(--text-muted)] hover:text-[var(--text-main)] px-3 py-1.5 rounded-lg border border-[var(--border-subtle)] transition-colors">Cancel</button>
-                    <button disabled={advancing} onClick={() => { transition('RESOLVED', { resolutionNotes: resolveNote, resolvedBy: resolveBy }); setShowResolve(false); }}
-                      className="text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-lg transition-colors disabled:opacity-50">
-                      {advancing ? '…' : '✅ Resolve'}
-                    </button>
-                  </div>
-                </div>
-              )}
             </div>
           )}
 
           {/* Timeline / Notes */}
           <div>
-            <p className="text-xs text-red-400 uppercase tracking-wider font-semibold mb-3">Investigation Notes</p>
+            <p className="text-xs text-red-400 uppercase tracking-wider font-semibold mb-3">Timeline &amp; Notes</p>
             {loadingD ? (
               <div className="animate-pulse space-y-2">{[...Array(3)].map((_, i) => <div key={i} className="h-10 bg-[var(--bg-surface)] rounded-lg" />)}</div>
             ) : (
               <div className="space-y-2 max-h-64 overflow-y-auto">
                 {(!detail?.notes || detail.notes.length === 0) ? (
-                  <p className="text-xs text-[var(--text-faint)] text-center py-4">No notes yet — add the first investigation note below.</p>
+                  <p className="text-xs text-[var(--text-faint)] text-center py-4">No updates yet — dispatch updates and notes appear here.</p>
                 ) : detail.notes.map(n => (
                   <div key={n.id} className="bg-[var(--bg-surface)]/60 rounded-xl p-3">
                     <div className="flex items-center gap-2 mb-1">
@@ -590,7 +537,7 @@ function IncidentDrawer({ incident, onClose, onUpdated }: { incident: Incident; 
                 ))}
               </div>
               <textarea value={note} onChange={e => setNote(e.target.value)} rows={2}
-                placeholder="Add investigation note…"
+                placeholder="Add a note…"
                 className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-xs text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none resize-none" />
               <div className="flex gap-2">
                 <input value={author} onChange={e => setAuthor(e.target.value)} placeholder="Your name"
@@ -609,8 +556,8 @@ function IncidentDrawer({ incident, onClose, onUpdated }: { incident: Incident; 
 }
 
 // ── Main Page ─────────────────────────────────────────────────────────────────
-interface StatCounts { active: number; escalated: number; investigating: number; resolved: number; critical: number }
-const EMPTY_COUNTS: StatCounts = { active: 0, escalated: 0, investigating: 0, resolved: 0, critical: 0 };
+interface StatCounts { active: number; awaiting: number; enRoute: number; onScene: number; critical: number }
+const EMPTY_COUNTS: StatCounts = { active: 0, awaiting: 0, enRoute: 0, onScene: 0, critical: 0 };
 const PAGE_SIZE = 50;
 
 export default function ActiveIncidentsPage() {
@@ -618,7 +565,7 @@ export default function ActiveIncidentsPage() {
   const [loading,   setLoading]   = useState(true);
   const [search,    setSearch]    = useState('');
   const [typeFilter, setTypeFilter] = useState<IncType | 'ALL'>('ALL');
-  const [statusFilter, setStatusFilter] = useState<IncStatus | 'ACTIVE' | 'ALL'>('ACTIVE');
+  const [statusFilter, setStatusFilter] = useState<'ACTIVE' | 'ALL' | 'COMPLETED' | 'CANCELLED'>('ACTIVE');
   const [sevFilter, setSevFilter]   = useState<IncSeverity | 'ALL'>('ALL');
   const [showNew,   setShowNew]   = useState(false);
   const [selected,  setSelected]  = useState<Incident | null>(null);
@@ -683,18 +630,18 @@ export default function ActiveIncidentsPage() {
       {/* Stats */}
       <StatGrid cols={5}>
         <KpiCard label="Active" value={statCounts.active} icon={AlertCircle} accent="rose" />
-        <KpiCard label="Escalated" value={statCounts.escalated} icon={Siren} accent="rose" />
-        <KpiCard label="Investigating" value={statCounts.investigating} icon={Search} accent="amber" />
-        <KpiCard label="Resolved" value={statCounts.resolved} icon={CheckCircle2} accent="emerald" />
+        <KpiCard label="Awaiting dispatch" value={statCounts.awaiting} icon={Siren} accent="rose" />
+        <KpiCard label="En route" value={statCounts.enRoute} icon={Search} accent="amber" />
+        <KpiCard label="On scene" value={statCounts.onScene} icon={CheckCircle2} accent="emerald" />
         <KpiCard label="Critical" value={statCounts.critical} icon={AlertTriangle} accent="rose" />
       </StatGrid>
 
       {/* Critical / Escalated alert banner */}
-      {(statCounts.critical > 0 || statCounts.escalated > 0) && (
+      {(statCounts.critical > 0 || statCounts.awaiting > 0) && (
         <div className="bg-red-500/10 border border-red-500/30 rounded-2xl px-5 py-3 flex items-center gap-3">
           <span className="w-2 h-2 bg-red-500 rounded-full animate-pulse" />
           <span className="text-red-300 text-sm font-medium">
-            {statCounts.escalated > 0 ? `${statCounts.escalated} escalated incident${statCounts.escalated > 1 ? 's' : ''} require immediate attention.` : ''}
+            {statCounts.awaiting > 0 ? `${statCounts.awaiting} incident${statCounts.awaiting > 1 ? 's' : ''} awaiting a vehicle.` : ''}
             {statCounts.critical > 0 ? ` ${statCounts.critical} critical severity incident${statCounts.critical > 1 ? 's' : ''} active.` : ''}
           </span>
         </div>
@@ -708,7 +655,7 @@ export default function ActiveIncidentsPage() {
 
         {/* Status filter */}
         <div className="flex gap-1 bg-[var(--bg-surface)]/60 border border-[var(--border-subtle)] rounded-xl overflow-hidden p-1">
-          {(['ACTIVE', 'ALL', 'RESOLVED', 'CLOSED'] as const).map(s => (
+          {(['ACTIVE', 'ALL', 'COMPLETED', 'CANCELLED'] as const).map(s => (
             <button key={s} onClick={() => { setStatusFilter(s); setPage(1); }}
               className={`text-xs px-3 py-1.5 rounded-lg transition-colors font-medium ${
                 statusFilter === s ? 'bg-red-500/20 text-red-300' : 'text-[var(--text-muted)] hover:text-[var(--text-main)]'
@@ -761,7 +708,6 @@ export default function ActiveIncidentsPage() {
               </thead>
               <tbody className="divide-y divide-white/5">
                 {incidents.map(inc => {
-                  const stCfg = STATUS_CFG[inc.status] ?? STATUS_CFG.OPEN;
                   const svCfg = SEVERITY_CFG[inc.severity] ?? SEVERITY_CFG.MEDIUM;
                   return (
                     <tr key={inc.id} className="hover:bg-[var(--bg-surface-hover)] transition-colors cursor-pointer"
@@ -780,9 +726,7 @@ export default function ActiveIncidentsPage() {
                         <TriageChip reported={inc.severity} ai={inc.triage_ai_severity} />
                       </td>
                       <td className="px-3 py-3">
-                        <span className={`text-xs px-2 py-0.5 rounded-full border ${stCfg.bg} ${stCfg.color} ${stCfg.border}`}>
-                          {stCfg.icon} {stCfg.label}
-                        </span>
+                        <StatusBadge status={inc.status} />
                       </td>
                       <td className="px-3 py-3 text-[var(--text-muted)] text-xs max-w-[160px] truncate">{inc.location ?? '—'}</td>
                       <td className="px-3 py-3 text-[var(--text-muted)] text-xs">

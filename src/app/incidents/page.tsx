@@ -5,9 +5,10 @@ import {
   Siren, AlertTriangle, ClipboardList, CheckCircle2, Ambulance,
   Activity, Plus, FileText,
 } from 'lucide-react';
-import { PageHeader, Panel, StatusPill, KpiCard, StatGrid } from '@/components/ui/page-theme';
+import { PageHeader, Panel, KpiCard, StatGrid } from '@/components/ui/page-theme';
 import { usePermissions } from '@/contexts/PermissionContext';
 import { canOpenModule } from '@/lib/nav/module-visibility';
+import { StatusBadge } from './dispatch-ui';
 
 interface IncidentStats {
   totalIncidents: number;
@@ -191,7 +192,7 @@ export default function IncidentsDashboard() {
                             </span>
                           )}
                         </td>
-                        <td className="py-3">{inc.status && <StatusPill status={inc.status} />}</td>
+                        <td className="py-3"><StatusBadge status={inc.status} /></td>
                         <td className="py-3 text-[var(--text-muted)] text-xs max-w-xs truncate">{inc.location ?? '—'}</td>
                         <td className="py-3 text-[var(--text-muted)] text-xs">
                           {inc.incident_date ? new Date(inc.incident_date).toLocaleDateString('en-AE') : '—'}

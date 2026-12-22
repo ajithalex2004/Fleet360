@@ -49,7 +49,7 @@ Do not edit by hand: run `UPDATE_AUTHZ_MATRIX=1 npx vitest run tests/unit/authz-
 | `documents` | 8 | module `compliance` | module `compliance` |
 | `documents/intelligence/cron` | 1 | external | external |
 | `driver` | 1 | self | self |
-| `driver-app` | 34 | external | external |
+| `driver-app` | 36 | external | external |
 | `drivers` | 9 | module `driver-mgmt` | module `driver-mgmt` |
 | `esign` | 2 | module `leasing` | module `leasing` |
 | `esign/verify` | 1 | external | external |
@@ -60,7 +60,7 @@ Do not edit by hand: run `UPDATE_AUTHZ_MATRIX=1 npx vitest run tests/unit/authz-
 | `fleet` | 36 | module `fleet` | module `fleet` |
 | `garages` | 2 | module `maintenance` | module `maintenance` |
 | `health` | 2 | external | external |
-| `incidents` | 3 | module `incidents` | module `incidents` |
+| `incidents` | 6 | module `incidents` | module `incidents` |
 | `integration-configs` | 1 | tenant-admin | tenant-admin |
 | `integrations` | 3 | tenant-admin | tenant-admin |
 | `integrations/enterprise/webhook` | 1 | external | external |

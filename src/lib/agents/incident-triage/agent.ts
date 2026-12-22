@@ -17,6 +17,7 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { hasIncidentCoordinateColumns } from '@/lib/incidents/coordinates';
 import { tenantHasModule } from '@/lib/module-policies';
+import { ACTIVE_STATUS_VALUES } from '@/lib/incidents/dispatch-lifecycle';
 import { AgentDefinition, AgentEvent, AgentRunResult, AgentRunTelemetry } from '../types';
 import { classifyIncident } from './classifier';
 import { aiGateway } from '../gateway';
@@ -25,8 +26,12 @@ import { bestEffortInTx } from '@/lib/db/best-effort';
 import { geocode } from '@/lib/logistics/geocoder';
 import { findNearestUnit, resolveIncidentPosition, type LatLng, type ResponseUnit } from './proximity';
 
-/** Statuses the agent assesses: every incident still being worked. */
-export const TRIAGE_STATUSES = ['REPORTED', 'OPEN', 'UNDER_INVESTIGATION', 'IN_PROGRESS', 'ESCALATED'];
+/**
+ * Statuses the agent assesses: every incident still being worked — the
+ * dispatch-lifecycle statuses before COMPLETED / CANCELLED, plus the legacy
+ * and Bus Ops values that mean the same (src/lib/incidents/dispatch-lifecycle.ts).
+ */
+export const TRIAGE_STATUSES: string[] = [...ACTIVE_STATUS_VALUES];
 
 interface IncidentRow {
   id: string;
