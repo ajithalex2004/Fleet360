@@ -3,6 +3,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Pager } from '../pager';
 import { StatusBadge } from '../dispatch-ui';
 import KpiReport from './kpi-report';
+import TableReport, { type TableReportKind } from './table-report';
 
 const SEVERITY_BADGE: Record<string,string> = {
   CRITICAL:'bg-red-500/20 text-red-400 border-red-500/30',
@@ -138,10 +139,17 @@ function IncidentListReport() {
   );
 }
 
+// The IMS Operator User Guide's reports (section 6), plus the incident list.
 const TABS = [
   { id: 'list', label: 'Incident list' },
+  { id: 'daily', label: 'Daily summary' },
+  { id: 'incident', label: 'Incident report' },
+  { id: 'delayed', label: 'Delayed incidents' },
   { id: 'response', label: 'Response KPI' },
   { id: 'clearance', label: 'Clearing KPI' },
+  { id: 'vehicle', label: 'Vehicle report' },
+  { id: 'source', label: 'Incident source' },
+  { id: 'shift', label: 'Shift report' },
 ] as const;
 
 export default function IncidentReportsPage() {
@@ -150,9 +158,9 @@ export default function IncidentReportsPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-[var(--text-main)]">Incident Reports</h1>
-        <p className="text-[var(--text-muted)] text-xs mt-0.5">Incident history and response / clearance KPIs</p>
+        <p className="text-[var(--text-muted)] text-xs mt-0.5">Incident history, KPIs and operational reports</p>
       </div>
-      <div className="flex gap-1 border-b border-[var(--border-subtle)]">
+      <div className="flex flex-wrap gap-1 border-b border-[var(--border-subtle)]">
         {TABS.map((t) => (
           <button key={t.id} type="button" onClick={() => setTab(t.id)}
             className={`px-4 py-2 text-sm font-semibold border-b-2 -mb-px transition-colors ${
@@ -162,7 +170,9 @@ export default function IncidentReportsPage() {
           </button>
         ))}
       </div>
-      {tab === 'list' ? <IncidentListReport /> : <KpiReport key={tab} kind={tab} />}
+      {tab === 'list' ? <IncidentListReport />
+        : tab === 'response' || tab === 'clearance' ? <KpiReport key={tab} kind={tab} />
+        : <TableReport key={tab} kind={tab as TableReportKind} />}
     </div>
   );
 }

@@ -57,6 +57,16 @@ describe('hasIncidentCoordinateColumns', () => {
     expect(db.$queryRawUnsafe).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps column sets on the same table apart', async () => {
+    // Zone columns missing, coordinate columns present, on the same table.
+    const db = { $queryRawUnsafe: vi.fn(async (_sql: string, _schema: string, _table: string, cols: string[]) =>
+      [{ n: cols.includes('in_zone') ? 0 : cols.length }]) };
+    const { hasColumns, INCIDENT_COORDINATE_COLUMNS } = await import('@/lib/incidents/coordinates');
+    const { INCIDENT_ZONE_COLUMNS } = await import('@/lib/incidents/zone');
+    expect(await hasColumns(db as never, INCIDENT_ZONE_COLUMNS)).toBe(false);
+    expect(await hasColumns(db as never, INCIDENT_COORDINATE_COLUMNS)).toBe(true);
+  });
+
   it('re-checks a missing answer after five minutes, and treats errors as missing', async () => {
     vi.useFakeTimers();
     const db = { $queryRawUnsafe: vi.fn().mockRejectedValueOnce(new Error('denied')).mockResolvedValue([{ n: 4 }]) };
@@ -130,6 +140,13 @@ describe('POST /api/incidents with a location point', () => {
     expect(insertedValue('location_source')).toBe('GPS');
     expect(insertedValue('location')).toBe('SZR Exit 41');
     expect(insertedValue('tenant_id')).toBe('tenant-a');
+  });
+
+  it('stores the incident source and caller mobile, and rejects bad ones', async () => {
+    await post({ incidentType: 'BREAKDOWN', incidentSource: 'POLICE', callerMobile: '050 123 4567' });
+    expect(insertedValue('incident_source')).toBe('POLICE');
+    expect(insertedValue('caller_mobile')).toBe('0501234567');
+    expect((await post({ incidentType: 'BREAKDOWN', incidentSource: 'RADIO' })).status).toBe(400);
   });
 
   it('records whether the point falls inside an Operational Zone', async () => {
