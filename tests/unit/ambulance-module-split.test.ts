@@ -39,7 +39,7 @@ describe('registry', () => {
     expect(PREFIX_TO_MODULE['5160']).toBe('ambulance-mgmt');
   });
 
-  it('keeps the Emergency Response feature key, now owned by ambulance-mgmt', () => {
+  it('keeps the Emergency Calls feature key, now owned by ambulance-mgmt', () => {
     const f = MODULE_FEATURES.find((x) => x.key === 'incidents.ambulance-dispatch');
     expect(f?.module).toBe('ambulance-mgmt');
   });

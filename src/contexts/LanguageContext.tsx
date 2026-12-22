@@ -1118,7 +1118,7 @@ export const arabicLabels: Record<string, string> = {
   'Reports & Analytics':    'التقارير والتحليلات',
   'Vendors':                'الموردون',
   'Incident & Emergency Response System': 'نظام الحوادث والاستجابة للطوارئ',
-  'Emergency Response':     'الاستجابة للطوارئ',
+  'Emergency Calls':        'مكالمات الطوارئ',
   'ER Dispatch Board':      'لوحة إرسال الطوارئ',
   'Ambulance Management':   'إدارة الإسعاف',
   'Compliance & Regulatory':'الامتثال والتنظيم',

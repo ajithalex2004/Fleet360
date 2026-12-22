@@ -3,7 +3,7 @@
  * location_accuracy_m / location_source, migration
  * 20261222090000_incident_coordinates).
  *
- * Also the Emergency Response call pickup point (public.ambulance_calls
+ * Also the Emergency Calls pickup point (public.ambulance_calls
  * pickup_* columns). Migrations are applied to production by hand, so code
  * that reads or writes these columns first asks hasIncidentCoordinateColumns()
  * / hasAmbulancePickupCoordinateColumns(); until the columns exist, records

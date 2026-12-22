@@ -13,7 +13,7 @@
  *  • P1/EMERGENCY calls sorted to top with pulsing alert banner
  *  • Fleet availability panel (AVAILABLE / BUSY / OFF_DUTY)
  *  • One-click dispatch trigger → POST /api/ambulance/dispatch/trigger
- *  • Direct link to the clinical call log (/ambulance)
+ *  • Direct link to the Emergency Calls log (/ambulance)
  *  • Reads and dispatches through /api/ambulance/dispatch/*, which wraps the
  *    dispatch engine for AMBULANCE jobs only, so the board works for tenants
  *    without the Dispatch module
@@ -305,7 +305,7 @@ export default function AmbulanceDispatchPage() {
           <div className="flex items-center gap-3">
             <Link href="/ambulance"
               className="px-4 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-muted)] text-sm hover:bg-[var(--bg-surface-hover)] transition-all">
-              📋 Clinical Call Log
+              📋 Emergency Calls
             </Link>
             <button onClick={load}
               className="px-4 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-muted)] text-sm hover:bg-[var(--bg-surface-hover)] transition-all">
@@ -419,7 +419,7 @@ export default function AmbulanceDispatchPage() {
         {/* Cross-link to clinical module */}
         <div className="rounded-2xl bg-rose-500/5 border border-rose-500/20 p-5 flex items-center justify-between">
           <div>
-            <p className="text-rose-300 font-semibold text-sm">Clinical Call Log & Patient Records</p>
+            <p className="text-rose-300 font-semibold text-sm">Emergency Calls & Patient Records</p>
             <p className="text-[var(--text-faint)] text-xs mt-0.5">
               Full CALL_RECEIVED → DISPATCHED → ON_SCENE → AT_HOSPITAL lifecycle,
               patient details, MOHAP/DHA compliance records
@@ -427,7 +427,7 @@ export default function AmbulanceDispatchPage() {
           </div>
           <Link href="/ambulance"
             className="flex-shrink-0 px-4 py-2 rounded-xl bg-rose-500/20 border border-rose-500/30 text-rose-400 text-sm font-semibold hover:bg-rose-500/30 transition-all">
-            Open Clinical Log →
+            Open Emergency Calls →
           </Link>
         </div>
       </div>

@@ -102,7 +102,7 @@ export const MODULE_FEATURES: readonly ModuleFeatureDef[] = [
   // ── Ambulance Management ──
   // Key kept from when this lived under 'incidents', so tenants' stored
   // overrides (tenant_feature_overrides.feature_key) still apply.
-  f('ambulance-mgmt', 'incidents.ambulance-dispatch', 'Emergency Response', 'Emergency ambulance call handling and dispatch', true),
+  f('ambulance-mgmt', 'incidents.ambulance-dispatch', 'Emergency Calls', 'Emergency ambulance call handling and dispatch', true),
 
   // ── Fleet ──
   f('fleet', 'fleet.fuel-management', 'Fuel Management', 'Fuel cards, fuel logs and consumption analytics', true),

@@ -496,7 +496,7 @@ export const MODULES: ModuleDef[] = [
     href: '/ambulance',
     icon: Ambulance,
     subPages: [
-      { label: 'Emergency Response', href: '/ambulance',         icon: Send },
+      { label: 'Emergency Calls',   href: '/ambulance',          icon: Send },
       { label: 'ER Dispatch Board', href: '/ambulance/dispatch', icon: Siren },
     ],
   },
