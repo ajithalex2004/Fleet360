@@ -60,7 +60,7 @@ Do not edit by hand: run `UPDATE_AUTHZ_MATRIX=1 npx vitest run tests/unit/authz-
 | `fleet` | 36 | module `fleet` | module `fleet` |
 | `garages` | 2 | module `maintenance` | module `maintenance` |
 | `health` | 2 | external | external |
-| `incidents` | 12 | module `incidents` | module `incidents` |
+| `incidents` | 15 | module `incidents` | module `incidents` |
 | `integration-configs` | 1 | tenant-admin | tenant-admin |
 | `integrations` | 3 | tenant-admin | tenant-admin |
 | `integrations/enterprise/webhook` | 1 | external | external |

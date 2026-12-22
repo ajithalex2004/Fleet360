@@ -8,6 +8,8 @@ import IncidentLocationField, { formatPoint, mapsUrl, pointSourceLabel, type Inc
 import { DispatchPanel, StatusBadge, VehiclePicker, type DispatchView, type IncidentActions } from '../dispatch-ui';
 import { ACTIVE_INCIDENT_STATUSES, normalizeIncidentStatus } from '@/lib/incidents/dispatch-lifecycle';
 import { useIncidentTypes } from '../use-incident-types';
+import { useIncidentPrefs } from '../prefs';
+import { AttachmentPicker, AttachmentsPanel, uploadAttachments } from '../attachments-ui';
 import { INCIDENT_SOURCES, sourceLabel } from '@/lib/incidents/source';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -83,6 +85,7 @@ function ReportModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
   // Optional: dispatch a free response vehicle as the incident is created (IMS guide 1.1).
   const [pickVehicle, setPickVehicle] = useState(false);
   const [dispatchVehicleId, setDispatchVehicleId] = useState<string | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setForm(f => ({ ...f, [k]: e.target.value }));
 
@@ -101,7 +104,17 @@ function ReportModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
           ...(dispatchVehicleId ? { dispatchVehicleId } : {}),
         }),
       });
-      if (res.ok) onCreated(); else { const d = await res.json(); setErr(d.error ?? 'Failed'); }
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) { setErr(d.error ?? 'Failed'); return; }
+      // Files go up once the incident exists. If that fails, the incident is
+      // still created; say so, and the files can be added from its panel.
+      if (files.length && d.id) {
+        const upErr = await uploadAttachments(d.id, files);
+        if (upErr) {
+          window.alert(`Incident ${d.incidentNo ?? ''} was created, but the attachments were not saved: ${upErr}. Add them from the incident's panel.`);
+        }
+      }
+      onCreated();
     } catch { setErr('Network error'); }
     finally { setSaving(false); }
   }
@@ -182,6 +195,7 @@ function ReportModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
                 onClose={() => setPickVehicle(false)} />
             )}
           </div>
+          <AttachmentPicker files={files} onChange={setFiles} />
           {err && <p className="text-red-400 text-xs bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2">{err}</p>}
           <div className="flex justify-end gap-3 pt-2">
             <button type="button" onClick={onClose} className="text-sm text-[var(--text-muted)] px-4 py-2 rounded-lg border border-[var(--border-subtle)] hover:text-[var(--text-main)] transition-colors">Cancel</button>
@@ -226,6 +240,7 @@ function TriagePanel({ triage, pending, status }: {
   pending: Incident['pending_escalation'];
   status: IncStatus;
 }) {
+  const { fmt } = useIncidentPrefs();
   const heading = <p className="text-xs text-violet-300 uppercase tracking-wider font-semibold mb-2">🤖 AI Triage</p>;
 
   if (!triage) {
@@ -320,7 +335,7 @@ function TriagePanel({ triage, pending, status }: {
 
         {triage.assessed_at && (
           <p className="text-[10px] text-[var(--text-faint)]">
-            Assessed {new Date(triage.assessed_at).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+            Assessed {fmt(triage.assessed_at, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
           </p>
         )}
       </div>
@@ -330,6 +345,7 @@ function TriagePanel({ triage, pending, status }: {
 
 // ── Incident Detail Drawer ────────────────────────────────────────────────────
 function IncidentDrawer({ incident, onClose, onUpdated }: { incident: Incident; onClose: () => void; onUpdated: () => void }) {
+  const { fmt } = useIncidentPrefs();
   const [detail,    setDetail]    = useState<Incident | null>(null);
   const [loadingD,  setLoadingD]  = useState(true);
   const [note,      setNote]      = useState('');
@@ -437,7 +453,7 @@ function IncidentDrawer({ incident, onClose, onUpdated }: { incident: Incident; 
             {inc.description && <p className="text-[var(--text-muted)] bg-[var(--bg-surface)]/60 rounded-xl p-3 text-sm">{inc.description}</p>}
             {[
               ['📍 Location',  inc.location],
-              ['📅 Date',      inc.incident_date ? new Date(inc.incident_date).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : null],
+              ['📅 Date',      inc.incident_date ? fmt(inc.incident_date, { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : null],
               ['🚗 Vehicle',   (inc as unknown as Record<string, unknown>).vehicle_plate as string | null],
               ['👤 Driver',    (inc as unknown as Record<string, unknown>).driver_name as string | null],
               ['📞 Source',    inc.incident_source ? sourceLabel(inc.incident_source) : null],
@@ -523,6 +539,8 @@ function IncidentDrawer({ incident, onClose, onUpdated }: { incident: Incident; 
             </div>
           )}
 
+          <AttachmentsPanel incidentId={inc.id} onChanged={load} />
+
           {/* Timeline / Notes */}
           <div>
             <p className="text-xs text-red-400 uppercase tracking-wider font-semibold mb-3">Timeline &amp; Notes</p>
@@ -537,7 +555,7 @@ function IncidentDrawer({ incident, onClose, onUpdated }: { incident: Incident; 
                     <div className="flex items-center gap-2 mb-1">
                       <span className={`text-[10px] font-semibold uppercase ${NOTE_TYPE_COLORS[n.note_type] ?? 'text-[var(--text-muted)]'}`}>{n.note_type}</span>
                       <span className="text-[var(--text-faint)] text-[10px]">{n.author}</span>
-                      <span className="text-slate-700 text-[10px] ml-auto">{new Date(n.created_at).toLocaleString('en-AE', { dateStyle: 'short', timeStyle: 'short' })}</span>
+                      <span className="text-slate-700 text-[10px] ml-auto">{fmt(n.created_at, { dateStyle: 'short', timeStyle: 'short' })}</span>
                     </div>
                     <p className="text-xs text-[var(--text-muted)]">{n.content}</p>
                   </div>
@@ -583,6 +601,7 @@ const PAGE_SIZE = 50;
 
 export default function ActiveIncidentsPage() {
   const incidentTypes = useIncidentTypes();
+  const { fmt } = useIncidentPrefs();
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [loading,   setLoading]   = useState(true);
   const [search,    setSearch]    = useState('');
@@ -762,7 +781,7 @@ export default function ActiveIncidentsPage() {
                       </td>
                       <td className="px-3 py-3 text-[var(--text-muted)] text-xs max-w-[160px] truncate">{inc.location ?? '—'}</td>
                       <td className="px-3 py-3 text-[var(--text-muted)] text-xs">
-                        {new Date(inc.incident_date).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}
+                        {fmt(inc.incident_date, { day: '2-digit', month: 'short' })}
                       </td>
                       <td className="px-3 py-3 text-xs" onClick={e => e.stopPropagation()}>
                         <button onClick={() => setSelected(inc)}

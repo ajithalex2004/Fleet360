@@ -5,6 +5,8 @@
  * for the shift report, the table with totals, and Export to Excel.
  */
 import React, { useCallback, useEffect, useState } from 'react';
+import { useIncidentPrefs } from '../prefs';
+import { DEFAULT_TIMEZONE } from '@/lib/incidents/reports';
 
 type Cell = string | number | null;
 interface ReportColumn { key: string; label: string; numeric?: boolean }
@@ -26,6 +28,9 @@ const DEFAULT_SHIFTS = [
 ];
 
 export default function TableReport({ kind }: { kind: TableReportKind }) {
+  // Days, hours and shifts are counted in the user's chosen zone (My settings), else the tenant default.
+  const { timeZone, loaded } = useIncidentPrefs();
+  const reportZone = timeZone ?? DEFAULT_TIMEZONE;
   const today = new Date();
   const [from, setFrom] = useState(iso(new Date(today.getTime() - 29 * 86_400_000)));
   const [to, setTo] = useState(iso(today));
@@ -35,7 +40,7 @@ export default function TableReport({ kind }: { kind: TableReportKind }) {
   const [error, setError] = useState('');
 
   const shiftParam = shifts.map((s) => `${s.name}@${s.start}`).join(',');
-  const query = `report=${kind}&from=${from}&to=${to}${kind === 'shift' ? `&shifts=${encodeURIComponent(shiftParam)}` : ''}`;
+  const query = `report=${kind}&from=${from}&to=${to}&tz=${encodeURIComponent(reportZone)}${kind === 'shift' ? `&shifts=${encodeURIComponent(shiftParam)}` : ''}`;
 
   const load = useCallback(async () => {
     setLoading(true); setError('');
@@ -47,7 +52,8 @@ export default function TableReport({ kind }: { kind: TableReportKind }) {
     } catch { setError('Network error'); }
     finally { setLoading(false); }
   }, [query]);
-  useEffect(() => { void load(); }, [load]);
+  // Wait for the user's settings so the report isn't fetched twice (default zone, then theirs).
+  useEffect(() => { if (loaded) void load(); }, [load, loaded]);
 
   const columns = data?.columns ?? [];
 
@@ -57,6 +63,7 @@ export default function TableReport({ kind }: { kind: TableReportKind }) {
         <div>
           <h2 className="text-lg font-bold text-[var(--text-main)]">{data?.title ?? ''}</h2>
           <p className="text-xs text-[var(--text-muted)] max-w-2xl">{data?.description ?? ''}</p>
+          <p className="text-[11px] text-[var(--text-faint)] mt-0.5">Times in {reportZone}</p>
         </div>
         <div className="flex flex-wrap items-end gap-2 text-xs">
           <label className="text-[var(--text-muted)]">From

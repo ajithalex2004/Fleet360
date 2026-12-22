@@ -43,7 +43,7 @@ function vehicleIcon(color: string, selected: boolean, label: string) {
 }
 
 export default function IncidentsMap({
-  incidents, vehicles, places, layers, selected, onSelect, onTrack,
+  incidents, vehicles, places, layers, selected, onSelect, onTrack, fmt,
 }: {
   incidents: MapIncident[];
   vehicles: MapVehicle[];
@@ -52,6 +52,8 @@ export default function IncidentsMap({
   selected: { kind: 'incident' | 'vehicle'; id: string } | null;
   onSelect: (s: { kind: 'incident' | 'vehicle'; id: string } | null) => void;
   onTrack: (vehicleId: string) => void;
+  /** Formats times in the user's Incidents time zone. */
+  fmt: (iso: string) => string;
 }) {
   const el = useRef<HTMLDivElement>(null);
   const [g, setG] = useState<GoogleCtors | null>(null);
@@ -171,7 +173,7 @@ export default function IncidentsMap({
         openInfo(mk, `<b>${esc(label)}</b>${v.vehicleType ? ` · ${esc(v.vehicleType)}` : ''}<br>${state}<br>
           ${v.driverName ? `Driver: ${esc(v.driverName)}<br>` : ''}
           ${v.speedKmh != null ? `Speed: ${Math.round(v.speedKmh)} km/h<br>` : ''}
-          ${v.lastSeenAt ? `<span style="color:#475569">Last position ${esc(new Date(v.lastSeenAt).toLocaleString())}</span><br>` : ''}
+          ${v.lastSeenAt ? `<span style="color:#475569">Last position ${esc(fmt(v.lastSeenAt))}</span><br>` : ''}
           <button data-track-vehicle="${esc(v.id)}" style="margin-top:4px;color:#2563eb;background:none;border:0;padding:0;cursor:pointer">Track history ›</button>`);
       });
     }
@@ -184,7 +186,7 @@ export default function IncidentsMap({
       m.fitBounds(bounds, 60);
       fitted.current = true;
     }
-  }, [g, incidents, vehicles, layers.incidents, layers.freeVehicles, layers.busyVehicles, selected, onSelect]);
+  }, [g, incidents, vehicles, layers.incidents, layers.freeVehicles, layers.busyVehicles, selected, onSelect, fmt]);
 
   // Pan to a selection made from the side list.
   useEffect(() => {
