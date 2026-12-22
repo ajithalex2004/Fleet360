@@ -1,6 +1,7 @@
 'use client';
 import React, { useState, useEffect, useCallback } from 'react';
 import { Phone, Ambulance, MapPin, Navigation, Building2, CheckCircle2, Clock } from 'lucide-react';
+import IncidentLocationField, { formatPoint, mapsUrl, type IncidentPoint } from '@/components/incidents/IncidentLocationField';
 import { KpiCard, StatGrid } from '@/components/ui/page-theme';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
@@ -18,6 +19,9 @@ interface AmbCall {
   transportStartAt: string | null; atHospitalAt: string | null; clearedAt: string | null;
   responseTimeMin: number | null; sceneTimeMin: number | null; transportTimeMin: number | null;
   notes: string | null;
+  // Pickup point from GPS / map pin (null until the pickup-coordinate migration has run).
+  pickupLat?: number | null; pickupLng?: number | null;
+  pickupAccuracyM?: number | null; pickupLocationSource?: 'GPS' | 'MAP' | null;
 }
 interface AmbStats { callReceived: number; dispatched: number; onScene: number; transporting: number; atHospital: number; cleared: number; avgResponseMin: number }
 interface Vehicle  { id: string; plate_number: string; model: string; status: string }
@@ -70,11 +74,12 @@ function NewCallModal({ vehicles, drivers, onClose, onCreated }: {
     chiefComplaint: '', pickupLocation: '', destination: '',
     vehicleId: '', driverId: '', paramedicName: '', notes: '',
   });
+  const [pickupPoint, setPickupPoint] = useState<IncidentPoint | null>(null);
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
     setForm(f => ({ ...f, [k]: e.target.value }));
 
   async function save() {
-    if (!form.pickupLocation.trim()) { setErr('Pickup location is required'); return; }
+    if (!form.pickupLocation.trim() && !pickupPoint) { setErr('Pickup location is required'); return; }
     setSaving(true); setErr('');
     try {
       const res = await fetch('/api/ambulance/calls', {
@@ -82,6 +87,10 @@ function NewCallModal({ vehicles, drivers, onClose, onCreated }: {
         body: JSON.stringify({
           ...form, patientAge: form.patientAge ? Number(form.patientAge) : null,
           vehicleId: form.vehicleId || null, driverId: form.driverId || null,
+          ...(pickupPoint ? {
+            pickupLatitude: pickupPoint.latitude, pickupLongitude: pickupPoint.longitude,
+            pickupAccuracyM: pickupPoint.accuracyM, pickupLocationSource: pickupPoint.source,
+          } : {}),
         }),
       });
       if (!res.ok) { const d = await res.json(); setErr(d.error ?? 'Failed'); return; }
@@ -146,8 +155,14 @@ function NewCallModal({ vehicles, drivers, onClose, onCreated }: {
             <div className="space-y-3">
               <div className="space-y-1">
                 <label className="text-xs text-[var(--text-muted)]">Pickup Location *</label>
-                <input value={form.pickupLocation} onChange={set('pickupLocation')} placeholder="Street / building / landmark"
-                  className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-sm text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none focus:border-red-500/40" />
+                <IncidentLocationField
+                  text={form.pickupLocation}
+                  point={pickupPoint}
+                  onTextChange={v => setForm(f => ({ ...f, pickupLocation: v }))}
+                  onPointChange={setPickupPoint}
+                  placeholder="Street / building / landmark"
+                  pickerTitle="Pick the pickup location"
+                  inputClassName="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-sm text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none focus:border-red-500/40" />
               </div>
               <div className="space-y-1">
                 <label className="text-xs text-[var(--text-muted)]">Chief Complaint / Incident</label>
@@ -242,6 +257,11 @@ function CallCard({ call, onAdvance, onSelect }: { call: AmbCall; onAdvance: (id
         <div className="flex items-start gap-2">
           <span className="text-[var(--text-faint)] flex-shrink-0">📍</span>
           <span className="text-[var(--text-main)] line-clamp-2">{call.pickupLocation}</span>
+          {call.pickupLat != null && call.pickupLng != null && (
+            <a href={mapsUrl({ latitude: call.pickupLat, longitude: call.pickupLng })} target="_blank" rel="noreferrer"
+              onClick={e => e.stopPropagation()} title="Open the pickup point in Google Maps"
+              className="ml-auto flex-shrink-0 text-emerald-300 hover:text-emerald-200">🗺️</a>
+          )}
         </div>
         {call.chiefComplaint && (
           <div className="flex items-start gap-2">
@@ -538,6 +558,15 @@ export default function AmbulancePage() {
               {[
                 ['Priority',      PRIORITY_CFG[selected.priority].label],
                 ['Location',      selected.pickupLocation],
+                ['Map',           selected.pickupLat != null && selected.pickupLng != null ? (
+                  <a href={mapsUrl({ latitude: selected.pickupLat, longitude: selected.pickupLng })} target="_blank" rel="noreferrer"
+                    className="text-emerald-300 hover:text-emerald-200">
+                    {formatPoint({ latitude: selected.pickupLat, longitude: selected.pickupLng })}
+                    {selected.pickupLocationSource === 'GPS'
+                      ? ` · GPS${selected.pickupAccuracyM != null ? ` ±${Math.round(selected.pickupAccuracyM)} m` : ''}`
+                      : ' · Map pin'} ↗
+                  </a>
+                ) : null],
                 ['Complaint',     selected.chiefComplaint],
                 ['Patient',       `${selected.patientName ?? 'Unknown'}${selected.patientAge ? `, ${selected.patientAge}y` : ''}`],
                 ['Destination',   selected.destination],

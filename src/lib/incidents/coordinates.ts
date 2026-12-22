@@ -3,9 +3,11 @@
  * location_accuracy_m / location_source, migration
  * 20261222090000_incident_coordinates).
  *
- * The migration is applied to production by hand, so code that reads or
- * writes these columns first asks hasIncidentCoordinateColumns(); until the
- * columns exist, incidents are created and read exactly as before.
+ * Also the Emergency Response call pickup point (public.ambulance_calls
+ * pickup_* columns). Migrations are applied to production by hand, so code
+ * that reads or writes these columns first asks hasIncidentCoordinateColumns()
+ * / hasAmbulancePickupCoordinateColumns(); until the columns exist, records
+ * are created and read exactly as before.
  */
 
 export const LOCATION_SOURCES = ['GPS', 'MAP'] as const;
@@ -69,27 +71,51 @@ type RawQueryable = { $queryRawUnsafe: <T = unknown>(sql: string, ...values: unk
 
 /** A "missing" answer is re-checked after this long, so applying the migration takes effect without a redeploy. */
 const RECHECK_MISSING_MS = 5 * 60 * 1000;
-let present = false;
-let checkedAt = 0;
 
-export async function hasIncidentCoordinateColumns(db: RawQueryable): Promise<boolean> {
-  if (present) return true;
-  if (checkedAt && Date.now() - checkedAt < RECHECK_MISSING_MS) return false;
+interface ColumnSet { schema: string; table: string; columns: readonly string[] }
+
+/** operations.incidents — migration 20261222090000_incident_coordinates. */
+export const INCIDENT_COORDINATE_COLUMNS: ColumnSet = {
+  schema: 'operations', table: 'incidents',
+  columns: ['latitude', 'longitude', 'location_accuracy_m', 'location_source'],
+};
+/** public.ambulance_calls — migration 20261222090100_ambulance_call_pickup_coordinates. */
+export const AMBULANCE_PICKUP_COORDINATE_COLUMNS: ColumnSet = {
+  schema: 'public', table: 'ambulance_calls',
+  columns: ['pickup_latitude', 'pickup_longitude', 'pickup_accuracy_m', 'pickup_location_source'],
+};
+
+const cache = new Map<string, { present: boolean; checkedAt: number }>();
+
+/** True once every column of the set exists. Cached; errors count as missing. */
+export async function hasColumns(db: RawQueryable, set: ColumnSet): Promise<boolean> {
+  const key = `${set.schema}.${set.table}`;
+  const hit = cache.get(key);
+  if (hit?.present) return true;
+  if (hit && Date.now() - hit.checkedAt < RECHECK_MISSING_MS) return false;
+  let present = false;
   try {
     const rows = await db.$queryRawUnsafe<Array<{ n: bigint | number }>>(
       `SELECT COUNT(*) AS n FROM information_schema.columns
-        WHERE table_schema = 'operations' AND table_name = 'incidents'
-          AND column_name IN ('latitude', 'longitude', 'location_accuracy_m', 'location_source')`,
+        WHERE table_schema = $1 AND table_name = $2 AND column_name = ANY($3::text[])`,
+      set.schema, set.table, [...set.columns],
     );
-    present = Number(rows[0]?.n ?? 0) === 4;
+    present = Number(rows[0]?.n ?? 0) === set.columns.length;
   } catch {
     present = false;
   }
-  checkedAt = Date.now();
+  cache.set(key, { present, checkedAt: Date.now() });
   return present;
 }
 
+export function hasIncidentCoordinateColumns(db: RawQueryable): Promise<boolean> {
+  return hasColumns(db, INCIDENT_COORDINATE_COLUMNS);
+}
+
+export function hasAmbulancePickupCoordinateColumns(db: RawQueryable): Promise<boolean> {
+  return hasColumns(db, AMBULANCE_PICKUP_COORDINATE_COLUMNS);
+}
+
 export function _resetIncidentCoordinateColumnsCacheForTests(): void {
-  present = false;
-  checkedAt = 0;
+  cache.clear();
 }

@@ -4,7 +4,7 @@ import { AlertCircle, Siren, Search, CheckCircle2, AlertTriangle } from 'lucide-
 import Link from 'next/link';
 import { KpiCard, StatGrid } from '@/components/ui/page-theme';
 import { Pager } from '../pager';
-import IncidentLocationField, { formatPoint, mapsUrl, type IncidentPoint } from '../location-field';
+import IncidentLocationField, { formatPoint, mapsUrl, type IncidentPoint } from '@/components/incidents/IncidentLocationField';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 type IncStatus   = 'REPORTED' | 'OPEN' | 'UNDER_INVESTIGATION' | 'IN_PROGRESS' | 'ESCALATED' | 'RESOLVED' | 'CLOSED';

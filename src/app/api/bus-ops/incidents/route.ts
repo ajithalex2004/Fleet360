@@ -8,6 +8,7 @@ import { cacheRead, privateCacheControl, revalidateCache } from '@/lib/server-ca
 import { raiseAlert } from '@/lib/alerts/raise';
 
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { hasIncidentCoordinateColumns, parseIncidentCoordinates } from '@/lib/incidents/coordinates';
 import type { Prisma } from '@prisma/client';
 const CACHE_TAG = 'bus-ops:incidents';
 
@@ -81,13 +82,39 @@ export async function POST(req: NextRequest) {
   return withTenantRls(prisma, tenantId, async (tx) => {
 
         const bodyRaw = await req.json();
-      const body = stripTenantOwnershipFields(bodyRaw);
+      const stripped = stripTenantOwnershipFields(bodyRaw);
+        // The GPS / map point is not part of the Prisma model (its columns
+        // come from migration 20261222090000_incident_coordinates and may not
+        // exist yet), so it is taken out of the body before the create and
+        // stored with its own UPDATE once the columns exist.
+        const {
+          latitude, longitude, locationAccuracyM, locationSource, ...body
+        } = stripped as Record<string, unknown>;
+        const coords = parseIncidentCoordinates({ latitude, longitude, locationAccuracyM, locationSource });
+        if (!coords.ok) {
+          return NextResponse.json({ error: coords.error }, { status: 400 });
+        }
+        const point = coords.value;
+        if (point && !(typeof body.location === 'string' && body.location.trim())) {
+          body.location = `${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}`;
+        }
         const count = await tx.tripIncident.count({ where: { tenantId } });
         const incidentNo = body.incidentNo ?? `INC-${String(count + 1).padStart(5, '0')}`;
         const source = req.headers.get('x-incident-source') ?? body.source ?? 'ops-ui';
         const incident = await tx.tripIncident.create({
           data: { ...body, incidentNo, tenantId } as Prisma.TripIncidentUncheckedCreateInput,
         });
+
+        let coordinatesSaved = false;
+        if (point && await hasIncidentCoordinateColumns(tx)) {
+          await tx.$executeRawUnsafe(
+            `UPDATE operations.incidents
+                SET latitude = $1, longitude = $2, location_accuracy_m = $3, location_source = $4
+              WHERE id::text = $5 AND tenant_id::text = $6`,
+            point.latitude, point.longitude, point.accuracyM, point.source, incident.id, tenantId,
+          );
+          coordinatesSaved = true;
+        }
 
         // Alert Engine — reference migration. Instead of writing tx.alert
         // directly with a hardcoded severity map, publish alert.condition_detected
@@ -127,13 +154,15 @@ export async function POST(req: NextRequest) {
               vehicleId:    incident.vehicleId,
               driverId:     incident.driverId,
               location:     incident.location,
+              latitude:     point?.latitude ?? null,
+              longitude:    point?.longitude ?? null,
               source,
             },
           });
         }
 
         revalidateCache([CACHE_TAG]);
-        return NextResponse.json(incident, { status: 201 });
+        return NextResponse.json({ ...incident, coordinatesSaved }, { status: 201 });
     });
   } catch (e) {
     console.error('[incidents.POST]', e);

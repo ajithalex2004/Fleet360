@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import IncidentLocationField, { type IncidentPoint } from '@/components/incidents/IncidentLocationField';
 
 interface Trip {
   id: string;
@@ -22,6 +23,7 @@ export default function DriverIncidentPage() {
   const [incidentType, setIncidentType] = useState<typeof TYPES[number]>('DELAY');
   const [severity, setSeverity] = useState<typeof SEVERITIES[number]>('LOW');
   const [location, setLocation] = useState('');
+  const [point, setPoint] = useState<IncidentPoint | null>(null);
   const [description, setDescription] = useState('');
   const [injuries, setInjuries] = useState(false);
   const [policeReport, setPoliceReport] = useState(false);
@@ -64,6 +66,10 @@ export default function DriverIncidentPage() {
           incidentType,
           severity,
           location: location || null,
+          ...(point ? {
+            latitude: point.latitude, longitude: point.longitude,
+            locationAccuracyM: point.accuracyM, locationSource: point.source,
+          } : {}),
           description: description || null,
           injuriesReported: injuries,
           policeReport,
@@ -76,7 +82,7 @@ export default function DriverIncidentPage() {
         throw new Error(d.error ?? 'Submit failed');
       }
       setMsg({ kind: 'ok', text: 'Incident reported. Dispatch will follow up.' });
-      setLocation(''); setDescription(''); setPoliceReportNo('');
+      setLocation(''); setPoint(null); setDescription(''); setPoliceReportNo('');
       setInjuries(false); setPoliceReport(false);
     } catch (err) {
       setMsg({ kind: 'err', text: err instanceof Error ? err.message : 'Submit failed' });
@@ -127,7 +133,14 @@ export default function DriverIncidentPage() {
         </Field>
 
         <Field label="Location">
-          <input value={location} onChange={e => setLocation(e.target.value)} placeholder="e.g. SZR near Mall of Emirates" className="input" />
+          {/* styled-jsx .input does not reach a child component, so the same look in Tailwind. */}
+          <IncidentLocationField
+            text={location}
+            point={point}
+            onTextChange={setLocation}
+            onPointChange={setPoint}
+            placeholder="e.g. SZR near Mall of Emirates"
+            inputClassName="w-full px-4 py-3 rounded-xl bg-slate-800/60 border border-white/10 text-white focus:outline-none focus:border-rose-600" />
         </Field>
 
         <Field label="Description *">

@@ -1,8 +1,10 @@
 'use client';
 /**
- * Incident location input: free text, plus a point from the reporter's
- * device GPS ("Use current location") or a pin on Google Maps ("Pick on
- * map"). The point is optional; typing a place is still enough.
+ * Location input for incident and emergency forms: free text, plus a point
+ * from the reporter's device GPS ("Use current location") or a pin on Google
+ * Maps ("Pick on map"). The point is optional; typing a place is still enough.
+ * Used by the Report Incident form, the bus-ops driver incident form and the
+ * Emergency Response new-call form.
  */
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -49,12 +51,16 @@ async function reverseGeocode(lat: number, lng: number): Promise<string | null> 
 
 export default function IncidentLocationField({
   text, point, onTextChange, onPointChange, inputClassName,
+  placeholder = 'Where did it occur?', pickerTitle = 'Pick the incident location', required = false,
 }: {
   text: string;
   point: IncidentPoint | null;
   onTextChange: (text: string) => void;
   onPointChange: (point: IncidentPoint | null) => void;
   inputClassName: string;
+  placeholder?: string;
+  pickerTitle?: string;
+  required?: boolean;
 }) {
   const [locating, setLocating] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -115,7 +121,7 @@ export default function IncidentLocationField({
   return (
     <div className="space-y-2">
       <input value={text} onChange={e => { onTextChange(e.target.value); setAutoText(null); }}
-        placeholder="Where did it occur?" className={inputClassName} />
+        placeholder={placeholder} required={required} className={inputClassName} />
 
       <div className="flex flex-wrap gap-2">
         <button type="button" className={btn} onClick={useCurrentLocation} disabled={locating}>
@@ -145,7 +151,7 @@ export default function IncidentLocationField({
           buttons and its search box (Enter) would submit the report. */}
       {mounted && createPortal(<GoogleMapPickerModal
         open={picking}
-        title="Pick the incident location"
+        title={pickerTitle}
         initial={point ? { lat: point.latitude, lng: point.longitude, label: text || undefined } : null}
         initialSearchQuery={!point && text.trim() ? text.trim() : undefined}
         onClose={() => setPicking(false)}
