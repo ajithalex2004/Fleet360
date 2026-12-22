@@ -1,9 +1,9 @@
 'use client';
 /**
- * Incidents › Ambulance › Dispatch Board
+ * Incidents › Emergency Response › ER Dispatch Board
  *
  * Emergency ambulance dispatch control pulled from the Auto-Dispatch Engine.
- * Lives inside the Incident & Ambulance Management module because ambulance
+ * Lives inside the Incident & Emergency Response System module because ambulance
  * operations are incident-driven, not demand-driven — every call creates a
  * patient record, hospital handover, and compliance trail that must be
  * co-located with incident data.
@@ -261,7 +261,7 @@ export default function AmbulanceDispatchPage() {
   return (
     <div className="flex flex-col h-screen w-full overflow-hidden bg-[var(--bg-canvas)]">
       <PlatformHomeBar
-        moduleName="Ambulance Dispatch"
+        moduleName="ER Dispatch Board"
         moduleIcon="🚑"
         accentColor="from-red-600 to-rose-600"
       />
@@ -295,7 +295,7 @@ export default function AmbulanceDispatchPage() {
         {/* Header */}
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-2xl font-bold text-[var(--text-main)]">🚑 Ambulance Dispatch Board</h1>
+            <h1 className="text-2xl font-bold text-[var(--text-main)]">🚑 ER Dispatch Board</h1>
             <p className="text-[var(--text-muted)] text-xs mt-0.5">
               Emergency response management · auto-refreshes every 15 seconds
             </p>

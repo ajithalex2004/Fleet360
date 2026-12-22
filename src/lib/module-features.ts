@@ -96,8 +96,8 @@ export const MODULE_FEATURES: readonly ModuleFeatureDef[] = [
   f('logistics', 'logistics.proof-of-delivery', 'Proof of Delivery', 'Photo and signature capture on delivery', true),
   f('logistics', 'logistics.carrier-marketplace', 'Carrier Marketplace', 'RFQs and bids from external carriers', false),
 
-  // ── Incidents & Ambulance ──
-  f('incidents', 'incidents.ambulance-dispatch', 'Ambulance Dispatch', 'Emergency ambulance call handling and dispatch', true),
+  // ── Incident & Emergency Response System ──
+  f('incidents', 'incidents.ambulance-dispatch', 'Emergency Response', 'Emergency ambulance call handling and dispatch', true),
   f('incidents', 'incidents.breakdown-reports', 'Breakdown Reports', 'Driver-reported breakdowns and roadside incidents', true),
 
   // ── Fleet ──

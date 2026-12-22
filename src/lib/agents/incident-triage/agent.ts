@@ -1,21 +1,31 @@
 /**
  * Incident Auto-Triage Agent (Phase 7 Severity-Tiered Selective AI Routing)
  * --------------------------------------------------------------------------
- * 1. Fetches open / unassessed incidents from operations.incidents
+ * 1. Fetches active (reported, open, investigating, in progress, escalated),
+ *    unassessed incidents from operations.incidents
  * 2. Classifies each using the rules-engine classifier
- * 3. Finds nearest available ambulance / response unit
+ * 3. Locates the incident (its reported point, else its vehicle's live GPS,
+ *    else its geocoded location; see ./proximity) and finds the nearest
+ *    available unit
  * 4. Applies severity-tiered AI routing:
  *    - LOW / MEDIUM: Deterministic emergency protocol dispatch (0 tokens, 0ms)
  *    - CRITICAL / HIGH: aiGateway ECONOMY_TEXT emergency coordination advisory
  * 5. Upserts to incident_triage_assessments
  * 6. Escalates severity on the original incident if AI severity differs
  */
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { hasIncidentCoordinateColumns } from '@/lib/incidents/coordinates';
 import { AgentDefinition, AgentEvent, AgentRunResult, AgentRunTelemetry } from '../types';
 import { classifyIncident } from './classifier';
 import { aiGateway } from '../gateway';
 import { submitGatedAction } from '@/lib/agents/governance/gated-actions';
 import { bestEffortInTx } from '@/lib/db/best-effort';
+import { geocode } from '@/lib/logistics/geocoder';
+import { findNearestUnit, resolveIncidentPosition, type LatLng, type ResponseUnit } from './proximity';
+
+/** Statuses the agent assesses: every incident still being worked. */
+export const TRIAGE_STATUSES = ['REPORTED', 'OPEN', 'UNDER_INVESTIGATION', 'IN_PROGRESS', 'ESCALATED'];
 
 interface IncidentRow {
   id: string;
@@ -26,28 +36,17 @@ interface IncidentRow {
   location: string | null;
   vehicle_id: string | null;
   incident_date: string | null;
+  /** Point captured when the incident was reported (GPS / map pin), if any. */
+  incident_lat: number | null;
+  incident_lng: number | null;
+  /** Live position of the incident's vehicle, when it has one. */
+  vehicle_lat: number | null;
+  vehicle_lng: number | null;
 }
 
-interface AmbulanceRow {
-  id: string;
-  vehicle_code: string;
+interface AmbulanceRow extends ResponseUnit {
   status: string;
-  current_lat: number | null;
-  current_lng: number | null;
 }
-
-// Haversine for proximity ranking
-function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
-  const R = 6371;
-  const dLat = (lat2 - lat1) * Math.PI / 180;
-  const dLng = (lng2 - lng1) * Math.PI / 180;
-  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-
-// Default Dubai coordinates if no location
-const DEFAULT_LAT = 25.2048;
-const DEFAULT_LNG = 55.2708;
 
 export function buildDeterministicTriageRecommendation(
   responseType: string,
@@ -63,15 +62,22 @@ export function buildDeterministicTriageRecommendation(
 async function runIncidentTriage(event: AgentEvent): Promise<AgentRunResult> {
   const t0 = Date.now();
 
-  // 1. Fetch unassessed incidents
+  // 1. Fetch unassessed incidents. The reported point is read only once
+  //    migration 20261222090000_incident_coordinates has added its columns.
+  const reportedPoint = await hasIncidentCoordinateColumns(prisma)
+    ? Prisma.sql`i.latitude::float8 AS incident_lat, i.longitude::float8 AS incident_lng`
+    : Prisma.sql`NULL::float8 AS incident_lat, NULL::float8 AS incident_lng`;
   const incidents = await prisma.$queryRaw<IncidentRow[]>`
     SELECT
       i.id::text, i.incident_no, i.incident_type, i.severity,
-      i.description, i.location, i.vehicle_id::text, i.incident_date::text
+      i.description, i.location, i.vehicle_id::text, i.incident_date::text,
+      iv.current_lat::float8 AS vehicle_lat, iv.current_lng::float8 AS vehicle_lng,
+      ${reportedPoint}
     FROM operations.incidents i
     LEFT JOIN incident_triage_assessments a ON a.incident_id = i.id::text
+    LEFT JOIN vehicles iv ON iv.id::text = i.vehicle_id::text AND iv.tenant_id::text = i.tenant_id::text
     WHERE i.tenant_id = ${event.tenant_id}::uuid
-      AND i.status IN ('OPEN', 'IN_PROGRESS')
+      AND i.status = ANY(${TRIAGE_STATUSES}::text[])
       AND (a.id IS NULL OR i.updated_at > NOW() - INTERVAL '24 hours')
     ORDER BY
       CASE i.severity
@@ -112,6 +118,7 @@ async function runIncidentTriage(event: AgentEvent): Promise<AgentRunResult> {
   let avoidedTokens = 0;
 
   const assessments: Record<string, unknown>[] = [];
+  const geocodeCache = new Map<string, LatLng | null>();
 
   for (const inc of incidents) {
     try {
@@ -127,18 +134,17 @@ async function runIncidentTriage(event: AgentEvent): Promise<AgentRunResult> {
         timeOfDay:          inc.incident_date ? new Date(inc.incident_date).getHours() : new Date().getHours(),
       });
 
-      // 4. Find nearest ambulance
-      let nearestUnit: AmbulanceRow | null = null;
-      let nearestDist = Infinity;
-      for (const amb of ambulances) {
-        if (!amb.current_lat || !amb.current_lng) continue;
-        const d = haversineKm(DEFAULT_LAT, DEFAULT_LNG, amb.current_lat, amb.current_lng);
-        if (d < nearestDist) { nearestDist = d; nearestUnit = amb; }
-      }
-
-      const etaMin = nearestUnit
-        ? Math.round((nearestDist / 40) * 60)
-        : null;
+      // 4. Locate the incident and find the nearest unit to it. With no
+      //    position there is no nearest unit or ETA (never a guess).
+      const position = await resolveIncidentPosition(inc, event.tenant_id, geocode, geocodeCache);
+      const nearest = findNearestUnit(position, ambulances);
+      const nearestUnit = nearest?.unit ?? null;
+      const etaMin = nearest?.etaMin ?? null;
+      const unitNote = !position
+        ? 'Incident position unknown (no reported point, no vehicle GPS fix, and the location could not be geocoded) — nearest unit not determined'
+        : !nearestUnit
+          ? 'No available unit with a known position'
+          : `${nearestUnit.vehicle_code}, ${nearest!.distanceKm.toFixed(1)} km away (ETA ~${etaMin} min)`;
 
       let recommendation = '';
       const isHighUrgency = triage.aiSeverity === 'CRITICAL' || triage.aiSeverity === 'HIGH';
@@ -151,6 +157,7 @@ async function runIncidentTriage(event: AgentEvent): Promise<AgentRunResult> {
           triage.actionsSuggested[0] ?? 'Follow standard operating procedure and document damages',
           etaMin,
         );
+        if (!position) recommendation += ' Confirm the exact incident location to identify the nearest unit.';
         deterministicCount++;
         avoidedTokens += 200;
       } else {
@@ -163,7 +170,7 @@ async function runIncidentTriage(event: AgentEvent): Promise<AgentRunResult> {
           `Description: ${inc.description ?? 'None provided'}`,
           `Risk Factors: ${triage.riskFactors.join(', ')}`,
           `Required Response: ${triage.responseTypes.join(', ')}`,
-          `Nearest Unit: ${nearestUnit?.vehicle_code ?? 'None available'} (ETA: ${etaMin ?? '?'} min)`,
+          `Nearest Unit: ${unitNote}`,
         ].join('\n');
 
         const aiResp = await aiGateway.chat(
@@ -259,6 +266,7 @@ async function runIncidentTriage(event: AgentEvent): Promise<AgentRunResult> {
         dispatchPriority: triage.dispatchPriority,
         nearestUnit:      nearestUnit?.vehicle_code ?? null,
         etaMin,
+        positionSource:   position?.source ?? null,
         generationMode:   isHighUrgency ? 'AI_GATEWAY' : 'DETERMINISTIC',
         recommendation:   recommendation.slice(0, 100) + '…',
       });

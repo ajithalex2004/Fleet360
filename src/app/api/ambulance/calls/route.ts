@@ -5,6 +5,7 @@ import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { hasAmbulancePickupCoordinateColumns, parseIncidentCoordinates } from '@/lib/incidents/coordinates';
 /**
  * Ambulance Dispatch Calls API
  * Auto-creates `ambulance_calls` table.
@@ -13,6 +14,10 @@ import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenan
  *
  * GET  /api/ambulance/calls?status=&date=&vehicleId=
  * POST /api/ambulance/calls  — log new emergency call
+ *
+ * The pickup point (pickupLatitude / pickupLongitude / pickupAccuracyM /
+ * pickupLocationSource, from GPS or a map pin) is stored once migration
+ * 20261222090100_ambulance_call_pickup_coordinates has added its columns.
  */
 
 export async function GET(req: NextRequest) {
@@ -52,6 +57,9 @@ export async function GET(req: NextRequest) {
           transport_start_at: string | null; at_hospital_at: string | null; cleared_at: string | null;
           response_time_min: number | null; scene_time_min: number | null; transport_time_min: number | null;
           notes: string | null;
+          // Present once the pickup-coordinate migration has run (c.*).
+          pickup_latitude?: number | null; pickup_longitude?: number | null;
+          pickup_accuracy_m?: number | null; pickup_location_source?: string | null;
         };
 
         const calls = await tx.$queryRawUnsafe<CallRow[]>(
@@ -95,6 +103,8 @@ export async function GET(req: NextRequest) {
             atHospitalAt: c.at_hospital_at, clearedAt: c.cleared_at,
             responseTimeMin: c.response_time_min, sceneTimeMin: c.scene_time_min,
             transportTimeMin: c.transport_time_min, notes: c.notes,
+            pickupLat: c.pickup_latitude ?? null, pickupLng: c.pickup_longitude ?? null,
+            pickupAccuracyM: c.pickup_accuracy_m ?? null, pickupLocationSource: c.pickup_location_source ?? null,
           })),
           stats: {
             callReceived:  statusMap['CALL_RECEIVED']  ?? 0,
@@ -133,29 +143,52 @@ export async function POST(req: NextRequest) {
           pickupLocation, destination, vehicleId, driverId, paramedicName, notes,
         } = body;
 
-        if (!pickupLocation?.trim()) {
+        const coords = parseIncidentCoordinates({
+          latitude: body.pickupLatitude, longitude: body.pickupLongitude,
+          locationAccuracyM: body.pickupAccuracyM, locationSource: body.pickupLocationSource,
+        });
+        if (!coords.ok) {
+          return NextResponse.json({ error: coords.error.replace(/^latitude|^longitude|^locationAccuracyM|^locationSource/, m => `pickup ${m}`) }, { status: 400 });
+        }
+        const point = coords.value;
+        const pickupText = typeof pickupLocation === 'string' && pickupLocation.trim()
+          ? pickupLocation.trim()
+          : point ? `${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}` : '';
+        if (!pickupText) {
           return NextResponse.json({ error: 'Pickup location is required' }, { status: 400 });
         }
+        const storePoint = point !== null && await hasAmbulancePickupCoordinateColumns(tx);
 
         // Generate call number: AMB-YYYYMMDD-XXXX
         const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
         const rand = Math.floor(Math.random() * 9000) + 1000;
         const callNo = `AMB-${dateStr}-${rand}`;
 
-        type NewCall = { id: string; call_no: string };
-        const [call] = await tx.$queryRawUnsafe<NewCall[]>(
-          `INSERT INTO ambulance_calls
-             (tenant_id, call_no, priority, caller_name, caller_phone, patient_name, patient_age, patient_gender,
-              chief_complaint, pickup_location, destination, vehicle_id, driver_id, paramedic_name, notes)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
-           RETURNING id, call_no`,
+        const columns = [
+          'tenant_id', 'call_no', 'priority', 'caller_name', 'caller_phone', 'patient_name', 'patient_age',
+          'patient_gender', 'chief_complaint', 'pickup_location', 'destination', 'vehicle_id', 'driver_id',
+          'paramedic_name', 'notes',
+        ];
+        const values: unknown[] = [
           tenantId, callNo, priority, callerName || null, callerPhone || null,
           patientName || null, patientAge || null, patientGender || null,
-          chiefComplaint || null, pickupLocation.trim(), destination || null,
-          vehicleId || null, driverId || null, paramedicName || null, notes || null
+          chiefComplaint || null, pickupText, destination || null,
+          vehicleId || null, driverId || null, paramedicName || null, notes || null,
+        ];
+        if (storePoint && point) {
+          columns.push('pickup_latitude', 'pickup_longitude', 'pickup_accuracy_m', 'pickup_location_source');
+          values.push(point.latitude, point.longitude, point.accuracyM, point.source);
+        }
+
+        type NewCall = { id: string; call_no: string };
+        const [call] = await tx.$queryRawUnsafe<NewCall[]>(
+          `INSERT INTO ambulance_calls (${columns.join(', ')})
+           VALUES (${values.map((_, i) => `$${i + 1}`).join(', ')})
+           RETURNING id, call_no`,
+          ...values,
         );
 
-        return NextResponse.json({ id: call.id, callNo: call.call_no }, { status: 201 });
+        return NextResponse.json({ id: call.id, callNo: call.call_no, coordinatesSaved: storePoint }, { status: 201 });
         } catch (err) {
         console.error('[ambulance/calls POST]', err);
         return NextResponse.json({ error: 'Failed to create call' }, { status: 500 });

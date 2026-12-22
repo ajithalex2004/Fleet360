@@ -318,7 +318,7 @@ export const PLATFORM_DIRECTORY: ReadonlyArray<PlatformModuleEntry> = [
     id: 'incidents',
     filterKey: 'core',
     categoryLabel: 'Core Fleet Operations',
-    name: 'Incident & Emergency Response',
+    name: 'Incident & Emergency Response System',
     status: 'LIVE',
     icon: 'emergency',
     href: '/incidents',

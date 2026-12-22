@@ -504,7 +504,7 @@ const NOTIF_GROUPS: { label: string; icon: string; events: { key: string; label:
     ],
   },
   {
-    label: 'Incident & Ambulance Management', icon: '🚑',
+    label: 'Incident & Emergency Response System', icon: '🚑',
     events: [
       { key: 'incident.reported',     label: 'Incident Reported',   default: { email: true,  sms: true,  push: true,  whatsapp: true  } },
       { key: 'incident.dispatched',   label: 'Ambulance Dispatched',default: { email: false, sms: true,  push: true,  whatsapp: true  } },

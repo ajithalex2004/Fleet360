@@ -6,6 +6,7 @@ import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 import { OutsourceEngine } from '@/lib/exchange/outsource-engine';
 import { MarketplaceService } from '@/lib/exchange/marketplace-service';
+import { toTriageView, jsonStringField, type TriageDbRow } from '@/lib/incidents/triage-view';
 
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 /**
@@ -231,12 +232,45 @@ export async function GET(_: NextRequest, props: { params: Promise<{ id: string 
         params.id
       ).catch(() => [] as NoteRow[]);
 
+      // Latest assessment written by the incident-triage agent
+      // (src/lib/agents/incident-triage/agent.ts), one row per incident.
+      const [triage] = await tx.$queryRawUnsafe<TriageDbRow[]>(
+        `SELECT ai_severity, reported_severity, severity_changed, dispatch_priority,
+                nearest_unit_code, nearest_unit_eta_min, ai_recommendation,
+                risk_factors, actions_suggested, assessed_at, updated_at
+           FROM incident_triage_assessments
+          WHERE incident_id = $1
+          LIMIT 1`,
+        params.id,
+      );
+
+      // A severity escalation the agent proposed that is still waiting in
+      // the governance approval queue (gated-actions.ts).
+      type ApprovalRow = { id: string; payload: unknown; created_at: Date | null };
+      const [pendingEscalation] = await tx.$queryRawUnsafe<ApprovalRow[]>(
+        `SELECT id::text AS id, proposed_payload AS payload, created_at
+           FROM agent_approvals
+          WHERE tenant_id = $1 AND agent_id = 'incident-triage'
+            AND entity_type = 'INCIDENT' AND entity_id = $2
+            AND action_type = 'ESCALATE_INCIDENT_SEVERITY' AND status = 'PENDING'
+          ORDER BY created_at DESC
+          LIMIT 1`,
+        tenantId,
+        params.id,
+      );
+
       return NextResponse.json({
         ...incident,
         incident_date: (incident.incident_date as Date)?.toISOString?.() ?? incident.incident_date,
         created_at:    (incident.created_at    as Date)?.toISOString?.() ?? incident.created_at,
         updated_at:    (incident.updated_at    as Date)?.toISOString?.() ?? incident.updated_at,
         notes,
+        triage: triage ? toTriageView(triage) : null,
+        pending_escalation: pendingEscalation ? {
+          id: pendingEscalation.id,
+          to_severity: jsonStringField(pendingEscalation.payload, 'toSeverity'),
+          requested_at: pendingEscalation.created_at?.toISOString?.() ?? null,
+        } : null,
       });
     } catch (err) {
       console.error('[incidents GET/:id]', err);

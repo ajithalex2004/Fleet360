@@ -62,7 +62,7 @@ export default function IncidentsDashboard() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Incident & Ambulance Management"
+        title="Incident & Emergency Response System"
         subtitle="Real-time incident tracking and emergency vehicle dispatch"
         icon={Siren}
         accent="rose"
@@ -203,7 +203,7 @@ export default function IncidentsDashboard() {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {[
               { href: '/incidents/active',    icon: AlertTriangle, label: 'Active incidents',   desc: 'View and manage open incidents' },
-              { href: '/incidents/ambulance', icon: Ambulance,     label: 'Ambulance dispatch', desc: 'Track and deploy ambulance fleet' },
+              { href: '/incidents/ambulance', icon: Ambulance,     label: 'Emergency Response', desc: 'Track and deploy ambulance fleet' },
               { href: '/incidents/reports',   icon: FileText,      label: 'Incident reports',   desc: 'Historical reports and analytics' },
             ].map(link => {
               const Icon = link.icon;
