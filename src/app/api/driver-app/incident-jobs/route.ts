@@ -17,6 +17,7 @@ import {
   addIncidentNote, dispatchAvailable, dispatchJson, listDriverDispatches, moveDispatch, syncIncidentStatus, vehicleLabel,
 } from '@/lib/incidents/dispatch-db';
 import { driverActionsFor } from '@/lib/incidents/driver-actions';
+import { listIncidentTypes } from '@/lib/incidents/types';
 
 export const runtime = 'nodejs';
 
@@ -45,11 +46,17 @@ export async function GET(req: NextRequest) {
         });
       }
       if (fresh.length) jobs = await listDriverDispatches(tx, tenantId, actor.driverId, vehicleIds);
+      // The tenant's names for its incident types (English and Arabic), so the card doesn't show codes.
+      const typeNames = jobs.length ? new Map((await listIncidentTypes(tx, tenantId)).types.map((t) => [t.code, t])) : new Map();
 
       return NextResponse.json({
         jobs: jobs.map((j) => ({
           ...dispatchJson(j),
           incident_no: j.incident_no, incident_type: j.incident_type, severity: j.severity,
+          incident_type_name: typeNames.get(j.incident_type ?? '')?.name ?? null,
+          incident_type_name_ar: typeNames.get(j.incident_type ?? '')?.nameAr ?? null,
+          latitude: j.latitude != null ? Number(j.latitude) : null,
+          longitude: j.longitude != null ? Number(j.longitude) : null,
           description: j.description, location: j.location,
           incident_date: j.incident_date ? new Date(j.incident_date).toISOString() : null,
           actions: driverActionsFor(j.status),
