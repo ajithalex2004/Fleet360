@@ -6,6 +6,7 @@ import { prisma } from '@/lib/prisma';
 
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 import { hasIncidentCoordinateColumns, parseIncidentCoordinates } from '@/lib/incidents/coordinates';
+import { findIncidentZone, incidentZoneColumnsExist } from '@/lib/incidents/zone';
 import {
   DispatchError, addIncidentNote, createDispatch, dispatchAvailable, listDispatches, syncIncidentStatus, vehicleLabel,
 } from '@/lib/incidents/dispatch-db';
@@ -75,6 +76,12 @@ export async function POST(req: NextRequest) {
         if (storePoint && point) {
           columns.push('latitude', 'longitude', 'location_accuracy_m', 'location_source');
           values.push(point.latitude, point.longitude, point.accuracyM, point.source);
+          // Inside / outside an Operational Zone, for the response KPI (IMS guide 6.6).
+          if (await incidentZoneColumnsExist(tx)) {
+            const zone = await findIncidentZone(tx, tenantId, { lat: point.latitude, lng: point.longitude });
+            columns.push('in_zone', 'zone_place_id');
+            values.push(zone.inZone, zone.placeId);
+          }
         }
         const placeholders = values.map((_, i) => `$${i + 1}`).join(', ');
 

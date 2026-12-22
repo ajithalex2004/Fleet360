@@ -487,6 +487,7 @@ export const MODULES: ModuleDef[] = [
       { label: 'Dashboard', href: '/incidents',           icon: LayoutDashboard },
       { label: 'Active',    href: '/incidents/active',    icon: AlertTriangle },
       { label: 'Reports',   href: '/incidents/reports',   icon: FileText },
+      { label: 'Incident Types', href: '/incidents/types', icon: ClipboardList },
     ],
   },
   {
