@@ -1,6 +1,7 @@
 'use client';
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { AlertCircle, Siren, Search, CheckCircle2, AlertTriangle } from 'lucide-react';
+import Link from 'next/link';
 import { KpiCard, StatGrid } from '@/components/ui/page-theme';
 import { Pager } from '../pager';
 
@@ -20,6 +21,22 @@ interface Incident {
   assigned_to?: string | null; escalation_level?: string | null;
   resolution_notes?: string | null;
   notes?: Note[];
+  // List rows carry the triage headline; the detail call carries the full assessment.
+  triage_ai_severity?: IncSeverity | null;
+  triage_severity_changed?: boolean | null;
+  triage_dispatch_priority?: string | null;
+  triage?: Triage | null;
+  pending_escalation?: { id: string; to_severity: string | null; requested_at: string | null } | null;
+}
+
+/** Assessment from the incident-triage agent (see src/lib/incidents/triage-view.ts). */
+interface Triage {
+  ai_severity: IncSeverity; reported_severity: string; severity_changed: boolean;
+  method: 'AI_ADVISORY' | 'RULES';
+  dispatch_priority: string | null; response_target_min: number | null;
+  nearest_unit_code: string | null; nearest_unit_eta_min: number | null;
+  recommendation: string | null; risk_factors: string[]; actions_suggested: string[];
+  assessed_at: string | null;
 }
 
 // ── Config ────────────────────────────────────────────────────────────────────
@@ -120,6 +137,137 @@ function ReportModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
             </button>
           </div>
         </form>
+      </div>
+    </div>
+  );
+}
+
+// ── AI Triage ─────────────────────────────────────────────────────────────────
+const SEVERITY_RANK: Record<string, number> = { LOW: 1, MEDIUM: 2, HIGH: 3, CRITICAL: 4 };
+const TRIAGE_STATUSES: IncStatus[] = ['OPEN', 'IN_PROGRESS'];
+
+function severityShift(reported: string | null | undefined, ai: string | null | undefined): 'up' | 'down' | null {
+  const r = SEVERITY_RANK[reported ?? ''] ?? 0;
+  const a = SEVERITY_RANK[ai ?? ''] ?? 0;
+  if (!r || !a || r === a) return null;
+  return a > r ? 'up' : 'down';
+}
+
+/** Small "AI: HIGH ↑" chip for the list when triage disagrees with the reported severity. */
+function TriageChip({ reported, ai }: { reported: string | null | undefined; ai: IncSeverity | null | undefined }) {
+  const shift = severityShift(reported, ai);
+  if (!ai || !shift) return null;
+  const cfg = SEVERITY_CFG[ai] ?? SEVERITY_CFG.MEDIUM;
+  return (
+    <span title={`AI triage rates this ${ai} (reported ${reported})`}
+      className={`ml-1.5 text-[10px] px-1.5 py-0.5 rounded-full border ${cfg.bg} ${cfg.color} ${cfg.border}`}>
+      AI: {cfg.label} {shift === 'up' ? '↑' : '↓'}
+    </span>
+  );
+}
+
+function TriagePanel({ triage, pending, status }: {
+  triage: Triage | null | undefined;
+  pending: Incident['pending_escalation'];
+  status: IncStatus;
+}) {
+  const heading = <p className="text-xs text-violet-300 uppercase tracking-wider font-semibold mb-2">🤖 AI Triage</p>;
+
+  if (!triage) {
+    return (
+      <div>
+        {heading}
+        <p className="text-xs text-[var(--text-faint)] bg-[var(--bg-surface)]/60 border border-[var(--border-subtle)] rounded-xl p-3">
+          {TRIAGE_STATUSES.includes(status)
+            ? 'Not assessed yet. The triage agent assesses open and in-progress incidents when it runs.'
+            : 'No assessment. The triage agent only assesses open and in-progress incidents.'}
+        </p>
+      </div>
+    );
+  }
+
+  const aiCfg = SEVERITY_CFG[triage.ai_severity] ?? SEVERITY_CFG.MEDIUM;
+  const shift = severityShift(triage.reported_severity, triage.ai_severity);
+  const pendingTo = pending?.to_severity ? (SEVERITY_CFG[pending.to_severity as IncSeverity]?.label ?? pending.to_severity) : null;
+
+  return (
+    <div>
+      {heading}
+      <div className="bg-violet-500/5 border border-violet-500/20 rounded-xl p-3.5 space-y-3 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className={`px-2 py-0.5 rounded-full border ${aiCfg.bg} ${aiCfg.color} ${aiCfg.border}`}>
+            {aiCfg.icon} AI severity: {aiCfg.label}
+          </span>
+          {shift && (
+            <span className={shift === 'up' ? 'text-red-300' : 'text-[var(--text-muted)]'}>
+              {shift === 'up' ? '↑ Higher' : '↓ Lower'} than reported ({triage.reported_severity})
+            </span>
+          )}
+          <span className="ml-auto text-[10px] text-[var(--text-faint)] border border-[var(--border-subtle)] rounded-full px-2 py-0.5">
+            {triage.method === 'AI_ADVISORY' ? 'AI advisory' : 'Rules-based'}
+          </span>
+        </div>
+
+        {pending && (
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-amber-200 flex items-center justify-between gap-2">
+            <span>⏳ Escalation{pendingTo ? ` to ${pendingTo}` : ''} proposed by the agent is awaiting approval.</span>
+            <Link href="/ai-platform" className="shrink-0 font-semibold text-amber-300 hover:text-amber-100">Review →</Link>
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-2">
+          <div className="rounded-lg bg-[var(--bg-surface)]/60 px-3 py-2">
+            <p className="text-[var(--text-faint)]">Dispatch priority</p>
+            <p className="text-[var(--text-main)] font-semibold mt-0.5">
+              {triage.dispatch_priority ?? '—'}
+              {triage.response_target_min != null && (
+                <span className="text-[var(--text-muted)] font-normal"> · respond ≤ {triage.response_target_min} min</span>
+              )}
+            </p>
+          </div>
+          <div className="rounded-lg bg-[var(--bg-surface)]/60 px-3 py-2">
+            <p className="text-[var(--text-faint)]">Nearest unit</p>
+            <p className="text-[var(--text-main)] font-semibold mt-0.5">
+              {triage.nearest_unit_code ?? 'None available'}
+              {triage.nearest_unit_code && triage.nearest_unit_eta_min != null && (
+                <span className="text-[var(--text-muted)] font-normal" title="Estimated by the agent from the unit's last position"> · ~{triage.nearest_unit_eta_min} min</span>
+              )}
+            </p>
+          </div>
+        </div>
+
+        {triage.recommendation && (
+          <div>
+            <p className="text-[var(--text-faint)] mb-1">Recommendation</p>
+            <p className="text-[var(--text-main)] leading-relaxed whitespace-pre-line">{triage.recommendation}</p>
+          </div>
+        )}
+
+        {triage.actions_suggested.length > 0 && (
+          <div>
+            <p className="text-[var(--text-faint)] mb-1">Suggested actions</p>
+            <ul className="list-disc pl-4 space-y-0.5 text-[var(--text-muted)]">
+              {triage.actions_suggested.map((a, i) => <li key={i}>{a}</li>)}
+            </ul>
+          </div>
+        )}
+
+        {triage.risk_factors.length > 0 && (
+          <div>
+            <p className="text-[var(--text-faint)] mb-1">Risk factors</p>
+            <div className="flex flex-wrap gap-1.5">
+              {triage.risk_factors.map((r, i) => (
+                <span key={i} className="px-2 py-0.5 rounded-full border border-[var(--border-subtle)] text-[var(--text-muted)]">{r}</span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {triage.assessed_at && (
+          <p className="text-[10px] text-[var(--text-faint)]">
+            Assessed {new Date(triage.assessed_at).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
+          </p>
+        )}
       </div>
     </div>
   );
@@ -265,6 +413,8 @@ function IncidentDrawer({ incident, onClose, onUpdated }: { incident: Incident; 
               </div>
             ) : null)}
           </div>
+
+          {!loadingD && <TriagePanel triage={detail?.triage} pending={detail?.pending_escalation} status={inc.status} />}
 
           {/* Workflow Actions */}
           {inc.status !== 'CLOSED' && (
@@ -599,6 +749,7 @@ export default function ActiveIncidentsPage() {
                         <span className={`text-xs px-2 py-0.5 rounded-full border ${svCfg.bg} ${svCfg.color} ${svCfg.border}`}>
                           {svCfg.icon} {svCfg.label}
                         </span>
+                        <TriageChip reported={inc.severity} ai={inc.triage_ai_severity} />
                       </td>
                       <td className="px-3 py-3">
                         <span className={`text-xs px-2 py-0.5 rounded-full border ${stCfg.bg} ${stCfg.color} ${stCfg.border}`}>

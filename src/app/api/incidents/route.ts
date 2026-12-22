@@ -89,6 +89,8 @@ type ListRow = {
   id: string; incident_no: string | null; incident_type: string;
   severity: string | null; status: string | null; description: string | null;
   incident_date: Date | null; location: string | null; created_at: Date | null;
+  triage_ai_severity: string | null; triage_severity_changed: boolean | null;
+  triage_dispatch_priority: string | null;
 };
 
 function positiveInt(raw: string | null, fallback: number): number {
@@ -105,27 +107,29 @@ async function listIncidents(req: NextRequest, tenantId: string) {
   const pageSize = Math.min(positiveInt(sp.get('pageSize'), DEFAULT_PAGE_SIZE), MAX_PAGE_SIZE);
   const page     = positiveInt(sp.get('page'), 1);
 
-  const where: string[] = ['tenant_id::text = $1'];
+  // Columns are qualified: the page query joins incident_triage_assessments,
+  // which also has tenant_id and incident_type.
+  const where: string[] = ['i.tenant_id::text = $1'];
   const values: unknown[] = [tenantId];
   const add = (clause: (p: string) => string, value: unknown) => {
     values.push(value);
     where.push(clause(`$${values.length}`));
   };
 
-  if (status === 'ACTIVE') add(p => `status = ANY(${p}::text[])`, ACTIVE_STATUSES);
-  else if (status !== 'ALL') add(p => `status = ${p}`, status);
-  if (severity !== 'ALL') add(p => `severity = ${p}`, severity);
-  if (type !== 'ALL') add(p => `incident_type = ${p}`, type);
+  if (status === 'ACTIVE') add(p => `i.status = ANY(${p}::text[])`, ACTIVE_STATUSES);
+  else if (status !== 'ALL') add(p => `i.status = ${p}`, status);
+  if (severity !== 'ALL') add(p => `i.severity = ${p}`, severity);
+  if (type !== 'ALL') add(p => `i.incident_type = ${p}`, type);
   if (q) {
     const pattern = `%${q.replace(/[\\%_]/g, ch => `\\${ch}`)}%`;
-    add(p => `(incident_no ILIKE ${p} OR description ILIKE ${p} OR location ILIKE ${p})`, pattern);
+    add(p => `(i.incident_no ILIKE ${p} OR i.description ILIKE ${p} OR i.location ILIKE ${p})`, pattern);
   }
   const whereSql = where.join(' AND ');
 
   return withTenantRls(prisma, tenantId, async (tx) => {
     const [totalRows, countRows, typeRows] = await Promise.all([
       tx.$queryRawUnsafe<Array<{ count: bigint }>>(
-        `SELECT COUNT(*) AS count FROM operations.incidents WHERE ${whereSql}`,
+        `SELECT COUNT(*) AS count FROM operations.incidents i WHERE ${whereSql}`,
         ...values,
       ),
       tx.$queryRawUnsafe<Array<{ active: bigint; escalated: bigint; investigating: bigint; resolved: bigint; critical: bigint }>>(
@@ -150,11 +154,15 @@ async function listIncidents(req: NextRequest, tenantId: string) {
     const safePage = Math.min(page, pageCount);
 
     const rows = await tx.$queryRawUnsafe<ListRow[]>(
-      `SELECT id, incident_no, incident_type, severity, status, description,
-              incident_date, location, created_at
-         FROM operations.incidents
+      `SELECT i.id, i.incident_no, i.incident_type, i.severity, i.status, i.description,
+              i.incident_date, i.location, i.created_at,
+              t.ai_severity       AS triage_ai_severity,
+              t.severity_changed  AS triage_severity_changed,
+              t.dispatch_priority AS triage_dispatch_priority
+         FROM operations.incidents i
+         LEFT JOIN incident_triage_assessments t ON t.incident_id = i.id::text
         WHERE ${whereSql}
-        ORDER BY incident_date DESC NULLS LAST, created_at DESC NULLS LAST, id
+        ORDER BY i.incident_date DESC NULLS LAST, i.created_at DESC NULLS LAST, i.id
         LIMIT ${pageSize} OFFSET ${(safePage - 1) * pageSize}`,
       ...values,
     );

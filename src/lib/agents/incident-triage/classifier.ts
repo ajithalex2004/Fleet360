@@ -100,7 +100,7 @@ function getResponseTypes(type: string, severity: AiSeverity): ResponseType[] {
 }
 
 // ── Response Time Targets ──────────────────────────────────────────────────────
-const RESPONSE_TIME_TARGETS: Record<DispatchPriority, number> = {
+export const RESPONSE_TIME_TARGETS: Record<DispatchPriority, number> = {
   P1:       8,   // 8 min — life-threatening
   P2:       15,  // 15 min — serious
   P3:       30,  // 30 min — non-urgent

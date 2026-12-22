@@ -49,7 +49,7 @@ import { NextRequest } from 'next/server';
 import { GET } from '@/app/api/incidents/route';
 
 const call = (qs: string) => GET(new NextRequest(`http://x/api/incidents?${qs}`));
-const listQuery = () => state.queries.find(q => /ORDER BY incident_date DESC NULLS LAST/.test(q.sql))!;
+const listQuery = () => state.queries.find(q => /ORDER BY i\.incident_date DESC NULLS LAST/.test(q.sql))!;
 
 beforeEach(() => { state.queries = []; state.total = 0; });
 
@@ -60,11 +60,12 @@ describe('GET /api/incidents?view=list', () => {
     const body = await res.json();
 
     const list = listQuery();
-    expect(list.sql).toContain('tenant_id::text = $1');
+    expect(list.sql).toContain('i.tenant_id::text = $1');
     expect(list.sql).toContain('status = ANY($2::text[])');
     expect(list.sql).toContain('severity = $3');
     expect(list.sql).toContain('incident_type = $4');
-    expect(list.sql).toMatch(/incident_no ILIKE \$5 OR description ILIKE \$5 OR location ILIKE \$5/);
+    expect(list.sql).toMatch(/i\.incident_no ILIKE \$5 OR i\.description ILIKE \$5 OR i\.location ILIKE \$5/);
+    expect(list.sql).toContain('LEFT JOIN incident_triage_assessments t ON t.incident_id = i.id::text');
     expect(list.sql).toContain('LIMIT 25 OFFSET 25');
     expect(list.args).toEqual([
       'tenant-a',
