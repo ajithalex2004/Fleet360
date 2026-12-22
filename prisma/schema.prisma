@@ -2703,6 +2703,9 @@ model BusGpsPing {
   accuracyM  Float?    @map("accuracy_m")
   occurredAt DateTime  @map("occurred_at") @db.Timestamptz(6)
   source     String? // 'DRIVER_APP' | 'TRACKER' | 'GATEWAY'
+  // Also ignition BOOLEAN and event_code TEXT (migration 20261226090000_vehicle_monitor),
+  // written and read with raw SQL. Not modelled yet: Prisma returns every model column on
+  // create, so modelling them before that migration has run everywhere breaks GPS ingest.
 
   @@index([scheduleId, occurredAt], map: "idx_bus_gps_pings_schedule_occurred")
   @@index([vehicleId, occurredAt], map: "idx_bus_gps_pings_vehicle_occurred")

@@ -18,6 +18,23 @@ import { checkAndTriggerPmOdometerAlerts } from '@/lib/telematics/pm-odometer-sy
 import { evaluateTelemetryTripTransitions } from '@/lib/bus-ops/telemetry-trip-transitions';
 import { bestEffortInTx } from '@/lib/db/best-effort';
 import { TRIP_IN_FLIGHT_STATUSES } from '@/lib/trip-status';
+import { hasColumns } from '@/lib/incidents/coordinates';
+
+const PING_MONITOR_COLUMNS = { schema: 'fleet', table: 'bus_gps_pings', columns: ['ignition', 'event_code'] } as const;
+
+/** Device flags arrive as booleans, 0/1 or strings; "0", "false" and "off" are off. */
+function flag(v: unknown): boolean {
+  if (typeof v === 'string') return !['', '0', 'false', 'off', 'no'].includes(v.trim().toLowerCase());
+  return Boolean(v);
+}
+
+/** The driving event a ping carries, for fleet.bus_gps_pings.event_code. */
+export function pingEventCode(p: Pick<NormalizedTelemetryPing, 'harshBraking' | 'harshAcceleration' | 'harshCornering'>): string | null {
+  if (p.harshBraking) return 'HARSH_BRAKING';
+  if (p.harshAcceleration) return 'HARSH_ACCELERATION';
+  if (p.harshCornering) return 'HARSH_CORNERING';
+  return null;
+}
 
 const PING_SAVEPOINT = 'telematics_ping';
 
@@ -96,6 +113,7 @@ export interface NormalizedTelemetryPing {
   sosPanic?: boolean;
   harshBraking?: boolean;
   harshAcceleration?: boolean;
+  harshCornering?: boolean;
   rawPayload?: Record<string, unknown>;
 }
 
@@ -205,11 +223,11 @@ export function normalizeTelemetryPacket(raw: Record<string, unknown>): Normaliz
   // 5. Vehicle State & CAN-bus
   const io = (raw.io || raw.attributes || raw.params || {}) as Record<string, unknown>;
   const ignition = (
-    raw.ignition !== undefined ? Boolean(raw.ignition) :
-    raw['engine.ignition.status'] !== undefined ? Boolean(raw['engine.ignition.status']) :
-    io.ignition !== undefined ? Boolean(io.ignition) :
-    io.acc !== undefined ? Boolean(io.acc) :
-    raw.acc !== undefined ? Boolean(raw.acc) :
+    raw.ignition !== undefined ? flag(raw.ignition) :
+    raw['engine.ignition.status'] !== undefined ? flag(raw['engine.ignition.status']) :
+    io.ignition !== undefined ? flag(io.ignition) :
+    io.acc !== undefined ? flag(io.acc) :
+    raw.acc !== undefined ? flag(raw.acc) :
     undefined
   );
 
@@ -324,6 +342,13 @@ export function normalizeTelemetryPacket(raw: Record<string, unknown>): Normaliz
     io.harsh_acceleration
   );
 
+  const harshCornering = Boolean(
+    raw.harshCornering ||
+    raw.harsh_cornering ||
+    raw.event === 'harsh_cornering' ||
+    io.harsh_cornering
+  );
+
   return {
     imei,
     occurredAt,
@@ -343,6 +368,7 @@ export function normalizeTelemetryPacket(raw: Record<string, unknown>): Normaliz
     sosPanic,
     harshBraking,
     harshAcceleration,
+    harshCornering,
     rawPayload: raw,
   };
 }
@@ -438,7 +464,7 @@ export async function processTelemetryBatch(
       try {
 
         // 2. Insert into BusGpsPing
-        await tx.busGpsPing.create({
+        const created = await tx.busGpsPing.create({
           data: {
             tenantId,
             vehicleId: vehicle.id,
@@ -450,7 +476,19 @@ export async function processTelemetryBatch(
             occurredAt: ping.occurredAt,
             source: 'GATEWAY',
           },
+          select: { id: true },
         });
+
+        // Ignition and the device's driving event, for the Incidents Vehicle
+        // Monitor (migration 20261226090000_vehicle_monitor; raw because the
+        // columns are not in the Prisma model until it has run everywhere).
+        const eventCode = pingEventCode(ping);
+        if ((ping.ignition !== undefined || eventCode) && (await hasColumns(tx, PING_MONITOR_COLUMNS))) {
+          await tx.$executeRawUnsafe(
+            `UPDATE fleet.bus_gps_pings SET ignition = $1, event_code = $2 WHERE id = $3`,
+            ping.ignition ?? null, eventCode, created.id,
+          );
+        }
 
         // 3. Update Vehicle current state
         const updateData: Prisma.VehicleUpdateInput = {
