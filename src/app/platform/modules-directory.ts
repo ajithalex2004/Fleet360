@@ -27,6 +27,7 @@ export type PlatformIconKey =
   | 'hub'
   | 'storefront'
   | 'emergency'
+  | 'ambulance'
   | 'build_circle'
   | 'book_online'
   | 'smartphone'
@@ -323,10 +324,27 @@ export const PLATFORM_DIRECTORY: ReadonlyArray<PlatformModuleEntry> = [
     icon: 'emergency',
     href: '/incidents',
     summary:
-      'Emergency response coordination, ambulance dispatch, on-scene collision intake, and police report documentation.',
-    tags: ['Emergency 999', 'Ambulance Unit', 'Police Reports'],
+      'Incident reporting with GPS / map location, AI triage, investigation, escalation, roadside recovery and police report documentation.',
+    tags: ['Emergency 999', 'AI Triage', 'Police Reports'],
     metrics: [{ label: 'Response Desk', value: '24/7 Active' }],
     actions: [{ label: 'Open Incident Desk', href: '/incidents' }],
+  },
+  {
+    id: 'ambulance-mgmt',
+    filterKey: 'core',
+    categoryLabel: 'Core Fleet Operations',
+    name: 'Ambulance Management',
+    status: 'LIVE',
+    icon: 'ambulance',
+    href: '/ambulance',
+    summary:
+      'Emergency call intake, ER dispatch board with P1/P2/P3 response targets, patient handover and ambulance fleet readiness.',
+    tags: ['Ambulance Unit', 'ER Dispatch', 'MOHAP / DHA'],
+    metrics: [{ label: 'Dispatch Desk', value: '24/7 Active' }],
+    actions: [
+      { label: 'Open Emergency Calls', href: '/ambulance' },
+      { label: 'ER Dispatch Board', href: '/ambulance/dispatch' },
+    ],
   },
   {
     id: 'service-tickets',

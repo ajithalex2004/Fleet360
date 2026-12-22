@@ -504,14 +504,20 @@ const NOTIF_GROUPS: { label: string; icon: string; events: { key: string; label:
     ],
   },
   {
-    label: 'Incident & Emergency Response System', icon: '🚑',
+    label: 'Incident & Emergency Response System', icon: '🚨',
     events: [
       { key: 'incident.reported',     label: 'Incident Reported',   default: { email: true,  sms: true,  push: true,  whatsapp: true  } },
+      { key: 'incident.closed',       label: 'Incident Closed',     default: { email: true,  sms: false, push: true,  whatsapp: false } },
+    ],
+  },
+  {
+    // Event keys keep their incident.* names so saved preferences still apply.
+    label: 'Ambulance Management', icon: '🚑',
+    events: [
       { key: 'incident.dispatched',   label: 'Ambulance Dispatched',default: { email: false, sms: true,  push: true,  whatsapp: true  } },
       { key: 'incident.enroute',      label: 'En Route to Scene',   default: { email: false, sms: true,  push: true,  whatsapp: false } },
       { key: 'incident.patient_pickup',label: 'Patient Picked Up',  default: { email: false, sms: true,  push: true,  whatsapp: false } },
       { key: 'incident.hospital',     label: 'Hospital Arrived',    default: { email: false, sms: true,  push: true,  whatsapp: false } },
-      { key: 'incident.closed',       label: 'Incident Closed',     default: { email: true,  sms: false, push: true,  whatsapp: false } },
     ],
   },
   {

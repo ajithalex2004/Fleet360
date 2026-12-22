@@ -1,5 +1,5 @@
 {
- "policyVersion": "2026-12-14.4",
+ "policyVersion": "2026-12-22.1",
  "probes": [
   {
    "id": "GET /api/agents",

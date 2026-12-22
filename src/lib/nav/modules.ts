@@ -23,6 +23,7 @@ import {
   Truck,
   Inbox,
   Siren,
+  Ambulance,
   CarFront,
   UserCog,
   Building2,
@@ -451,7 +452,7 @@ export const MODULES: ModuleDef[] = [
       { label: 'Command',                href: '/dispatch/command',     icon: Radio },
       { label: 'Jobs',                   href: '/dispatch/jobs',        icon: ClipboardList },
       { label: 'Bus & Limo Marketplace', href: '/dispatch/marketplace', icon: Gavel },
-      { label: 'Ambulance',              href: '/dispatch/ambulance',   icon: Send },
+      { label: 'ER Dispatch Board',      href: '/ambulance/dispatch',   icon: Ambulance },
       { label: 'School bus',             href: '/dispatch/school-bus',  icon: School },
       { label: 'Merge',                  href: '/dispatch/merge',       icon: Network },
       { label: 'Analytics',              href: '/dispatch/analytics',   icon: BarChart3 },
@@ -485,8 +486,18 @@ export const MODULES: ModuleDef[] = [
     subPages: [
       { label: 'Dashboard', href: '/incidents',           icon: LayoutDashboard },
       { label: 'Active',    href: '/incidents/active',    icon: AlertTriangle },
-      { label: 'Emergency Response', href: '/incidents/ambulance', icon: Send },
       { label: 'Reports',   href: '/incidents/reports',   icon: FileText },
+    ],
+  },
+  {
+    id: 'ambulance-mgmt',
+    category: 'operations',
+    label: 'Ambulance',
+    href: '/ambulance',
+    icon: Ambulance,
+    subPages: [
+      { label: 'Emergency Calls',   href: '/ambulance',          icon: Send },
+      { label: 'ER Dispatch Board', href: '/ambulance/dispatch', icon: Siren },
     ],
   },
   {

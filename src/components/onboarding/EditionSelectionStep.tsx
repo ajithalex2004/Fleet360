@@ -55,6 +55,7 @@ const CUSTOMIZABLE_MODULE_KEYS: readonly ModuleKey[] = [
   'bus-ops',
   'school-bus',
   'incidents',
+  'ambulance-mgmt',
   'finance',
   'reports',
 ];

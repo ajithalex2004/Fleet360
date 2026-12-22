@@ -22,11 +22,11 @@
  *
  * Modules intentionally NOT in this group:
  *   - Category B (custom chrome that would need a refactor to opt in):
- *       incidents   — has a special-case bypass for /incidents/ambulance/
- *                      dispatch that needs to render outside AppShell.
- *                      The (app) parent always wraps, so this special
- *                      case can't be expressed as a child layout. Needs
- *                      a separate route group or intercepting route.
+ *       incidents   — custom shell (src/app/incidents); not migrated.
+ *       ambulance   — has a special-case bypass for /ambulance/dispatch
+ *                      (ER Dispatch Board) that needs to render outside
+ *                      AppShell. The (app) parent always wraps, so this
+ *                      special case can't be expressed as a child layout.
  *       leasing     — has a hardcoded NAV_GROUPS sidebar and a /leasing/
  *                      field PWA bypass. Migrating means either dropping
  *                      the custom sidebar (UX change) or reworking the

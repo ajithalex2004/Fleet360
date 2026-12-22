@@ -97,8 +97,12 @@ export const MODULE_FEATURES: readonly ModuleFeatureDef[] = [
   f('logistics', 'logistics.carrier-marketplace', 'Carrier Marketplace', 'RFQs and bids from external carriers', false),
 
   // ── Incident & Emergency Response System ──
-  f('incidents', 'incidents.ambulance-dispatch', 'Emergency Response', 'Emergency ambulance call handling and dispatch', true),
   f('incidents', 'incidents.breakdown-reports', 'Breakdown Reports', 'Driver-reported breakdowns and roadside incidents', true),
+
+  // ── Ambulance Management ──
+  // Key kept from when this lived under 'incidents', so tenants' stored
+  // overrides (tenant_feature_overrides.feature_key) still apply.
+  f('ambulance-mgmt', 'incidents.ambulance-dispatch', 'Emergency Calls', 'Emergency ambulance call handling and dispatch', true),
 
   // ── Fleet ──
   f('fleet', 'fleet.fuel-management', 'Fuel Management', 'Fuel cards, fuel logs and consumption analytics', true),

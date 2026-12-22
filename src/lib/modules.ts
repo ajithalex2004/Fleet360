@@ -41,6 +41,7 @@ export type ModuleKey =
   | 'logistics'
   | 'drayage'
   | 'incidents'
+  | 'ambulance-mgmt'
   | 'fleet'
   | 'driver-mgmt'
   | 'customer-mgmt'
@@ -268,17 +269,38 @@ export const MODULES: readonly ModuleDef[] = [
     key: 'incidents',
     name: 'Incident & Emergency Response System',
     shortName: 'Incidents',
-    description: 'Real-time incident reporting, ambulance dispatch, emergency response coordination and compliance tracking',
+    description: 'Real-time incident reporting, AI triage, investigation, escalation and emergency response coordination',
     href: '/incidents',
     iconName: 'Siren',
     gradient: 'from-red-600 to-rose-600',
     glow: 'shadow-red-500/20',
     border: 'border-red-500/30',
-    tags: ['Emergency', 'Ambulance', 'Compliance', 'Safety'],
+    tags: ['Emergency', 'Incidents', 'Compliance', 'Safety'],
+    subscription: 'toggleable',
+    status: 'live',
+    apiPathPrefixes: ['/api/incidents'],
+  },
+  {
+    // Split out of 'incidents' (it was the separate 'ambulance' module until
+    // June 2026). Tenants and roles that had 'incidents' keep ambulance
+    // access: migration 20261222100000_ambulance_mgmt_module copies their
+    // entitlements and permissions, and until it has run tenantModulesFor()
+    // and the permission fallback below grant it (see
+    // AMBULANCE_MGMT_TRANSITION in src/lib/ambulance-split.ts).
+    key: 'ambulance-mgmt',
+    name: 'Ambulance Management',
+    shortName: 'Ambulance',
+    description: 'Emergency ambulance calls, ER dispatch board, patient handover and ambulance fleet readiness',
+    href: '/ambulance',
+    iconName: 'Ambulance',
+    gradient: 'from-rose-600 to-red-700',
+    glow: 'shadow-rose-500/20',
+    border: 'border-rose-500/30',
+    tags: ['Ambulance', 'Emergency', 'Dispatch', 'Patient Care'],
     subscription: 'toggleable',
     accountPrefixes: ['AMBULANCE'],
     status: 'live',
-    apiPathPrefixes: ['/api/ambulance', '/api/incidents'],
+    apiPathPrefixes: ['/api/ambulance'],
   },
   {
     key: 'fleet',
@@ -505,7 +527,7 @@ export const LEGACY_MODULE_ALIASES: Readonly<Record<string, ModuleKey>> = {
   bus_ops: 'bus-ops',
   drivers: 'driver-mgmt',
   staff: 'bus-ops',
-  ambulance: 'incidents',
+  ambulance: 'ambulance-mgmt',
   school_bus: 'school-bus',
   'port-drayage': 'drayage',
   'port_drayage': 'drayage',
@@ -598,7 +620,7 @@ export const PREFIX_TO_MODULE: Readonly<Record<string, ModuleKey>> = (() => {
         LOGISTICS:       'logistics',
         LEASING:         'leasing',
         STAFF_TRANSPORT: 'bus-ops',
-        AMBULANCE:       'incidents',
+        AMBULANCE:       'ambulance-mgmt',
       };
       const moduleKey = moduleByGroup[grp];
       for (const prefix of ACCOUNT_CODE_PREFIXES[grp]) {

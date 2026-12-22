@@ -214,8 +214,9 @@ describe('moduleFromPath()', () => {
   });
 
   describe('incidents module paths', () => {
-    it('maps /api/ambulance to incidents', () => {
-      expect(moduleFromPath('/api/ambulance')).toBe('incidents');
+    it('maps /api/ambulance to ambulance-mgmt (split out of incidents)', () => {
+      expect(moduleFromPath('/api/ambulance')).toBe('ambulance-mgmt');
+      expect(moduleFromPath('/api/ambulance/dispatch/jobs')).toBe('ambulance-mgmt');
     });
 
     it('maps /api/incidents to incidents', () => {

@@ -9,8 +9,8 @@
     "*:*:*"
    ],
    "claim": {
-    "v": "6da8dd3a",
-    "b": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "v": "9ec8b247",
+    "b": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
     "w": 1
    }
   },
@@ -337,11 +337,17 @@
     "rental:create:preauth",
     "rental:edit:preauth",
     "rental:delete:preauth",
-    "rental:approve:preauth"
+    "rental:approve:preauth",
+    "ambulance-mgmt:view:*",
+    "ambulance-mgmt:create:*",
+    "ambulance-mgmt:edit:*",
+    "ambulance-mgmt:delete:*",
+    "ambulance-mgmt:approve:*",
+    "ambulance-mgmt:export:*"
    ],
    "claim": {
-    "v": "6da8dd3a",
-    "b": "________________________A8D__________________________w8"
+    "v": "9ec8b247",
+    "b": "________________________A8D___________________________8D"
    }
   },
   {
@@ -660,11 +666,17 @@
     "rental:create:preauth",
     "rental:edit:preauth",
     "rental:delete:preauth",
-    "rental:approve:preauth"
+    "rental:approve:preauth",
+    "ambulance-mgmt:view:*",
+    "ambulance-mgmt:create:*",
+    "ambulance-mgmt:edit:*",
+    "ambulance-mgmt:delete:*",
+    "ambulance-mgmt:approve:*",
+    "ambulance-mgmt:export:*"
    ],
    "claim": {
-    "v": "6da8dd3a",
-    "b": "________________________A8D__________________________w8"
+    "v": "9ec8b247",
+    "b": "________________________A8D___________________________8D"
    }
   },
   {
@@ -703,8 +715,8 @@
     "reports:create:*"
    ],
    "claim": {
-    "v": "6da8dd3a",
-    "b": "AAAAAAAAAAAAAAAAAADg_4M_AwAAAAAAAD8AgAAAAAAAAAAAAAAAAAA"
+    "v": "9ec8b247",
+    "b": "AAAAAAAAAAAAAAAAAADg_4M_AwAAAAAAAD8AgAAAAAAAAAAAAAAAAAAA"
    }
   },
   {
@@ -746,8 +758,8 @@
     "fleet:view:*"
    ],
    "claim": {
-    "v": "6da8dd3a",
-    "b": "AAAAAM4BAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAADbrJmZbQM"
+    "v": "9ec8b247",
+    "b": "AAAAAM4BAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAADbrJmZbQMA"
    }
   },
   {
@@ -806,11 +818,12 @@
     "mobile-apps:view:*",
     "ai-platform:view:*",
     "vendors:view:*",
-    "drayage:view:*"
+    "drayage:view:*",
+    "ambulance-mgmt:view:*"
    ],
    "claim": {
-    "v": "6da8dd3a",
-    "b": "AQAAAAIAAAAA-P__DwAgCKQQRUQQBEEQBEEQAEEQBAEAAAAAAAAAAAA"
+    "v": "9ec8b247",
+    "b": "AQAAAAIAAAAA-P__DwAgCKQQRUQQBEEQBEEQAEEQBAEAAAAAAAAAABAA"
    }
   },
   {
@@ -823,8 +836,8 @@
     "custom:thing:x"
    ],
    "claim": {
-    "v": "6da8dd3a",
-    "b": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "v": "9ec8b247",
+    "b": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
     "x": [
      "custom:thing:x",
      "fleet:view:vehicles",
@@ -842,8 +855,8 @@
     "maintenance:view:*"
    ],
    "claim": {
-    "v": "6da8dd3a",
-    "b": "AAAAAAAAAAAAAAAAAACACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "v": "9ec8b247",
+    "b": "AAAAAAAAAAAAAAAAAACACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
     "x": [
      "logistics:create:shipments"
     ]
@@ -855,8 +868,8 @@
    "plan": "PRO",
    "permissions": [],
    "claim": {
-    "v": "6da8dd3a",
-    "b": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    "v": "9ec8b247",
+    "b": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
    }
   },
   {
@@ -881,8 +894,8 @@
     "*:*:*"
    ],
    "claim": {
-    "v": "6da8dd3a",
-    "b": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "v": "9ec8b247",
+    "b": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
     "w": 1
    }
   }
@@ -7467,7 +7480,7 @@
    true,
    "granted",
    "dispatch/ambulance-calls",
-   "incidents:view:*"
+   "ambulance-mgmt:view:*"
   ],
   [
    59,
@@ -7475,7 +7488,7 @@
    true,
    "granted",
    "dispatch/ambulance-calls",
-   "incidents:view:*"
+   "ambulance-mgmt:view:*"
   ],
   [
    59,
@@ -7483,7 +7496,7 @@
    true,
    "granted",
    "dispatch/ambulance-calls",
-   "incidents:view:*"
+   "ambulance-mgmt:view:*"
   ],
   [
    59,
@@ -7491,7 +7504,7 @@
    true,
    "granted",
    "dispatch/ambulance-calls",
-   "incidents:view:*"
+   "ambulance-mgmt:view:*"
   ],
   [
    59,
@@ -7499,7 +7512,7 @@
    false,
    "missing-permission",
    "dispatch/ambulance-calls",
-   "incidents:view:*"
+   "ambulance-mgmt:view:*"
   ],
   [
    59,
@@ -7507,7 +7520,7 @@
    false,
    "missing-permission",
    "dispatch/ambulance-calls",
-   "incidents:view:*"
+   "ambulance-mgmt:view:*"
   ],
   [
    59,
@@ -7515,7 +7528,7 @@
    true,
    "granted",
    "dispatch/ambulance-calls",
-   "incidents:view:*"
+   "ambulance-mgmt:view:*"
   ],
   [
    59,
@@ -7523,7 +7536,7 @@
    false,
    "missing-permission",
    "dispatch/ambulance-calls",
-   "incidents:view:*"
+   "ambulance-mgmt:view:*"
   ],
   [
    59,
@@ -7531,7 +7544,7 @@
    false,
    "missing-permission",
    "dispatch/ambulance-calls",
-   "incidents:view:*"
+   "ambulance-mgmt:view:*"
   ],
   [
    59,
@@ -7539,7 +7552,7 @@
    false,
    "missing-permission",
    "dispatch/ambulance-calls",
-   "incidents:view:*"
+   "ambulance-mgmt:view:*"
   ],
   [
    59,
@@ -7547,7 +7560,7 @@
    false,
    "no-permission-claim",
    "dispatch/ambulance-calls",
-   "incidents:view:*"
+   "ambulance-mgmt:view:*"
   ],
   [
    59,
@@ -7555,7 +7568,7 @@
    false,
    "no-permission-claim",
    "dispatch/ambulance-calls",
-   "incidents:view:*"
+   "ambulance-mgmt:view:*"
   ],
   [
    59,
@@ -7571,7 +7584,7 @@
    true,
    "granted",
    "dispatch/ambulance-calls",
-   "incidents:create:*"
+   "ambulance-mgmt:create:*"
   ],
   [
    60,
@@ -7579,7 +7592,7 @@
    true,
    "granted",
    "dispatch/ambulance-calls",
-   "incidents:create:*"
+   "ambulance-mgmt:create:*"
   ],
   [
    60,
@@ -7587,7 +7600,7 @@
    true,
    "granted",
    "dispatch/ambulance-calls",
-   "incidents:create:*"
+   "ambulance-mgmt:create:*"
   ],
   [
    60,
@@ -7595,7 +7608,7 @@
    false,
    "trial-read-only",
    "dispatch/ambulance-calls",
-   "incidents:create:*"
+   "ambulance-mgmt:create:*"
   ],
   [
    60,
@@ -7603,7 +7616,7 @@
    false,
    "missing-permission",
    "dispatch/ambulance-calls",
-   "incidents:create:*"
+   "ambulance-mgmt:create:*"
   ],
   [
    60,
@@ -7611,7 +7624,7 @@
    false,
    "missing-permission",
    "dispatch/ambulance-calls",
-   "incidents:create:*"
+   "ambulance-mgmt:create:*"
   ],
   [
    60,
@@ -7619,7 +7632,7 @@
    false,
    "missing-permission",
    "dispatch/ambulance-calls",
-   "incidents:create:*"
+   "ambulance-mgmt:create:*"
   ],
   [
    60,
@@ -7627,7 +7640,7 @@
    false,
    "missing-permission",
    "dispatch/ambulance-calls",
-   "incidents:create:*"
+   "ambulance-mgmt:create:*"
   ],
   [
    60,
@@ -7635,7 +7648,7 @@
    false,
    "missing-permission",
    "dispatch/ambulance-calls",
-   "incidents:create:*"
+   "ambulance-mgmt:create:*"
   ],
   [
    60,
@@ -7643,7 +7656,7 @@
    false,
    "missing-permission",
    "dispatch/ambulance-calls",
-   "incidents:create:*"
+   "ambulance-mgmt:create:*"
   ],
   [
    60,
@@ -7651,7 +7664,7 @@
    false,
    "no-permission-claim",
    "dispatch/ambulance-calls",
-   "incidents:create:*"
+   "ambulance-mgmt:create:*"
   ],
   [
    60,
@@ -7659,7 +7672,7 @@
    false,
    "no-permission-claim",
    "dispatch/ambulance-calls",
-   "incidents:create:*"
+   "ambulance-mgmt:create:*"
   ],
   [
    60,
@@ -7675,7 +7688,7 @@
    true,
    "granted",
    "dispatch/ambulance-calls",
-   "incidents:edit:*"
+   "ambulance-mgmt:edit:*"
   ],
   [
    61,
@@ -7683,7 +7696,7 @@
    true,
    "granted",
    "dispatch/ambulance-calls",
-   "incidents:edit:*"
+   "ambulance-mgmt:edit:*"
   ],
   [
    61,
@@ -7691,7 +7704,7 @@
    true,
    "granted",
    "dispatch/ambulance-calls",
-   "incidents:edit:*"
+   "ambulance-mgmt:edit:*"
   ],
   [
    61,
@@ -7699,7 +7712,7 @@
    false,
    "trial-read-only",
    "dispatch/ambulance-calls",
-   "incidents:edit:*"
+   "ambulance-mgmt:edit:*"
   ],
   [
    61,
@@ -7707,7 +7720,7 @@
    false,
    "missing-permission",
    "dispatch/ambulance-calls",
-   "incidents:edit:*"
+   "ambulance-mgmt:edit:*"
   ],
   [
    61,
@@ -7715,7 +7728,7 @@
    false,
    "missing-permission",
    "dispatch/ambulance-calls",
-   "incidents:edit:*"
+   "ambulance-mgmt:edit:*"
   ],
   [
    61,
@@ -7723,7 +7736,7 @@
    false,
    "missing-permission",
    "dispatch/ambulance-calls",
-   "incidents:edit:*"
+   "ambulance-mgmt:edit:*"
   ],
   [
    61,
@@ -7731,7 +7744,7 @@
    false,
    "missing-permission",
    "dispatch/ambulance-calls",
-   "incidents:edit:*"
+   "ambulance-mgmt:edit:*"
   ],
   [
    61,
@@ -7739,7 +7752,7 @@
    false,
    "missing-permission",
    "dispatch/ambulance-calls",
-   "incidents:edit:*"
+   "ambulance-mgmt:edit:*"
   ],
   [
    61,
@@ -7747,7 +7760,7 @@
    false,
    "missing-permission",
    "dispatch/ambulance-calls",
-   "incidents:edit:*"
+   "ambulance-mgmt:edit:*"
   ],
   [
    61,
@@ -7755,7 +7768,7 @@
    false,
    "no-permission-claim",
    "dispatch/ambulance-calls",
-   "incidents:edit:*"
+   "ambulance-mgmt:edit:*"
   ],
   [
    61,
@@ -7763,7 +7776,7 @@
    false,
    "no-permission-claim",
    "dispatch/ambulance-calls",
-   "incidents:edit:*"
+   "ambulance-mgmt:edit:*"
   ],
   [
    61,

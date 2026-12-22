@@ -4,7 +4,7 @@
  * from the reporter's device GPS ("Use current location") or a pin on Google
  * Maps ("Pick on map"). The point is optional; typing a place is still enough.
  * Used by the Report Incident form, the bus-ops driver incident form and the
- * Emergency Response new-call form.
+ * Emergency Calls new-call form.
  */
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';

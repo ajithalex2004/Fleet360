@@ -11,6 +11,7 @@
  */
 import { ALL_PERMISSIONS } from '@/lib/permissions';
 import { LEGACY_MODULE_ALIASES } from '@/lib/modules';
+import { PERMISSION_FALLBACK_MODULES } from '@/lib/ambulance-split';
 import { TRIAL_FREE_MODULES } from '@/lib/access-control';
 import { ADMIN_ROUTE_POLICY, SUPER_ADMIN, TENANT_ADMIN } from '@/lib/admin-access';
 import { CATALOGUE_VERSION } from '@/lib/authz/permission-claim';
@@ -36,6 +37,10 @@ export function goPolicyDocument(): GoPolicyDocument {
   const aliases: Record<string, string[]> = {};
   for (const [alias, canonical] of Object.entries(LEGACY_MODULE_ALIASES)) {
     (aliases[canonical] ??= []).push(alias);
+  }
+  // Same fallback hasPermission() applies for split-out modules.
+  for (const [module, parents] of Object.entries(PERMISSION_FALLBACK_MODULES)) {
+    for (const p of parents) if (!(aliases[module] ??= []).includes(p)) aliases[module].push(p);
   }
   return {
     policyVersion: POLICY_VERSION,

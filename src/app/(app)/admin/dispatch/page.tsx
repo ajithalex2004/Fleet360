@@ -479,7 +479,7 @@ export default function AdminDispatchPage() {
             { href: '/dispatch/merge',    icon: '🔀', label: 'Merge Optimizer',     desc: 'Trip consolidation recs'  },
             { href: '/dispatch/analytics',icon: '📈', label: 'Analytics',           desc: 'Performance metrics'      },
             { href: '/school-bus/dispatch',icon:'🚌', label: 'School Bus Dispatch', desc: 'Dedicated route board'    },
-            { href: '/incidents/ambulance/dispatch', icon: '🚑', label: 'ER Dispatch Board', desc: 'Emergency board' },
+            { href: '/ambulance/dispatch', icon: '🚑', label: 'ER Dispatch Board', desc: 'Emergency board' },
             { href: '/admin/tenants',     icon: '🏢', label: 'Tenants',             desc: 'Tenant management',       },
           ].map(l => (
             <Link key={l.href} href={l.href}

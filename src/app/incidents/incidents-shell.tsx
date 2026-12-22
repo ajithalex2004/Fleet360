@@ -6,17 +6,11 @@ import ModuleGuard from '@/components/ModuleGuard';
 import AppShell from '@/components/nav/AppShell';
 
 export default function IncidentsShell({ children }: { children: React.ReactNode }) {
-  const pathname = usePathname();
+  const pathname = usePathname() ?? '';
 
-  // The ER Dispatch Board is a full-screen specialist surface — it
-  // brings its own chrome, so we render only the ModuleGuard around children.
-  if (pathname === '/incidents/ambulance/dispatch') {
-    return (
-      <ModuleGuard moduleId="incidents" moduleName="Incident & Emergency Response System" moduleIcon="🚨">
-        <div className="flex h-screen w-full overflow-hidden bg-[var(--bg-canvas)]">{children}</div>
-      </ModuleGuard>
-    );
-  }
+  // The ER Dispatch Board moved to the Ambulance Management module
+  // (src/app/ambulance); /incidents/ambulance/* only redirect there.
+  if (pathname.startsWith('/incidents/ambulance')) return <>{children}</>;
 
   return (
     <ModuleGuard moduleId="incidents" moduleName="Incident & Emergency Response System" moduleIcon="🚨">

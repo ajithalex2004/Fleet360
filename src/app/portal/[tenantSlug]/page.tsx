@@ -105,6 +105,7 @@ const PORTAL_ICONS: Readonly<Record<ModuleKey, string>> = {
   'school-bus':      '🎒',
   'logistics':       '🚛',
   'incidents':       '🚨',
+  'ambulance-mgmt':  '🚑',
   'fleet':           '🚘',
   'driver-mgmt':     '👤',
   'customer-mgmt':   '🏢',
