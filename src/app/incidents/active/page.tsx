@@ -144,7 +144,8 @@ function ReportModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
 
 // ── AI Triage ─────────────────────────────────────────────────────────────────
 const SEVERITY_RANK: Record<string, number> = { LOW: 1, MEDIUM: 2, HIGH: 3, CRITICAL: 4 };
-const TRIAGE_STATUSES: IncStatus[] = ['OPEN', 'IN_PROGRESS'];
+// Mirrors TRIAGE_STATUSES in src/lib/agents/incident-triage/agent.ts.
+const TRIAGE_STATUSES: IncStatus[] = ['REPORTED', 'OPEN', 'UNDER_INVESTIGATION', 'IN_PROGRESS', 'ESCALATED'];
 
 function severityShift(reported: string | null | undefined, ai: string | null | undefined): 'up' | 'down' | null {
   const r = SEVERITY_RANK[reported ?? ''] ?? 0;
@@ -179,8 +180,8 @@ function TriagePanel({ triage, pending, status }: {
         {heading}
         <p className="text-xs text-[var(--text-faint)] bg-[var(--bg-surface)]/60 border border-[var(--border-subtle)] rounded-xl p-3">
           {TRIAGE_STATUSES.includes(status)
-            ? 'Not assessed yet. The triage agent assesses open and in-progress incidents when it runs.'
-            : 'No assessment. The triage agent only assesses open and in-progress incidents.'}
+            ? 'Not assessed yet. The triage agent assesses active incidents when it runs.'
+            : 'No assessment. The triage agent only assesses active incidents, not resolved or closed ones.'}
         </p>
       </div>
     );
@@ -228,9 +229,9 @@ function TriagePanel({ triage, pending, status }: {
           <div className="rounded-lg bg-[var(--bg-surface)]/60 px-3 py-2">
             <p className="text-[var(--text-faint)]">Nearest unit</p>
             <p className="text-[var(--text-main)] font-semibold mt-0.5">
-              {triage.nearest_unit_code ?? 'None available'}
+              {triage.nearest_unit_code ?? <span title="No available unit with a known position, or the incident's position could not be determined. See the recommendation.">Not determined</span>}
               {triage.nearest_unit_code && triage.nearest_unit_eta_min != null && (
-                <span className="text-[var(--text-muted)] font-normal" title="Estimated by the agent from the unit's last position"> · ~{triage.nearest_unit_eta_min} min</span>
+                <span className="text-[var(--text-muted)] font-normal" title="Straight-line estimate from the unit's last GPS position to the incident"> · ~{triage.nearest_unit_eta_min} min</span>
               )}
             </p>
           </div>
