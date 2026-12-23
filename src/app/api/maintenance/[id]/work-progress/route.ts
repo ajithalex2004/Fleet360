@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
+import { userName } from '@/lib/maintenance/user-name';
 import { applyProgress, PROGRESS_SELECT, readProgress } from '@/lib/maintenance/work-progress';
 
 import { requireAuthorizedTenant } from '@/lib/tenant-context';
@@ -70,10 +71,7 @@ export async function PATCH(
             });
             if (!row) return notFound();
 
-            const user = userId
-                ? await tx.user.findFirst({ where: { id: userId }, select: { firstName: true, lastName: true, username: true } })
-                : null;
-            const actor = [user?.firstName, user?.lastName].filter(Boolean).join(' ') || user?.username || 'Unknown user';
+            const actor = await userName(tx, userId) ?? 'Unknown user';
 
             const change = applyProgress(row, body, { actor, now: new Date(), newId: randomUUID });
             if (!change.ok) return NextResponse.json({ error: change.error }, { status: change.status });

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -28,8 +28,7 @@ import {
 import {
     getMaintenanceRequests,
     getVehicles,
-    getGarages,
-    updateMaintenanceRequest
+    getGarages
 } from '@/services/maintenance-api';
 import { formatCurrency } from '@/utils/currency';
 import { Permission, hasPermission, getCurrentUserRole } from '@/services/rbac';
@@ -37,6 +36,7 @@ import { useToast } from '@/contexts/ToastContext';
 import { ACTIVE_TOGGLE } from '@/lib/ui/toggle';
 import { displayCode } from '@/lib/ui/display-id';
 import { toJobCard } from '@/lib/maintenance/job-cards';
+import { nextStatuses, SAVED_AS, toWorkOrderStatus } from '@/lib/maintenance/work-order-status';
 import { DEFAULT_CHECKLIST, type WorkProgress } from '@/lib/maintenance/work-progress';
 
 /** Calls the API; throws its own error message when it refuses. */
@@ -51,6 +51,8 @@ async function send(url: string, method: string, body?: unknown): Promise<Record
     return json;
 }
 
+const invoicesOf = (attachments: Attachment[] = []) => attachments.filter(a => a.type === AttachmentType.INVOICE);
+
 const totalHours = (log: WorkLogEntry[]) => log.reduce((sum, entry) => sum + entry.hoursSpent, 0);
 
 export default function WorkOrderPage() {
@@ -59,13 +61,6 @@ export default function WorkOrderPage() {
     // In our list view, we link to /maintenance/work-orders/[requestId]
     // So params.id is actually the requestId
     const requestId = decodeURIComponent(params?.id as string);
-
-    // Mock data
-    const mockTechnicians: Technician[] = [
-        { id: 'tech-1', name: 'Mike Johnson', specialization: ['Engine', 'Transmission'], certifications: ['ASE Master'], garageId: 'g1' },
-        { id: 'tech-2', name: 'Sarah Williams', specialization: ['Electrical', 'Diagnostics'], certifications: ['ASE Electrical'], garageId: 'g1' },
-        { id: 'tech-3', name: 'David Brown', specialization: ['Brakes', 'Suspension'], certifications: ['ASE Brakes'], garageId: 'g2' }
-    ];
 
     const [workOrder, setWorkOrder] = useState<WorkOrder | null>(null);
     const [request, setRequest] = useState<EnhancedMaintenanceRequest | null>(null);
@@ -113,23 +108,25 @@ export default function WorkOrderPage() {
     const [completionForm, setCompletionForm] = useState({
         completionNotes: '',
         qualityCheckPassed: true,
-        customerNotified: false
+        customerNotified: false,
+        customerEmail: ''
     });
 
     // TRIPEXL: View Mode & Details Editing
     const [viewMode, setViewMode] = useState<'MAINTENANCE' | 'GARAGE'>('MAINTENANCE');
     const [isEditingDetails, setIsEditingDetails] = useState(false);
     const [detailsForm, setDetailsForm] = useState({
-        maintenanceType: 'Preventive' as MaintenanceType,
+        maintenanceType: '',
         maintenanceJobs: [] as string[],
-        estimatedCompletionDate: '',
-        assignedTechnicians: [] as string[]
+        estimatedCompletionDate: ''
     });
 
-    // TRIPEXL: Add Technician Feature
-    const [availableTechnicians, setAvailableTechnicians] = useState(mockTechnicians);
+    // The company's technicians (Field Service > Technicians)
+    const [roster, setRoster] = useState<Technician[]>([]);
+    const [rosterError, setRosterError] = useState<string | null>(null);
     const [showAddTechnicianModal, setShowAddTechnicianModal] = useState(false);
     const [newTechnicianForm, setNewTechnicianForm] = useState({
+        id: '',
         name: '',
         specialization: ''
     });
@@ -175,6 +172,27 @@ export default function WorkOrderPage() {
     const [qcError, setQCError] = useState<string | null>(null);
     const [progressError, setProgressError] = useState<string | null>(null);
 
+    // Who can be picked: the roster, plus anyone already on this work order
+    // (an outside mechanic, or a technician who has since left the roster).
+    const availableTechnicians = useMemo(() => {
+        const known = new Map(roster.map(t => [t.id, t]));
+        const add = (id?: string, name?: string) => {
+            if (id && name && !known.has(id)) known.set(id, { id, name, specialization: [], certifications: [], garageId: '' });
+        };
+        for (const t of workOrder?.assignedTechnicians ?? []) if (!known.has(t.id)) known.set(t.id, t);
+        for (const l of workOrder?.workLog ?? []) add(l.technicianId, l.technicianName);
+        for (const c of jobCards) add(c.technicianId, c.technicianName);
+        return [...known.values()];
+    }, [roster, workOrder, jobCards]);
+
+    useEffect(() => {
+        let cancelled = false;
+        send('/api/maintenance/technicians', 'GET')
+            .then(rows => { if (!cancelled) { setRoster(rows as unknown as Technician[]); setRosterError(null); } })
+            .catch(e => { if (!cancelled) setRosterError(e instanceof Error ? e.message : 'Could not load the technicians'); });
+        return () => { cancelled = true; };
+    }, []);
+
     // Saved job cards and the latest inspection.
     useEffect(() => {
         let cancelled = false;
@@ -208,6 +226,10 @@ export default function WorkOrderPage() {
                 const foundRequest = requests.find((r: { id: string }) => r.id === requestId) as EnhancedMaintenanceRequest;
 
                 if (foundRequest) {
+                    // Removed attachments come back marked deleted; sending one again would restore it.
+                    foundRequest.attachments = ((foundRequest.attachments ?? []) as (Attachment & { createdAt?: string; deletedAt?: string | null })[])
+                        .filter(a => !a.deletedAt)
+                        .map(a => ({ ...a, uploadedAt: a.uploadedAt ?? a.createdAt ?? '' }));
                     setRequest(foundRequest);
 
                     const foundVehicle = vehicles.find((v: Vehicle) => v.id === foundRequest.vehicleId);
@@ -231,29 +253,18 @@ export default function WorkOrderPage() {
                         workLog: progress?.workLog ?? [],
                         partsUsed: progress?.partsUsed ?? [],
                         totalLaborHours: totalHours(progress?.workLog ?? []),
-                        status: mapMaintenanceStatusToWorkOrderStatus(foundRequest.status),
+                        status: toWorkOrderStatus(foundRequest.status),
+                        actualCompletionDate: foundRequest.completionDate ?? undefined,
+                        invoiceAttachments: invoicesOf(foundRequest.attachments),
                         checklistItems: progress?.checklistItems ?? DEFAULT_CHECKLIST,
                         actualCosts: progress?.actualCosts
                     };
                     setWorkOrder(generatedWorkOrder);
 
-                    // Technicians already on this work order stay selectable.
-                    setAvailableTechnicians(prev => {
-                        const known = new Map(prev.map(t => [t.id, t]));
-                        for (const t of progress?.assignedTechnicians ?? []) known.set(t.id, t);
-                        for (const l of progress?.workLog ?? []) {
-                            if (l.technicianId && !known.has(l.technicianId)) {
-                                known.set(l.technicianId, { id: l.technicianId, name: l.technicianName, specialization: [], certifications: [], garageId: '' });
-                            }
-                        }
-                        return [...known.values()];
-                    });
-
                     setDetailsForm({
-                        maintenanceType: foundRequest.maintenanceType || 'Preventive' as MaintenanceType,
+                        maintenanceType: foundRequest.maintenanceType || '',
                         maintenanceJobs: foundRequest.maintenanceJobs || [],
-                        estimatedCompletionDate: generatedWorkOrder.estimatedCompletionDate.split('T')[0],
-                        assignedTechnicians: generatedWorkOrder.assignedTechnicians.map(t => t.id)
+                        estimatedCompletionDate: generatedWorkOrder.estimatedCompletionDate.split('T')[0]
                     });
                 }
             } catch (error) {
@@ -265,34 +276,6 @@ export default function WorkOrderPage() {
         fetchData();
     }, [requestId]);
 
-    const mapMaintenanceStatusToWorkOrderStatus = (status: MaintenanceStatus): WorkOrderStatus => {
-        switch (status) {
-            case MaintenanceStatus.UNDER_MAINTENANCE:
-            case MaintenanceStatus.INSPECTION_FAILED: // back with the garage
-                return WorkOrderStatus.IN_PROGRESS;
-            case MaintenanceStatus.QUALITY_INSPECTION:
-            case MaintenanceStatus.READY_FOR_SERVICE: // passed; the work order can be completed
-                return WorkOrderStatus.QUALITY_CHECK;
-            case MaintenanceStatus.MAINTENANCE_COMPLETED:
-                return WorkOrderStatus.COMPLETED;
-            case MaintenanceStatus.PENDING_INVOICE:
-                return WorkOrderStatus.SUBMIT_INVOICE;
-            case MaintenanceStatus.CLOSED:
-                return WorkOrderStatus.COMPLETED; // Or CLOSED if added
-            default:
-                return WorkOrderStatus.NOT_STARTED;
-        }
-    };
-
-    const allowedTransitions: Record<WorkOrderStatus, WorkOrderStatus[]> = {
-        [WorkOrderStatus.NOT_STARTED]: [WorkOrderStatus.IN_PROGRESS],
-        [WorkOrderStatus.IN_PROGRESS]: [WorkOrderStatus.QUALITY_CHECK, WorkOrderStatus.COMPLETED],
-        [WorkOrderStatus.ON_HOLD]: [WorkOrderStatus.IN_PROGRESS],
-        [WorkOrderStatus.QUALITY_CHECK]: [WorkOrderStatus.IN_PROGRESS, WorkOrderStatus.COMPLETED],
-        [WorkOrderStatus.COMPLETED]: [WorkOrderStatus.SUBMIT_INVOICE],
-        [WorkOrderStatus.SUBMIT_INVOICE]: [], // End of garage workflow
-    };
-
     /** Saves one change; the screen then shows what the server stored. */
     const saveProgress = (change: Record<string, unknown>) => save(async () => {
         const saved = await send(`/api/maintenance/${encodeURIComponent(requestId)}/work-progress`, 'PATCH', change) as unknown as WorkProgress;
@@ -303,8 +286,7 @@ export default function WorkOrderPage() {
             partsUsed: saved.partsUsed,
             checklistItems: saved.checklistItems,
             actualCosts: saved.actualCosts,
-            // Technicians are saved by Save Progress; keep the ones not saved yet.
-            ...(change.assignedTechnicians ? { assignedTechnicians: saved.assignedTechnicians } : {})
+            assignedTechnicians: saved.assignedTechnicians
         } : prev));
         setProgressError(null);
     });
@@ -396,164 +378,134 @@ export default function WorkOrderPage() {
         addToast('Actual costs recorded successfully!', 'success');
     };
 
-    // TRIPEXL: Handle Details Update
-    const handleUpdateDetails = () => {
-        if (!request || !workOrder) return;
-
-        // Update Request Details
-        setRequest({
-            ...request,
-            maintenanceType: detailsForm.maintenanceType,
-            maintenanceJobs: detailsForm.maintenanceJobs
-        });
-
-        // Update Work Order Details
-        const updatedTechnicians = availableTechnicians.filter(t => detailsForm.assignedTechnicians.includes(t.id));
-        setWorkOrder({
-            ...workOrder,
-            estimatedCompletionDate: new Date(detailsForm.estimatedCompletionDate).toISOString(),
-            assignedTechnicians: updatedTechnicians
-        });
-
-        setIsEditingDetails(false);
-        addToast('Work order details updated successfully', 'success');
+    /** Saves fields of the maintenance request behind this work order; the screen then shows what the server stored. */
+    const saveRequest = async (change: Record<string, unknown>) => {
+        const saved = await send(`/api/maintenance-requests/${encodeURIComponent(requestId)}`, 'PATCH', change) as unknown as EnhancedMaintenanceRequest;
+        const { status, maintenanceType, maintenanceJobs, expectedEndDate, completionDate } = saved;
+        const attachments = change.attachments as Attachment[] | undefined;
+        setRequest(prev => (prev ? {
+            ...prev, status, maintenanceType, maintenanceJobs, expectedEndDate, completionDate,
+            ...(attachments ? { attachments } : {})
+        } : prev));
+        setWorkOrder(prev => (prev ? {
+            ...prev,
+            status: toWorkOrderStatus(status),
+            estimatedCompletionDate: expectedEndDate ?? prev.estimatedCompletionDate,
+            actualCompletionDate: completionDate ?? undefined,
+            ...(attachments ? { invoiceAttachments: invoicesOf(attachments) } : {})
+        } : prev));
     };
 
-    // TRIPEXL: Handle Add New Technician
-    const handleAddTechnician = () => {
-        if (!newTechnicianForm.name || !newTechnicianForm.specialization) {
-            addToast('Please fill in all fields', 'error');
+    const startEditingDetails = () => {
+        setDetailsForm({
+            maintenanceType: request?.maintenanceType || '',
+            maintenanceJobs: request?.maintenanceJobs || [],
+            estimatedCompletionDate: workOrder?.estimatedCompletionDate.split('T')[0] || ''
+        });
+        setIsEditingDetails(true);
+    };
+
+    const handleUpdateDetails = async () => {
+        if (!request || !workOrder) return;
+        if (!detailsForm.estimatedCompletionDate) {
+            addToast('Please enter the estimated completion date', 'error');
             return;
         }
+        const jobs = detailsForm.maintenanceJobs.map(j => j.trim()).filter(Boolean);
+        const change: Record<string, unknown> = {};
+        if (detailsForm.maintenanceType !== (request.maintenanceType || '')) change.maintenanceType = detailsForm.maintenanceType || null;
+        if (JSON.stringify(jobs) !== JSON.stringify(request.maintenanceJobs || [])) change.maintenanceJobs = jobs;
+        if (detailsForm.estimatedCompletionDate !== workOrder.estimatedCompletionDate.split('T')[0]) {
+            change.expectedEndDate = new Date(detailsForm.estimatedCompletionDate).toISOString();
+        }
+        if (Object.keys(change).length > 0) {
+            if (!await save(() => saveRequest(change))) return;
+            addToast('Work order details updated successfully', 'success');
+        }
+        setIsEditingDetails(false);
+    };
 
-        const newTech = {
-            id: `t${Date.now()}`,
-            name: newTechnicianForm.name,
-            specialization: newTechnicianForm.specialization.split(',').map(s => s.trim()),
-            availabilityStatus: 'AVAILABLE' as const,
-            currentLoad: 0,
+    const handleAddTechnician = async () => {
+        if (!workOrder) return;
+        const name = newTechnicianForm.name.trim();
+        const technician: Technician | undefined = roster.find(t => t.id === newTechnicianForm.id) ?? (name ? {
+            id: `outside-${Date.now()}`,
+            name,
+            specialization: newTechnicianForm.specialization.split(',').map(x => x.trim()).filter(Boolean),
             garageId: garage?.id || '',
             certifications: []
-        };
-
-        setAvailableTechnicians([...availableTechnicians, newTech]);
-        setDetailsForm({
-            ...detailsForm,
-            assignedTechnicians: [...detailsForm.assignedTechnicians, newTech.id]
-        });
-
-        if (workOrder) {
-            setWorkOrder({
-                ...workOrder,
-                assignedTechnicians: [...workOrder.assignedTechnicians, newTech]
-            });
-        }
-
-        setShowAddTechnicianModal(false);
-        setNewTechnicianForm({ name: '', specialization: '' });
-    };
-
-    // TRIPEXL: Handle Work Order Completion
-    const handleCompleteWorkOrder = async () => {
-        console.log('handleCompleteWorkOrder called');
-        if (!workOrder || !request) {
-            console.error('Missing workOrder or request', { workOrder, request });
+        } : undefined);
+        if (!technician) {
+            addToast('Choose a technician or enter a name', 'error');
             return;
         }
+        if (workOrder.assignedTechnicians.some(t => t.id === technician.id)) {
+            addToast(`${technician.name} is already on this work order`, 'error');
+            return;
+        }
+        if (!await saveProgress({ assignedTechnicians: [...workOrder.assignedTechnicians, technician] })) return;
+        addToast('Technician added', 'success');
+        setShowAddTechnicianModal(false);
+        setNewTechnicianForm({ id: '', name: '', specialization: '' });
+    };
 
-        // Check if all checklist items are completed
-        const allCompleted = workOrder.checklistItems?.every(item => item.completed) ?? false;
-        if (!allCompleted) {
+    const handleRemoveTechnician = (id: string) => {
+        if (workOrder) void saveProgress({ assignedTechnicians: workOrder.assignedTechnicians.filter(t => t.id !== id) });
+    };
+
+    // Opens the completion form once everything it needs has been entered.
+    const openCompletion = () => {
+        if (!workOrder) return;
+        if (!canCompleteWorkOrder) {
+            addToast('You do not have permission to complete work orders', 'error');
+            return;
+        }
+        if (!workOrder.checklistItems.every(item => item.completed)) {
             addToast('Please complete all checklist items before closing the work order', 'error');
             return;
         }
-
-        // Check if costs are entered
         if (!workOrder.actualCosts) {
             addToast('Please enter actual costs before completing the work order', 'error');
             return;
         }
-
-        // Check Work Log
-        if (!workOrder.workLog || workOrder.workLog.length === 0) {
-            console.warn('Work log is empty');
+        if (workOrder.workLog.length === 0) {
             addToast('Please add at least one Work Log entry before completing the work order.', 'error');
             return;
         }
+        if (workOrder.partsUsed.length === 0
+            && !window.confirm('No parts have been used. Are you sure you want to complete without parts?')) return;
+        setShowCompletionModal(true);
+    };
 
-        // Check Parts Used
-        if (!workOrder.partsUsed || workOrder.partsUsed.length === 0) {
-            console.log('No parts used, asking for confirmation');
-            const confirmNoParts = window.confirm('No parts have been used. Are you sure you want to complete without parts?');
-            if (!confirmNoParts) return;
+    const handleCompleteWorkOrder = async () => {
+        if (!workOrder) return;
+        const notes = completionForm.completionNotes.trim();
+        const email = completionForm.customerEmail.trim();
+        if (completionForm.customerNotified && !email) {
+            addToast("Please enter the customer's email address", 'error');
+            return;
         }
 
-        const completionDate = new Date().toISOString();
+        // Already completed when only the email is being sent again.
+        if (workOrder.status !== WorkOrderStatus.COMPLETED) {
+            const historyNote = [completionForm.qualityCheckPassed ? '' : 'Quality check not passed.', notes].filter(Boolean).join(' ');
+            const ok = await save(() => saveRequest({
+                status: SAVED_AS[WorkOrderStatus.COMPLETED],
+                completionDate: new Date().toISOString(),
+                ...(historyNote ? { historyNote } : {})
+            }));
+            if (!ok) return;
+            addToast('Work order completed successfully! Request status updated to Maintenance Completed.', 'success');
+        }
 
-        // Record status transition
-        const statusTransition = {
-            from: request.status,
-            to: MaintenanceStatus.MAINTENANCE_COMPLETED,
-            transitionedAt: completionDate,
-            transitionedBy: 'maintenance-user-1',
-            transitionedByName: 'Maintenance Manager',
-            comments: completionForm.completionNotes,
-            automated: false
-        };
-
-        console.log('Work order completed:', {
-            workOrderId: workOrder.id,
-            requestId: request.id,
-            newStatus: MaintenanceStatus.MAINTENANCE_COMPLETED,
-            statusTransition,
-            actualCompletionDate: completionDate
-        });
-
-        // Update local state for immediate feedback
-        setWorkOrder({
-            ...workOrder,
-            status: WorkOrderStatus.COMPLETED,
-            actualCompletionDate: completionDate
-        });
-
-        // Trigger Email Notification if requested
         if (completionForm.customerNotified) {
-            console.group('📧 CUSTOMER NOTIFICATION TRIGGERED');
-            console.log(`To: Customer (Vehicle Owner)`);
-            console.log(`Subject: Work Order ${workOrder.workOrderNo || workOrder.id} Completed`);
-            console.log(`Body: Dear Customer, your vehicle maintenance has been completed. Details:`);
-            console.log(`- Total Cost: ${formatCurrency(workOrder.actualCosts?.total || 0)}`);
-            console.log(`- Completion Notes: ${completionForm.completionNotes}`);
-            console.groupEnd();
-
-            // Simulate API latency
-            await new Promise(resolve => setTimeout(resolve, 500));
-            addToast('Customer notification email sent successfully!', 'success');
-        }
-
-        // Save to backend
-        try {
-            // Convert the rich workflow transition into the history's
-            // simple {status, date, note?, actor?} shape so the array
-            // type stays uniform.
-            const historyEntry = {
-                status: statusTransition.to,
-                date: statusTransition.transitionedAt,
-                note: statusTransition.comments,
-                actor: statusTransition.transitionedByName,
-            };
-            await updateMaintenanceRequest(request.id, {
-                status: MaintenanceStatus.MAINTENANCE_COMPLETED,
-                completionDate,
-                history: [...(request.history || []), historyEntry]
+            // A refused email leaves the form open, to correct the address and send again.
+            const sent = await save(async () => {
+                await send(`/api/maintenance/${encodeURIComponent(requestId)}/completion-email`, 'POST', { to: email, notes });
             });
-            console.log('Backend updated successfully');
-        } catch (error) {
-            console.error('Failed to update backend status', error);
-            addToast('Failed to update status on server, but local state updated.', 'warning');
+            if (!sent) return;
+            addToast(`Completion email sent to ${email}`, 'success');
         }
-
-        addToast('Work order completed successfully! Request status updated to Maintenance Completed.', 'success');
         setShowCompletionModal(false);
     };
 
@@ -591,59 +543,25 @@ export default function WorkOrderPage() {
             }
         }
 
-        // Validation for SUBMIT_INVOICE
-        if (newStatus === WorkOrderStatus.SUBMIT_INVOICE) {
-            if (!workOrder.invoiceAttachments || workOrder.invoiceAttachments.length === 0) {
-                addToast('Please attach an invoice before submitting.', 'error');
-                return;
-            }
-
-            // Sync invoice to Maintenance Request
-            if (request) {
-                try {
-                    const existingAttachments = request.attachments || [];
-                    const newAttachments = workOrder.invoiceAttachments.filter(
-                        inv => !existingAttachments.some(existing => existing.id === inv.id)
-                    );
-
-                    if (newAttachments.length > 0) {
-                        const updatedAttachments = [...existingAttachments, ...newAttachments];
-                        await updateMaintenanceRequest(request.id, {
-                            attachments: updatedAttachments,
-                            status: MaintenanceStatus.INVOICE_SUBMITTED // Ensure status is synced
-                        });
-                        setRequest({ ...request, attachments: updatedAttachments, status: MaintenanceStatus.INVOICE_SUBMITTED });
-                    }
-                } catch (error) {
-                    console.error('Failed to sync invoice to request:', error);
-                    addToast('Failed to sync invoice to request. Please try again.', 'error');
-                    return;
-                }
-            }
-        }
-
-        // Validation for COMPLETED (if manually selected)
+        // Completing asks for notes and checks the costs and checklist first.
         if (newStatus === WorkOrderStatus.COMPLETED) {
-            // Reuse validation logic or call handleCompleteWorkOrder if appropriate
-            // For now, simple check
-            if (workOrder.workLog.length === 0) {
-                addToast('Please add at least one Work Log entry before completing.', 'error');
-                return;
-            }
+            openCompletion();
+            return;
         }
 
-        const updates: Partial<WorkOrder> = { status: newStatus };
-
-        if (newStatus === WorkOrderStatus.COMPLETED) {
-            updates.actualCompletionDate = new Date().toISOString();
+        if (newStatus === WorkOrderStatus.SUBMIT_INVOICE && !workOrder.invoiceAttachments?.length) {
+            addToast('Please attach an invoice before submitting.', 'error');
+            return;
         }
 
-        setWorkOrder({ ...workOrder, ...updates });
-        addToast(`Work order status updated to ${newStatus}`, 'success');
+        const status = SAVED_AS[newStatus];
+        if (!status || newStatus === workOrder.status) return;
+        if (await save(() => saveRequest({ status }))) {
+            addToast(`Work order status updated to ${newStatus}`, 'success');
+        }
     };
 
-    // Work log, parts, checklist and costs are saved as they are entered;
-    // the assigned technicians are what is left to save.
+    // Everything is saved as it is entered; this saves the technicians again and confirms it.
     const handleSaveProgress = async () => {
         if (!workOrder) return;
         if (await saveProgress({ assignedTechnicians: workOrder.assignedTechnicians })) {
@@ -655,6 +573,7 @@ export default function WorkOrderPage() {
         if (!workOrder || !e.target.files || e.target.files.length === 0) return;
 
         const file = e.target.files[0];
+        e.target.value = ''; // the same file can be chosen again after a failed upload
 
         // Helper to convert file to base64
         const fileToBase64 = (file: File): Promise<string> => {
@@ -677,23 +596,8 @@ export default function WorkOrderPage() {
                 uploadedAt: new Date().toISOString()
             };
 
-            const updatedInvoiceAttachments = [...(workOrder.invoiceAttachments || []), newAttachment];
-
-            setWorkOrder({
-                ...workOrder,
-                invoiceAttachments: updatedInvoiceAttachments
-            });
-
-            // Sync if in SUBMIT_INVOICE status
-            if (workOrder.status === WorkOrderStatus.SUBMIT_INVOICE && request) {
-                const existingAttachments = request.attachments || [];
-                // Add to request attachments
-                const updatedRequestAttachments = [...existingAttachments, newAttachment];
-
-                await updateMaintenanceRequest(request.id, {
-                    attachments: updatedRequestAttachments
-                });
-                setRequest({ ...request, attachments: updatedRequestAttachments });
+            if (await save(() => saveRequest({ attachments: [...(request?.attachments ?? []), newAttachment] }))) {
+                addToast('Invoice uploaded', 'success');
             }
         } catch (error) {
             console.error('Failed to process invoice upload:', error);
@@ -702,41 +606,14 @@ export default function WorkOrderPage() {
     };
 
     const removeAttachment = async (attachmentId: string) => {
-        if (!workOrder) return;
-
-        const updatedInvoiceAttachments = workOrder.invoiceAttachments?.filter(a => a.id !== attachmentId) || [];
-
-        setWorkOrder({
-            ...workOrder,
-            invoiceAttachments: updatedInvoiceAttachments
-        });
-
-        // Sync if in SUBMIT_INVOICE status
-        if (workOrder.status === WorkOrderStatus.SUBMIT_INVOICE) {
-            try {
-                // Remove from request attachments
-                const updatedRequestAttachments = request?.attachments?.filter(a => a.id !== attachmentId) || [];
-
-                // If no invoices left, revert status to COMPLETED
-                if (updatedInvoiceAttachments.length === 0) {
-                    setWorkOrder({
-                        ...workOrder,
-                        invoiceAttachments: updatedInvoiceAttachments,
-                        status: WorkOrderStatus.COMPLETED
-                    });
-                }
-
-                if (request) {
-                    await updateMaintenanceRequest(request.id, {
-                        attachments: updatedRequestAttachments
-                    });
-                    setRequest({ ...request, attachments: updatedRequestAttachments });
-                }
-            } catch (error) {
-                console.error('Failed to sync invoice removal:', error);
-                addToast('Failed to sync invoice removal.', 'error');
-            }
+        if (!request || !workOrder) return;
+        const attachments = (request.attachments ?? []).filter(a => a.id !== attachmentId);
+        // Finance already holds the submitted invoice, so the work order keeps one.
+        if (workOrder.status === WorkOrderStatus.SUBMIT_INVOICE && invoicesOf(attachments).length === 0) {
+            addToast('The invoice has been submitted. Upload its replacement before removing it.', 'error');
+            return;
         }
+        await save(() => saveRequest({ attachments }));
     };
 
     const getStatusColor = (status: WorkOrderStatus) => {
@@ -880,7 +757,7 @@ export default function WorkOrderPage() {
         // The server has moved the request on to this status.
         const status = overallResult === 'PASS' ? MaintenanceStatus.READY_FOR_SERVICE : MaintenanceStatus.INSPECTION_FAILED;
         setRequest(prev => (prev ? { ...prev, status } : prev));
-        setWorkOrder(prev => (prev ? { ...prev, status: mapMaintenanceStatusToWorkOrderStatus(status) } : prev));
+        setWorkOrder(prev => (prev ? { ...prev, status: toWorkOrderStatus(status) } : prev));
         setShowQCModal(false);
         addToast(
             overallResult === 'PASS'
@@ -895,6 +772,9 @@ export default function WorkOrderPage() {
 
     const progress = calculateProgress();
     const estimatedCosts = getEstimatedCosts();
+    const next = nextStatuses(request?.status);
+    // Costs and completion belong to the repair, before and after its quality check.
+    const inRepair = workOrder.status === WorkOrderStatus.IN_PROGRESS || workOrder.status === WorkOrderStatus.QUALITY_CHECK;
     const allChecklistCompleted = workOrder.checklistItems.every(item => item.completed);
 
     return (
@@ -939,7 +819,7 @@ export default function WorkOrderPage() {
                     >
                         Save Progress
                     </button>
-                    {workOrder.status === WorkOrderStatus.IN_PROGRESS && (workOrder.actualCosts || allChecklistCompleted) && (
+                    {inRepair && (workOrder.actualCosts || allChecklistCompleted) && (
                         <button
                             onClick={openCostEntry}
                             disabled={viewMode !== 'GARAGE'}
@@ -948,17 +828,19 @@ export default function WorkOrderPage() {
                             {workOrder.actualCosts ? 'Edit Actual Costs' : 'Enter Actual Costs'}
                         </button>
                     )}
-                    {workOrder.actualCosts && allChecklistCompleted && canCompleteWorkOrder && workOrder.status === WorkOrderStatus.IN_PROGRESS && (
+                    {workOrder.actualCosts && allChecklistCompleted && canCompleteWorkOrder && inRepair && (
                         <button
-                            onClick={() => setShowCompletionModal(true)}
+                            onClick={openCompletion}
+                            disabled={saving}
                             className="rounded-lg bg-green-600 px-4 py-2 text-xs font-medium text-white hover:bg-green-700"
                         >
                             Complete Work Order
                         </button>
                     )}
-                    {workOrder.status === WorkOrderStatus.COMPLETED && (
+                    {next.includes(WorkOrderStatus.SUBMIT_INVOICE) && (
                         <button
                             onClick={() => updateWorkOrderStatus(WorkOrderStatus.SUBMIT_INVOICE)}
+                            disabled={saving}
                             className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-medium text-white hover:bg-indigo-700"
                         >
                             Submit Invoice
@@ -984,11 +866,11 @@ export default function WorkOrderPage() {
                     <select
                         value={workOrder.status}
                         onChange={(e) => updateWorkOrderStatus(e.target.value as WorkOrderStatus)}
-                        disabled={viewMode !== 'GARAGE'}
+                        disabled={viewMode !== 'GARAGE' || saving}
                         className={`rounded-lg border border-[var(--border-subtle)] px-3 py-2 text-sm bg-[var(--bg-surface)] text-[var(--text-main)] ${viewMode !== 'GARAGE' ? 'opacity-50 cursor-not-allowed bg-[var(--bg-surface-hover)]/40' : ''}`}
                     >
                         <option value={workOrder.status}>{workOrder.status}</option>
-                        {allowedTransitions[workOrder.status]?.map(status => (
+                        {next.map(status => (
                             <option key={status} value={status}>{status}</option>
                         ))}
                     </select>
@@ -1134,7 +1016,7 @@ export default function WorkOrderPage() {
                     <h3 className="text-lg font-bold text-[var(--text-main)]">Work Order Details</h3>
                     {viewMode === 'GARAGE' && !isEditingDetails && (
                         <button
-                            onClick={() => setIsEditingDetails(true)}
+                            onClick={startEditingDetails}
                             className="text-sm font-medium text-blue-600 hover:text-blue-300"
                         >
                             Edit Details
@@ -1174,10 +1056,13 @@ export default function WorkOrderPage() {
                             {isEditingDetails ? (
                                 <select
                                     value={detailsForm.maintenanceType}
-                                    onChange={(e) => setDetailsForm({ ...detailsForm, maintenanceType: e.target.value as MaintenanceType })}
+                                    onChange={(e) => setDetailsForm({ ...detailsForm, maintenanceType: e.target.value })}
                                     className="w-full rounded-lg border border-[var(--border-subtle)] px-3 py-2 text-sm bg-[var(--bg-surface)] text-[var(--text-main)]"
                                 >
-                                    {MaintenanceType && Object.values(MaintenanceType).map(type => (
+                                    {!Object.values<string>(MaintenanceType).includes(detailsForm.maintenanceType) && (
+                                        <option value={detailsForm.maintenanceType}>{detailsForm.maintenanceType || 'Not set'}</option>
+                                    )}
+                                    {Object.values(MaintenanceType).map(type => (
                                         <option key={type} value={type}>{type}</option>
                                     ))}
                                 </select>
@@ -1212,26 +1097,14 @@ export default function WorkOrderPage() {
                         {isEditingDetails && (
                             <div className="flex justify-end gap-2 mt-2">
                                 <button
-                                    onClick={() => {
-                                        setIsEditingDetails(false);
-                                        // Reset form
-                                        if (request) {
-                                            if (request) {
-                                                setDetailsForm({
-                                                    maintenanceType: request.maintenanceType || 'Preventive' as MaintenanceType,
-                                                    maintenanceJobs: request.maintenanceJobs || [],
-                                                    estimatedCompletionDate: workOrder?.estimatedCompletionDate.split('T')[0] || '',
-                                                    assignedTechnicians: workOrder?.assignedTechnicians.map(t => t.id) || []
-                                                });
-                                            }
-                                        }
-                                    }}
+                                    onClick={() => setIsEditingDetails(false)}
                                     className="rounded-lg px-3 py-1.5 text-xs font-medium text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)]"
                                 >
                                     Cancel
                                 </button>
                                 <button
                                     onClick={handleUpdateDetails}
+                                    disabled={saving}
                                     className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
                                 >
                                     Save Changes
@@ -1677,6 +1550,15 @@ export default function WorkOrderPage() {
                                             <p className="text-sm font-medium text-[var(--text-main)]">{tech.name}</p>
                                             <p className="text-xs text-[var(--text-faint)]">{tech.specialization.join(', ')}</p>
                                         </div>
+                                        {viewMode === 'GARAGE' && (
+                                            <button
+                                                onClick={() => handleRemoveTechnician(tech.id)}
+                                                disabled={saving}
+                                                className="ml-auto text-xs text-[var(--text-muted)] hover:text-red-400"
+                                            >
+                                                Remove
+                                            </button>
+                                        )}
                                     </div>
                                 ))
                             ) : (
@@ -1705,6 +1587,11 @@ export default function WorkOrderPage() {
                                         <option key={tech.id} value={tech.id}>{tech.name}</option>
                                     ))}
                                 </select>
+                                {availableTechnicians.length === 0 && (
+                                    <p className="mt-1 text-xs text-[var(--text-faint)]">
+                                        {rosterError ?? 'No technicians yet.'} Use + Add under Technicians to add one to this work order.
+                                    </p>
+                                )}
                             </div>
                             <div>
                                 <label className="block text-xs font-medium text-[var(--text-muted)] mb-1">Activity</label>
@@ -1951,8 +1838,18 @@ export default function WorkOrderPage() {
                                         onChange={(e) => setCompletionForm({ ...completionForm, customerNotified: e.target.checked })}
                                         className="h-4 w-4 rounded border-[var(--border-subtle)] text-blue-600 focus:ring-blue-500"
                                     />
-                                    <span className="text-sm text-[var(--text-muted)]">Customer notified (if applicable)</span>
+                                    <span className="text-sm text-[var(--text-muted)]">Email the customer</span>
                                 </label>
+                                {completionForm.customerNotified && (
+                                    <input
+                                        type="email"
+                                        value={completionForm.customerEmail}
+                                        onChange={(e) => setCompletionForm({ ...completionForm, customerEmail: e.target.value })}
+                                        className="w-full rounded-lg border border-[var(--border-subtle)] px-3 py-2 text-sm text-[var(--text-main)]"
+                                        placeholder="Customer email"
+                                        aria-label="Customer email"
+                                    />
+                                )}
                             </div>
 
                             <div className="flex justify-end gap-3 mt-6">
@@ -1964,9 +1861,10 @@ export default function WorkOrderPage() {
                                 </button>
                                 <button
                                     onClick={handleCompleteWorkOrder}
+                                    disabled={saving}
                                     className="rounded-lg bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700"
                                 >
-                                    Confirm Completion
+                                    {workOrder.status === WorkOrderStatus.COMPLETED ? 'Send Email Again' : 'Confirm Completion'}
                                 </button>
                             </div>
                         </div>
@@ -1978,8 +1876,27 @@ export default function WorkOrderPage() {
             {showAddTechnicianModal && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
                     <div className="w-full max-w-md rounded-xl bg-[var(--bg-surface)] p-6 shadow-xl">
-                        <h3 className="text-lg font-bold text-[var(--text-main)] mb-4">Add New Technician</h3>
+                        <h3 className="text-lg font-bold text-[var(--text-main)] mb-4">Add Technician</h3>
                         <div className="space-y-4">
+                            <div>
+                                <label className="block text-xs font-medium text-[var(--text-muted)] mb-1">Your technicians</label>
+                                <select
+                                    value={newTechnicianForm.id}
+                                    onChange={(e) => setNewTechnicianForm({ id: e.target.value, name: '', specialization: '' })}
+                                    className="w-full rounded-lg border border-[var(--border-subtle)] px-3 py-2 text-sm bg-[var(--bg-surface)] text-[var(--text-main)]"
+                                >
+                                    <option value="">Someone else (enter a name)</option>
+                                    {roster.map(t => (
+                                        <option key={t.id} value={t.id}>{t.name}</option>
+                                    ))}
+                                </select>
+                                {(rosterError || roster.length === 0) && (
+                                    <p className="mt-1 text-xs text-[var(--text-faint)]">
+                                        {rosterError ?? 'No technicians are set up yet. Add them under Field Service, or enter a name below.'}
+                                    </p>
+                                )}
+                            </div>
+                            {!newTechnicianForm.id && (<>
                             <div>
                                 <label className="block text-xs font-medium text-[var(--text-muted)] mb-1">Name</label>
                                 <input
@@ -1997,9 +1914,10 @@ export default function WorkOrderPage() {
                                     value={newTechnicianForm.specialization}
                                     onChange={(e) => setNewTechnicianForm({ ...newTechnicianForm, specialization: e.target.value })}
                                     className="w-full rounded-lg border border-[var(--border-subtle)] px-3 py-2 text-sm text-[var(--text-main)]"
-                                    placeholder="e.g. Engine, Brakes (comma separated)"
+                                    placeholder="Optional, e.g. Engine, Brakes (comma separated)"
                                 />
                             </div>
+                            </>)}
                             <div className="flex justify-end gap-3 mt-6">
                                 <button
                                     onClick={() => setShowAddTechnicianModal(false)}
@@ -2009,6 +1927,7 @@ export default function WorkOrderPage() {
                                 </button>
                                 <button
                                     onClick={handleAddTechnician}
+                                    disabled={saving}
                                     className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
                                 >
                                     Add Technician

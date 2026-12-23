@@ -562,6 +562,40 @@ export const EMAIL_TEMPLATES: EmailTemplateDef[] = [
     },
   },
   {
+    key: 'maintenance.work_completed',
+    module: 'Maintenance',
+    name: 'Maintenance completed',
+    description: 'Sent to the customer when a work order is completed and "Email the customer" is ticked. The total cost is not in the built-in wording; add {{totalCost}} to include it.',
+    variables: [
+      { name: 'workOrderNo', description: 'Work order number', sample: 'WO-241001' },
+      { name: 'vehicle', description: 'Vehicle make and model', sample: 'Toyota Hilux', fallback: { en: 'Your vehicle', ar: 'مركبتكم' } },
+      { name: 'licensePlate', description: 'Licence plate', sample: 'DXB-12345', fallback: { en: '-', ar: '-' } },
+      { name: 'completedOn', description: 'Completion date', sample: '23 Dec 2026' },
+      { name: 'completionNotes', description: 'Notes entered on completion', sample: 'Front brake pads replaced.', fallback: { en: '-', ar: '-' } },
+      { name: 'totalCost', description: 'Actual total cost', sample: 'AED 704.90' },
+    ],
+    defaults: {
+      en: {
+        subject: 'Maintenance completed: {{workOrderNo}}',
+        body: [
+          'Dear Customer,',
+          'The maintenance work on your vehicle has been completed.',
+          '**Work order:** {{workOrderNo}}\n**Vehicle:** {{vehicle}}\n**Licence plate:** {{licensePlate}}\n**Completed on:** {{completedOn}}\n**Notes:** {{completionNotes}}',
+          'Thank you,\n{{companyName}}',
+        ].join('\n\n'),
+      },
+      ar: {
+        subject: 'اكتملت أعمال الصيانة: {{workOrderNo}}',
+        body: [
+          'عميلنا العزيز،',
+          'اكتملت أعمال الصيانة على مركبتكم.',
+          '**أمر العمل:** {{workOrderNo}}\n**المركبة:** {{vehicle}}\n**رقم اللوحة:** {{licensePlate}}\n**تاريخ الاكتمال:** {{completedOn}}\n**ملاحظات:** {{completionNotes}}',
+          'شكراً لكم،\n{{companyName}}',
+        ].join('\n\n'),
+      },
+    },
+  },
+  {
     key: 'platform.billing_payment_failed',
     module: 'Platform billing',
     name: 'Subscription payment failed',

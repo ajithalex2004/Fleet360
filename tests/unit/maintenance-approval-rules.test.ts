@@ -63,6 +63,7 @@ const tx = vi.hoisted(() => {
     },
     quotation: { findMany: async () => rec.quotations, updateMany: updateMany('quotation') },
     garage: { findFirst: async () => ({ name: 'Autopro' }) },
+    user: { findFirst: async () => ({ firstName: 'Sara', lastName: 'Khan', username: 'sara' }) },
     statusHistory: { create: create('history') },
     attachment: { findMany: async () => [] },
   };
