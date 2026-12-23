@@ -37,6 +37,7 @@ import { useToast } from '@/contexts/ToastContext';
 import { ACTIVE_TOGGLE } from '@/lib/ui/toggle';
 import { displayCode } from '@/lib/ui/display-id';
 import { toJobCard } from '@/lib/maintenance/job-cards';
+import { DEFAULT_CHECKLIST, type WorkProgress } from '@/lib/maintenance/work-progress';
 
 /** Calls the API; throws its own error message when it refuses. */
 async function send(url: string, method: string, body?: unknown): Promise<Record<string, unknown>> {
@@ -49,6 +50,8 @@ async function send(url: string, method: string, body?: unknown): Promise<Record
     if (!res.ok) throw new Error(json?.message ?? json?.error ?? `Request failed (${res.status})`);
     return json;
 }
+
+const totalHours = (log: WorkLogEntry[]) => log.reduce((sum, entry) => sum + entry.hoursSpent, 0);
 
 export default function WorkOrderPage() {
     const params = useParams();
@@ -170,6 +173,7 @@ export default function WorkOrderPage() {
     const [saving, setSaving] = useState(false);
     const [cardsError, setCardsError] = useState<string | null>(null);
     const [qcError, setQCError] = useState<string | null>(null);
+    const [progressError, setProgressError] = useState<string | null>(null);
 
     // Saved job cards and the latest inspection.
     useEffect(() => {
@@ -192,10 +196,13 @@ export default function WorkOrderPage() {
     useEffect(() => {
         const fetchData = async () => {
             try {
-                const [requests, vehicles, garages] = await Promise.all([
+                const [requests, vehicles, garages, progress] = await Promise.all([
                     getMaintenanceRequests(),
                     getVehicles(),
-                    getGarages()
+                    getGarages(),
+                    send(`/api/maintenance/${encodeURIComponent(requestId)}/work-progress`, 'GET')
+                        .then(p => { setProgressError(null); return p as unknown as WorkProgress; })
+                        .catch(e => { setProgressError(e instanceof Error ? e.message : 'Could not load'); return null; })
                 ]);
 
                 const foundRequest = requests.find((r: { id: string }) => r.id === requestId) as EnhancedMaintenanceRequest;
@@ -218,29 +225,35 @@ export default function WorkOrderPage() {
                         requestId: foundRequest.id,
                         garageId: foundRequest.garageId || '',
                         quotationId: foundRequest.selectedQuotationId,
-                        assignedTechnicians: [], // Would come from DB
+                        assignedTechnicians: progress?.assignedTechnicians ?? [],
                         startDate: foundRequest.requestDate,
                         estimatedCompletionDate: foundRequest.expectedEndDate || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-                        workLog: foundRequest.workLog || [],
-                        partsUsed: foundRequest.partsUsed || [],
-                        totalLaborHours: (foundRequest.workLog || []).reduce((sum, log) => sum + log.hoursSpent, 0),
+                        workLog: progress?.workLog ?? [],
+                        partsUsed: progress?.partsUsed ?? [],
+                        totalLaborHours: totalHours(progress?.workLog ?? []),
                         status: mapMaintenanceStatusToWorkOrderStatus(foundRequest.status),
-                        checklistItems: foundRequest.checklistItems || [
-                            { id: 'check-1', task: 'Initial Inspection', completed: false },
-                            { id: 'check-2', task: 'Diagnostic Test', completed: false },
-                            { id: 'check-3', task: 'Parts Replacement', completed: false },
-                            { id: 'check-4', task: 'Test Drive', completed: false },
-                            { id: 'check-5', task: 'Quality Check', completed: false }
-                        ],
-                        actualCosts: foundRequest.actualCosts
+                        checklistItems: progress?.checklistItems ?? DEFAULT_CHECKLIST,
+                        actualCosts: progress?.actualCosts
                     };
                     setWorkOrder(generatedWorkOrder);
+
+                    // Technicians already on this work order stay selectable.
+                    setAvailableTechnicians(prev => {
+                        const known = new Map(prev.map(t => [t.id, t]));
+                        for (const t of progress?.assignedTechnicians ?? []) known.set(t.id, t);
+                        for (const l of progress?.workLog ?? []) {
+                            if (l.technicianId && !known.has(l.technicianId)) {
+                                known.set(l.technicianId, { id: l.technicianId, name: l.technicianName, specialization: [], certifications: [], garageId: '' });
+                            }
+                        }
+                        return [...known.values()];
+                    });
 
                     setDetailsForm({
                         maintenanceType: foundRequest.maintenanceType || 'Preventive' as MaintenanceType,
                         maintenanceJobs: foundRequest.maintenanceJobs || [],
                         estimatedCompletionDate: generatedWorkOrder.estimatedCompletionDate.split('T')[0],
-                        assignedTechnicians: []
+                        assignedTechnicians: generatedWorkOrder.assignedTechnicians.map(t => t.id)
                     });
                 }
             } catch (error) {
@@ -280,61 +293,40 @@ export default function WorkOrderPage() {
         [WorkOrderStatus.SUBMIT_INVOICE]: [], // End of garage workflow
     };
 
-    const handleAddWorkLog = () => {
-        if (!workOrder || !logForm.technicianId || !logForm.activity) {
+    /** Saves one change; the screen then shows what the server stored. */
+    const saveProgress = (change: Record<string, unknown>) => save(async () => {
+        const saved = await send(`/api/maintenance/${encodeURIComponent(requestId)}/work-progress`, 'PATCH', change) as unknown as WorkProgress;
+        setWorkOrder(prev => (prev ? {
+            ...prev,
+            workLog: saved.workLog,
+            totalLaborHours: totalHours(saved.workLog),
+            partsUsed: saved.partsUsed,
+            checklistItems: saved.checklistItems,
+            actualCosts: saved.actualCosts,
+            // Technicians are saved by Save Progress; keep the ones not saved yet.
+            ...(change.assignedTechnicians ? { assignedTechnicians: saved.assignedTechnicians } : {})
+        } : prev));
+        setProgressError(null);
+    });
+
+    const handleAddWorkLog = async () => {
+        const technician = availableTechnicians.find(t => t.id === logForm.technicianId);
+        if (!technician || !logForm.activity.trim()) {
             addToast('Please fill in all required fields', 'error');
             return;
         }
-
-        const selectedTech = availableTechnicians.find(t => t.id === logForm.technicianId);
-
-        let newWorkLog = [...workOrder.workLog];
-        if (editingLogId) {
-            // Update existing log
-            newWorkLog = newWorkLog.map(log => {
-                if (log.id === editingLogId) {
-                    return {
-                        ...log,
-                        technicianId: logForm.technicianId,
-                        technicianName: selectedTech?.name || '',
-                        activity: logForm.activity,
-                        hoursSpent: logForm.hoursSpent,
-                        notes: logForm.notes
-                    };
-                }
-                return log;
-            });
-        } else {
-            // Add new log
-            const newLog: WorkLogEntry = {
-                id: `log-${Date.now()}`,
-                timestamp: new Date().toISOString(),
-                technicianId: logForm.technicianId,
-                technicianName: selectedTech?.name || '',
+        const ok = await saveProgress({
+            workLogEntry: {
+                id: editingLogId ?? undefined,
+                technicianId: technician.id,
+                technicianName: technician.name,
                 activity: logForm.activity,
                 hoursSpent: logForm.hoursSpent,
-                notes: logForm.notes,
-                photos: []
-            };
-            newWorkLog.push(newLog);
-        }
-
-        // Recalculate total hours
-        const totalHours = newWorkLog.reduce((sum, log) => sum + log.hoursSpent, 0);
-
-        // Update local state
-        setWorkOrder({
-            ...workOrder,
-            workLog: newWorkLog,
-            totalLaborHours: totalHours
+                notes: logForm.notes
+            }
         });
-
-        // Persist to backend
-        if (request) {
-            updateMaintenanceRequest(request.id, { workLog: newWorkLog })
-                .catch(err => console.error('Failed to persist work log:', err));
-        }
-
+        if (!ok) return;
+        addToast(editingLogId ? 'Work log entry updated' : 'Work log entry added', 'success');
         setShowAddLogModal(false);
         setEditingLogId(null);
         setLogForm({ technicianId: '', technicianName: '', activity: '', hoursSpent: 0, notes: '' });
@@ -352,56 +344,14 @@ export default function WorkOrderPage() {
         setShowAddLogModal(true);
     };
 
-    const handleAddPart = () => {
-        if (!workOrder || !partForm.partName) {
+    const handleAddPart = async () => {
+        if (!partForm.partName.trim()) {
             addToast('Please fill in all required fields', 'error');
             return;
         }
-
-        let newPartsUsed = [...workOrder.partsUsed];
-        if (editingPartId) {
-            // Update existing part
-            newPartsUsed = newPartsUsed.map(part => {
-                if (part.id === editingPartId) {
-                    return {
-                        ...part,
-                        partName: partForm.partName,
-                        partNumber: partForm.partNumber,
-                        quantityUsed: partForm.quantityUsed,
-                        unitCost: partForm.unitCost,
-                        totalCost: partForm.quantityUsed * partForm.unitCost,
-                        source: partForm.source
-                    };
-                }
-                return part;
-            });
-        } else {
-            // Add new part
-            const newPart: PartUsage = {
-                id: `part-${Date.now()}`,
-                partId: `p-${Date.now()}`,
-                partName: partForm.partName,
-                partNumber: partForm.partNumber,
-                quantityUsed: partForm.quantityUsed,
-                unitCost: partForm.unitCost,
-                totalCost: partForm.quantityUsed * partForm.unitCost,
-                source: partForm.source
-            };
-            newPartsUsed.push(newPart);
-        }
-
-        // Update local state
-        setWorkOrder({
-            ...workOrder,
-            partsUsed: newPartsUsed
-        });
-
-        // Persist to backend
-        if (request) {
-            updateMaintenanceRequest(request.id, { partsUsed: newPartsUsed })
-                .catch(err => console.error('Failed to persist parts used:', err));
-        }
-
+        const ok = await saveProgress({ part: { id: editingPartId ?? undefined, ...partForm } });
+        if (!ok) return;
+        addToast(editingPartId ? 'Part updated' : 'Part added', 'success');
         setShowAddPartModal(false);
         setEditingPartId(null);
         setPartForm({ partName: '', partNumber: '', quantityUsed: 1, unitCost: 0, source: PartSource.STOCK });
@@ -420,37 +370,28 @@ export default function WorkOrderPage() {
     };
 
     // TRIPEXL: Handle Cost Entry
-    const handleCostEntry = () => {
-        if (!workOrder) return;
-
-        const totalActualCost = costForm.actualPartsCost + costForm.actualLaborCost + costForm.actualOtherCharges;
-
-        const actualCosts = {
-            parts: costForm.actualPartsCost,
-            labor: costForm.actualLaborCost,
-            other: costForm.actualOtherCharges,
-            total: totalActualCost
-        };
-
-        // Update work order with actual costs
-        const updatedWorkOrder = {
-            ...workOrder,
-            actualCosts
-        };
-        setWorkOrder(updatedWorkOrder);
-
-        // Persist to backend
-        if (request) {
-            updateMaintenanceRequest(request.id, {
-                actualCosts,
-                // Also update flat fields for compatibility with Request Details page
-                actualPartsCost: costForm.actualPartsCost,
-                actualLaborCost: costForm.actualLaborCost,
-                actualOtherCost: costForm.actualOtherCharges,
-                actualCost: totalActualCost
-            }).catch(err => console.error('Failed to persist actual costs:', err));
+    const openCostEntry = () => {
+        const saved = workOrder?.actualCosts;
+        if (saved) {
+            setCostForm(prev => ({
+                ...prev,
+                actualPartsCost: saved.parts,
+                actualLaborCost: saved.labor,
+                actualOtherCharges: saved.other
+            }));
         }
+        setShowCostEntryModal(true);
+    };
 
+    const handleCostEntry = async () => {
+        const ok = await saveProgress({
+            actualCosts: {
+                parts: costForm.actualPartsCost,
+                labor: costForm.actualLaborCost,
+                other: costForm.actualOtherCharges
+            }
+        });
+        if (!ok) return;
         setShowCostEntryModal(false);
         addToast('Actual costs recorded successfully!', 'success');
     };
@@ -617,27 +558,8 @@ export default function WorkOrderPage() {
     };
 
     const toggleChecklistItem = (itemId: string) => {
-        if (!workOrder) return;
-
-        const updatedItems = workOrder.checklistItems.map(item => {
-            if (item.id === itemId) {
-                return {
-                    ...item,
-                    completed: !item.completed,
-                    completedBy: !item.completed ? 'Current User' : undefined,
-                    completedAt: !item.completed ? new Date().toISOString() : undefined
-                };
-            }
-            return item;
-        });
-
-        setWorkOrder({ ...workOrder, checklistItems: updatedItems });
-
-        // Persist to backend
-        if (request) {
-            updateMaintenanceRequest(request.id, { checklistItems: updatedItems })
-                .catch(err => console.error('Failed to persist checklist:', err));
-        }
+        const item = workOrder?.checklistItems.find(i => i.id === itemId);
+        if (item) void saveProgress({ checklistItem: { id: itemId, completed: !item.completed } });
     };
 
     const updateWorkOrderStatus = async (newStatus: WorkOrderStatus) => {
@@ -720,21 +642,12 @@ export default function WorkOrderPage() {
         addToast(`Work order status updated to ${newStatus}`, 'success');
     };
 
+    // Work log, parts, checklist and costs are saved as they are entered;
+    // the assigned technicians are what is left to save.
     const handleSaveProgress = async () => {
-        if (!request || !workOrder) return;
-        try {
-            await updateMaintenanceRequest(request.id, {
-                workLog: workOrder.workLog,
-                partsUsed: workOrder.partsUsed,
-                checklistItems: workOrder.checklistItems,
-                actualCosts: workOrder.actualCosts,
-                assignedTechnicians: workOrder.assignedTechnicians
-                // Note: We don't update status here to avoid state machine conflicts
-            });
+        if (!workOrder) return;
+        if (await saveProgress({ assignedTechnicians: workOrder.assignedTechnicians })) {
             addToast('Work order progress saved successfully', 'success');
-        } catch (error) {
-            console.error('Failed to save progress:', error);
-            addToast('Failed to save work order progress', 'error');
         }
     };
 
@@ -1021,17 +934,18 @@ export default function WorkOrderPage() {
                 <div className="flex items-center gap-3">
                     <button
                         onClick={handleSaveProgress}
+                        disabled={saving}
                         className="rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] px-4 py-2 text-xs font-medium text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] shadow-sm transition-colors"
                     >
                         Save Progress
                     </button>
-                    {workOrder.status === WorkOrderStatus.IN_PROGRESS && allChecklistCompleted && !workOrder.actualCosts && (
+                    {workOrder.status === WorkOrderStatus.IN_PROGRESS && (workOrder.actualCosts || allChecklistCompleted) && (
                         <button
-                            onClick={() => setShowCostEntryModal(true)}
+                            onClick={openCostEntry}
                             disabled={viewMode !== 'GARAGE'}
                             className={`rounded-lg px-4 py-2 text-xs font-medium text-white ${viewMode === 'GARAGE' ? 'bg-blue-600 hover:bg-blue-700' : 'bg-slate-300 cursor-not-allowed opacity-50'}`}
                         >
-                            Enter Actual Costs
+                            {workOrder.actualCosts ? 'Edit Actual Costs' : 'Enter Actual Costs'}
                         </button>
                     )}
                     {workOrder.actualCosts && allChecklistCompleted && canCompleteWorkOrder && workOrder.status === WorkOrderStatus.IN_PROGRESS && (
@@ -1369,6 +1283,12 @@ export default function WorkOrderPage() {
                 </div>
             )}
 
+            {progressError && (
+                <p className="rounded-lg border border-red-500/30 p-4 text-sm text-red-400">
+                    The saved work log, parts, checklist and costs could not be loaded: {progressError}
+                </p>
+            )}
+
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
                 {/* Main Content */}
                 <div className="lg:col-span-2 space-y-8">
@@ -1672,7 +1592,7 @@ export default function WorkOrderPage() {
                                         type="checkbox"
                                         checked={item.completed}
                                         onChange={() => toggleChecklistItem(item.id)}
-                                        disabled={viewMode !== 'GARAGE'}
+                                        disabled={viewMode !== 'GARAGE' || saving}
                                         className="mt-1 h-4 w-4 rounded border-[var(--border-subtle)] text-blue-600 focus:ring-blue-500"
                                     />
                                     <div>
@@ -1828,6 +1748,7 @@ export default function WorkOrderPage() {
                                 </button>
                                 <button
                                     onClick={handleAddWorkLog}
+                                    disabled={saving}
                                     className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
                                 >
                                     {editingLogId ? 'Update Entry' : 'Add Entry'}
@@ -1911,6 +1832,7 @@ export default function WorkOrderPage() {
                                 </button>
                                 <button
                                     onClick={handleAddPart}
+                                    disabled={saving}
                                     className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
                                 >
                                     {editingPartId ? 'Update Part' : 'Add Part'}
@@ -1975,6 +1897,7 @@ export default function WorkOrderPage() {
                                 </button>
                                 <button
                                     onClick={handleCostEntry}
+                                    disabled={saving}
                                     className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
                                 >
                                     Save Costs
