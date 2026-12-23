@@ -1106,7 +1106,8 @@ export interface JobTask {
 
 export interface JobCard {
     id: string;
-    workOrderId: string;
+    requestId?: string;
+    workOrderId?: string;
     title: string;
     description?: string;
     technicianId?: string;

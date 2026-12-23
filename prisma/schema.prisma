@@ -594,6 +594,7 @@ model MaintenanceRequest {
   Vehicle             Vehicle?            @relation(fields: [vehicleId], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "fk_maintenance_requests_vehicle")
   quotations          Quotation[]
   WorkOrder           WorkOrder?
+  jobCards            JobCard[]
   qualityInspections  QualityInspection[]
   warrantyClaims      WarrantyClaim[]
   BreakdownReport     BreakdownReport?    @relation("breakdown_mr")
@@ -1129,7 +1130,9 @@ model JobCard {
   id             String   @id @default(uuid())
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
-  workOrderId    String   @map("work_order_id")
+  /// The maintenance request this card is for (what the work order screen shows).
+  requestId      String?  @map("request_id")
+  workOrderId    String?  @map("work_order_id")
   title          String
   description    String?
   technicianId   String?  @map("technician_id")
@@ -1139,9 +1142,11 @@ model JobCard {
   estimatedHours Decimal? @map("estimated_hours") @db.Decimal
   actualHours    Decimal? @map("actual_hours") @db.Decimal
 
-  WorkOrder WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
-  tasks     JobTask[]
+  MaintenanceRequest MaintenanceRequest? @relation(fields: [requestId], references: [id], onDelete: Cascade, map: "fk_jc_request")
+  WorkOrder          WorkOrder?          @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+  tasks              JobTask[]
 
+  @@index([requestId], map: "idx_job_cards_request_id")
   @@index([workOrderId], map: "idx_job_cards_work_order_id")
   @@map("job_cards")
   @@schema("public")

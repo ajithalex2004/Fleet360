@@ -11,6 +11,7 @@ import { approvalAmount } from '@/lib/maintenance/estimate-decision';
 import { approvalInProgress, withApprovalStart } from '@/lib/workflow/approvals';
 import { hasTenantWorkflow } from '@/lib/workflow-db';
 import { runAsTenant } from '@/lib/rls-scope';
+import { userName } from '@/lib/maintenance/user-name';
 import { requireAuthorizedTenant } from '@/lib/tenant-context';
 import {
   publishMaintenanceApproved,
@@ -190,7 +191,7 @@ export async function PATCH(request: NextRequest, props: { params: Promise<{ id:
                         status: data.status,
                         date: new Date(),
                         note: ruleNote ?? (typeof body.historyNote === 'string' ? body.historyNote : lastEntry?.note) ?? null,
-                        actor: (typeof lastEntry?.actor === 'string' ? lastEntry.actor : null) ?? authz.userId ?? 'system',
+                        actor: (typeof lastEntry?.actor === 'string' ? lastEntry.actor : null) ?? await userName(tx, authz.userId) ?? authz.userId ?? 'system',
                     },
                 });
             }

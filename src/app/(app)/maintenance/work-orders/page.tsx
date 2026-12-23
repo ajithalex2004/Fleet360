@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import { MaintenanceRequest, MaintenanceStatus, Garage, Vehicle } from '@/types/maintenance';
 import { getMaintenanceRequests, getGarages, getVehicles } from '@/services/maintenance-api';
 import { formatCurrency } from '@/utils/currency';
+import { statusKey } from '@/lib/maintenance/approval-rules';
+import { isWorkOrder } from '@/lib/maintenance/work-order-status';
 
 export default function WorkOrderListPage() {
     const router = useRouter();
@@ -27,12 +29,7 @@ export default function WorkOrderListPage() {
                 ]);
 
                 // Filter for requests that have reached the work order stage
-                const workOrderRequests = allRequests.filter(r =>
-                    r.status === MaintenanceStatus.UNDER_MAINTENANCE ||
-                    r.status === MaintenanceStatus.MAINTENANCE_COMPLETED ||
-                    r.status === MaintenanceStatus.PENDING_INVOICE ||
-                    r.status === MaintenanceStatus.CLOSED
-                );
+                const workOrderRequests = allRequests.filter(r => isWorkOrder(r.status));
 
                 setRequests(workOrderRequests);
 
@@ -62,7 +59,7 @@ export default function WorkOrderListPage() {
     const filteredRequests = useMemo(() => {
         return requests.filter(req => {
             // Status Filter
-            if (statusFilter !== 'All' && req.status !== statusFilter) return false;
+            if (statusFilter !== 'All' && statusKey(req.status) !== statusKey(statusFilter)) return false;
 
             // Search Filter
             if (searchQuery) {
@@ -86,6 +83,7 @@ export default function WorkOrderListPage() {
         switch (status) {
             case MaintenanceStatus.UNDER_MAINTENANCE:
                 return 'bg-blue-500/20 text-blue-300';
+            case MaintenanceStatus.READY_FOR_SERVICE:
             case MaintenanceStatus.MAINTENANCE_COMPLETED:
                 return 'bg-emerald-500/20 text-emerald-300';
             case MaintenanceStatus.PENDING_INVOICE:
@@ -142,8 +140,13 @@ export default function WorkOrderListPage() {
                 >
                     <option value="All">All Statuses</option>
                     <option value={MaintenanceStatus.UNDER_MAINTENANCE}>Under Maintenance</option>
+                    <option value={MaintenanceStatus.REPAIR_COMPLETED}>Repair Completed</option>
+                    <option value={MaintenanceStatus.QUALITY_INSPECTION}>Quality Inspection</option>
+                    <option value={MaintenanceStatus.INSPECTION_FAILED}>Inspection Failed</option>
+                    <option value={MaintenanceStatus.READY_FOR_SERVICE}>Ready For Service</option>
                     <option value={MaintenanceStatus.MAINTENANCE_COMPLETED}>Maintenance Completed</option>
                     <option value={MaintenanceStatus.PENDING_INVOICE}>Pending Invoice</option>
+                    <option value={MaintenanceStatus.INVOICE_SUBMITTED}>Invoice Submitted</option>
                     <option value={MaintenanceStatus.CLOSED}>Closed</option>
                 </select>
             </div>

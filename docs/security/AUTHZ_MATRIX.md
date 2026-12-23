@@ -71,7 +71,7 @@ Do not edit by hand: run `UPDATE_AUTHZ_MATRIX=1 npx vitest run tests/unit/authz-
 | `leasing/documents/upload` | 1 | module `leasing` | self |
 | `logistics` | 68 | module `logistics` | module `logistics` |
 | `logistics/rates/quote` | 0 | self | self |
-| `maintenance` | 23 | module `maintenance` | module `maintenance` |
+| `maintenance` | 26 | module `maintenance` | module `maintenance` |
 | `maintenance-requests` | 3 | module `maintenance` | module `maintenance` |
 | `mobile` | 1 | external | external |
 | `my-approvals` | 2 | self | self |
