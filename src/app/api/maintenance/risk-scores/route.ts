@@ -11,15 +11,17 @@ export const dynamic = 'force-dynamic';
  *    downtime days, maintenance type counts)
  *  - VehicleWarranty (active coverage today)
  *  - QualityInspection (failed inspections with no subsequent PASS)
- *
- * fleet_risk_scores (AI Platform) is not yet in the Prisma schema; the
- * aiRiskScore01 input is omitted (defaults to 0 — no AI signal).
- * When the schema is extended, add the join here.
+ *  - fleet_risk_scores (AI Platform): the Predictive Maintenance agent's latest
+ *    0–1 risk per vehicle, fed in as aiRiskScore01 (factor F10, max 5 pts).
+ *    The table is not in the Prisma schema, so it is read with raw SQL inside a
+ *    savepoint: if it is missing or the read fails, vehicles simply have no AI
+ *    signal (F10 scores 0) and the rest of the score is unaffected.
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
-import { computeRiskScore } from '@/lib/maintenance/risk-score';
+import { aiRiskMapFromRows, computeRiskScore } from '@/lib/maintenance/risk-score';
+import { bestEffortInTx } from '@/lib/db/best-effort';
 import type { RiskScoreInputs } from '@/types/maintenance';
 
 import { requireAuthorizedTenant } from '@/lib/tenant-context';
@@ -156,6 +158,18 @@ export async function GET(req: NextRequest) {
             },
         });
 
+        // ── 4b. AI predictive risk (Predictive Maintenance agent, 0–1) ─────────
+        const aiRiskRows = await bestEffortInTx(tx, 'risk-scores:fleet_risk_scores', () =>
+            tx.$queryRawUnsafe<Array<{ vehicle_id: string; risk_score: number }>>(
+                `SELECT vehicle_id, risk_score::float8 AS risk_score
+                   FROM fleet_risk_scores
+                  WHERE tenant_id = $1 AND vehicle_id = ANY($2::text[])`,
+                tenantId,
+                vehicleIds,
+            ),
+        );
+        const aiRisk = aiRiskMapFromRows(aiRiskRows);
+
         // ── 5. Build per-vehicle lookup maps ────────────────────────────────────
 
         // Failures in last 90d: BREAKDOWN, EMERGENCY, CORRECTIVE type MRs
@@ -263,7 +277,7 @@ export async function GET(req: NextRequest) {
                 downtimeDaysLast90d:  downtimeDays.get(v.id),
                 warrantyActive:       warrantySet.has(v.id),
                 failedInspections:    failedInspCount.get(v.id),
-                // aiRiskScore01 — not yet bridged (fleet_risk_scores not in schema)
+                aiRiskScore01:        aiRisk.get(v.id),
             };
 
             return computeRiskScore(inp);
