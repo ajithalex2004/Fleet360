@@ -4,6 +4,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 import type { Prisma } from '@prisma/client';
+import { MaintenanceStatus } from '@/types/maintenance';
+import { statusKey } from '@/lib/maintenance/approval-rules';
+import { canInspect, findRequest, parseInspection } from '@/lib/maintenance/job-cards';
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 import {
   publishInspectionPassed,
@@ -37,7 +40,7 @@ export async function GET(
         } catch (e) {
             console.error('Failed to fetch quality inspections:', e);
             return NextResponse.json(
-                { error: 'Internal Server Error', details: String(e) },
+                { error: 'Could not load or save the inspection' },
                 { status: 500 },
             );
         }
@@ -51,8 +54,8 @@ export async function GET(
 //   overallResult: 'PASS' | 'FAIL' | 'PENDING'
 //
 // Side-effect: advances MaintenanceRequest.status:
-//   PASS  → READY_FOR_SERVICE
-//   FAIL  → INSPECTION_FAILED
+//   PASS  → Ready For Service
+//   FAIL  → Inspection Failed
 export async function POST(
     request: NextRequest,
     props: { params: Promise<{ id: string }> },
@@ -68,33 +71,56 @@ export async function POST(
   return withTenantRls(prisma, tenantId, async (tx) => {
     try {
             const { id } = params;
-            const body = stripTenantOwnershipFields(await request.json());
+            const parsed = parseInspection(stripTenantOwnershipFields(await request.json().catch(() => ({}))));
+            if (!parsed.ok) return NextResponse.json({ error: parsed.error }, { status: 400 });
+            const { overallResult, inspectorId, inspectorName, notes, checklist } = parsed.data;
 
-            const overallResult: string = (body.overallResult as string | undefined) ?? 'PENDING';
+            const existing = await findRequest(tx, tenantId, id);
+            if (!existing) return NextResponse.json({ error: 'Request not found' }, { status: 404 });
+            if (overallResult !== 'PENDING' && !canInspect(existing.status)) {
+                return NextResponse.json(
+                    { error: `An inspection can only be recorded while the vehicle is in repair (this request is "${existing.status ?? 'not started'}")` },
+                    { status: 409 },
+                );
+            }
 
             const inspection = await tx.qualityInspection.create({
                 data: {
                     tenantId,
                     requestId:     id,
-                    inspectorId:   (body.inspectorId as string | undefined)   ?? null,
-                    inspectorName: (body.inspectorName as string | undefined) ?? null,
+                    inspectorId,
+                    inspectorName,
                     overallResult,
-                    notes:         (body.notes as string | undefined)         ?? null,
+                    notes,
                     inspectedAt:   overallResult !== 'PENDING' ? new Date() : null,
-                    checklist:     (body.checklist ?? []) as Prisma.InputJsonValue,
+                    checklist:     checklist as Prisma.InputJsonValue,
                 },
             });
 
             // Advance request status based on result + publish inspection event
             if (overallResult === 'PASS' || overallResult === 'FAIL') {
+                // Statuses are stored in Title Case; this wrote READY_FOR_SERVICE /
+                // INSPECTION_FAILED, which no screen or report recognises.
                 const nextStatus = overallResult === 'PASS'
-                    ? 'READY_FOR_SERVICE'
-                    : 'INSPECTION_FAILED';
+                    ? MaintenanceStatus.READY_FOR_SERVICE
+                    : MaintenanceStatus.INSPECTION_FAILED;
 
                 const mr = await tx.maintenanceRequest.update({
                     where: { id },
                     data:  { status: nextStatus },
                 });
+                if (statusKey(existing.status) !== statusKey(nextStatus)) {
+                    await tx.statusHistory.create({
+                        data: {
+                            tenantId,
+                            maintenanceRequestId: id,
+                            status: nextStatus,
+                            date: new Date(),
+                            note: `Quality inspection: ${overallResult}`,
+                            actor: inspectorName ?? authz.userId ?? 'system',
+                        },
+                    });
+                }
 
                 const mrTenantId = mr.tenantId;
                 if (mrTenantId) {
@@ -126,7 +152,7 @@ export async function POST(
         } catch (e) {
             console.error('Failed to create quality inspection:', e);
             return NextResponse.json(
-                { error: 'Internal Server Error', details: String(e) },
+                { error: 'Could not load or save the inspection' },
                 { status: 500 },
             );
         }

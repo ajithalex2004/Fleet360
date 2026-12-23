@@ -21,7 +21,6 @@ import {
     // Phase C
     JobCard,
     JobCardStatus,
-    JobTask,
     QualityInspectionRecord,
     QCItemResult,
     QCChecklistItem,
@@ -37,6 +36,19 @@ import { Permission, hasPermission, getCurrentUserRole } from '@/services/rbac';
 import { useToast } from '@/contexts/ToastContext';
 import { ACTIVE_TOGGLE } from '@/lib/ui/toggle';
 import { displayCode } from '@/lib/ui/display-id';
+import { toJobCard } from '@/lib/maintenance/job-cards';
+
+/** Calls the API; throws its own error message when it refuses. */
+async function send(url: string, method: string, body?: unknown): Promise<Record<string, unknown>> {
+    const res = await fetch(url, {
+        method,
+        cache: 'no-store',
+        ...(body !== undefined ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(json?.message ?? json?.error ?? `Request failed (${res.status})`);
+    return json;
+}
 
 export default function WorkOrderPage() {
     const params = useParams();
@@ -155,6 +167,24 @@ export default function WorkOrderPage() {
         checklist: DEFAULT_QC_CHECKLIST,
     });
 
+    const [saving, setSaving] = useState(false);
+    const [cardsError, setCardsError] = useState<string | null>(null);
+    const [qcError, setQCError] = useState<string | null>(null);
+
+    // Saved job cards and the latest inspection.
+    useEffect(() => {
+        let cancelled = false;
+        const id = encodeURIComponent(requestId);
+        const message = (e: unknown) => (e instanceof Error ? e.message : 'Could not load');
+        send(`/api/maintenance/${id}/job-cards`, 'GET')
+            .then(rows => { if (!cancelled) { setJobCards((rows as unknown as Record<string, unknown>[]).map(toJobCard)); setCardsError(null); } })
+            .catch(e => { if (!cancelled) setCardsError(message(e)); });
+        send(`/api/maintenance/${id}/quality-inspection`, 'GET')
+            .then(rows => { if (!cancelled) { setQCResult((rows as unknown as QualityInspectionRecord[])[0] ?? null); setQCError(null); } })
+            .catch(e => { if (!cancelled) setQCError(message(e)); });
+        return () => { cancelled = true; };
+    }, [requestId]);
+
     // RBAC
     const currentUserRole = getCurrentUserRole();
     const canCompleteWorkOrder = hasPermission(currentUserRole, Permission.COMPLETE_MAINTENANCE);
@@ -225,7 +255,11 @@ export default function WorkOrderPage() {
     const mapMaintenanceStatusToWorkOrderStatus = (status: MaintenanceStatus): WorkOrderStatus => {
         switch (status) {
             case MaintenanceStatus.UNDER_MAINTENANCE:
+            case MaintenanceStatus.INSPECTION_FAILED: // back with the garage
                 return WorkOrderStatus.IN_PROGRESS;
+            case MaintenanceStatus.QUALITY_INSPECTION:
+            case MaintenanceStatus.READY_FOR_SERVICE: // passed; the work order can be completed
+                return WorkOrderStatus.QUALITY_CHECK;
             case MaintenanceStatus.MAINTENANCE_COMPLETED:
                 return WorkOrderStatus.COMPLETED;
             case MaintenanceStatus.PENDING_INVOICE:
@@ -847,85 +881,93 @@ export default function WorkOrderPage() {
         return { parts, labor, other, total };
     };
 
-    // Phase C: Job Card handlers
-    const handleSaveJobCard = () => {
+    // Phase C: Job Card handlers. The screen changes only once the server has saved.
+    const cardsUrl = `/api/maintenance/${encodeURIComponent(requestId)}/job-cards`;
+    const putCard = async (cardId: string, body: Record<string, unknown>) => {
+        const saved = toJobCard(await send(`${cardsUrl}/${cardId}`, 'PUT', body));
+        setJobCards(prev => prev.map(c => (c.id === cardId ? saved : c)));
+    };
+
+    /** Runs one save at a time; a failure is shown and leaves the screen as it was. */
+    const save = async (action: () => Promise<void>) => {
+        if (saving) return false;
+        setSaving(true);
+        try {
+            await action();
+            return true;
+        } catch (err) {
+            addToast(err instanceof Error ? err.message : 'Could not save', 'error');
+            return false;
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const handleSaveJobCard = async () => {
         if (!jobCardForm.title.trim()) {
             addToast('Job card title is required', 'error');
             return;
         }
-        if (editingJobCardId) {
-            setJobCards(prev => prev.map(c =>
-                c.id === editingJobCardId
-                    ? { ...c, title: jobCardForm.title, description: jobCardForm.description, technicianId: jobCardForm.technicianId, technicianName: jobCardForm.technicianName, estimatedHours: jobCardForm.estimatedHours || undefined, status: jobCardForm.status }
-                    : c
-            ));
-        } else {
-            const newCard: JobCard = {
-                id: `jc-${Date.now()}`,
-                workOrderId: workOrder?.id ?? '',
-                title: jobCardForm.title,
-                description: jobCardForm.description || undefined,
-                technicianId: jobCardForm.technicianId || undefined,
-                technicianName: jobCardForm.technicianName || undefined,
-                estimatedHours: jobCardForm.estimatedHours || undefined,
-                status: jobCardForm.status,
-                tasks: jobCardForm.newTaskDesc.trim()
-                    ? [{ id: `jt-${Date.now()}`, jobCardId: `jc-${Date.now()}`, description: jobCardForm.newTaskDesc.trim(), completed: false }]
-                    : [],
-                createdAt: new Date().toISOString(),
-            };
-            setJobCards(prev => [...prev, newCard]);
-        }
+        const fields = {
+            title: jobCardForm.title,
+            description: jobCardForm.description || null,
+            technicianId: jobCardForm.technicianId || null,
+            technicianName: jobCardForm.technicianName || null,
+            estimatedHours: jobCardForm.estimatedHours || null,
+            status: jobCardForm.status,
+        };
+        const ok = await save(async () => {
+            if (editingJobCardId) {
+                await putCard(editingJobCardId, fields);
+            } else {
+                const task = jobCardForm.newTaskDesc.trim();
+                const created = toJobCard(await send(cardsUrl, 'POST', { ...fields, tasks: task ? [task] : [] }));
+                setJobCards(prev => [...prev, created]);
+            }
+        });
+        if (!ok) return;
+        addToast(editingJobCardId ? 'Job card updated' : 'Job card created', 'success');
         setShowJobCardModal(false);
         setEditingJobCardId(null);
         setJobCardForm(DEFAULT_JOB_CARD_FORM);
-        addToast(editingJobCardId ? 'Job card updated' : 'Job card created', 'success');
+    };
+
+    const handleDeleteJobCard = (card: JobCard) => {
+        if (!window.confirm(`Delete job card "${card.title}"?`)) return;
+        void save(async () => {
+            await send(`${cardsUrl}/${card.id}`, 'DELETE');
+            setJobCards(prev => prev.filter(c => c.id !== card.id));
+        });
     };
 
     const handleToggleJobTask = (cardId: string, taskId: string) => {
-        setJobCards(prev => prev.map(c =>
-            c.id !== cardId ? c : {
-                ...c,
-                tasks: c.tasks.map(t =>
-                    t.id !== taskId ? t : {
-                        ...t,
-                        completed: !t.completed,
-                        completedAt: !t.completed ? new Date().toISOString() : undefined,
-                    }
-                ),
-            }
-        ));
+        const task = jobCards.find(c => c.id === cardId)?.tasks.find(t => t.id === taskId);
+        if (!task) return;
+        void save(() => putCard(cardId, { tasksToToggle: [{ id: taskId, completed: !task.completed }] }));
     };
 
-    const handleAddTaskToCard = (cardId: string, desc: string) => {
-        if (!desc.trim()) return;
-        const newTask: JobTask = {
-            id: `jt-${Date.now()}`,
-            jobCardId: cardId,
-            description: desc.trim(),
-            completed: false,
-        };
-        setJobCards(prev => prev.map(c =>
-            c.id === cardId ? { ...c, tasks: [...c.tasks, newTask] } : c
-        ));
+    const handleAddTaskToCard = async (cardId: string, desc: string) => {
+        if (!desc.trim()) return false;
+        return save(() => putCard(cardId, { tasksToAdd: [desc.trim()] }));
     };
 
     // Phase C: QC handler
-    const handleSubmitQC = () => {
-        const hasAnyFail = qcForm.checklist.some(i => i.result === 'FAIL');
-        const overallResult: QualityInspectionRecord['overallResult'] = hasAnyFail ? 'FAIL' : 'PASS';
-        const record: QualityInspectionRecord = {
-            id: `qc-${Date.now()}`,
-            requestId: request?.id ?? '',
-            tenantId: '',
-            inspectorName: qcForm.inspectorName || 'QC Inspector',
-            overallResult,
-            notes: qcForm.notes,
-            inspectedAt: new Date().toISOString(),
-            checklist: qcForm.checklist,
-            createdAt: new Date().toISOString(),
-        };
-        setQCResult(record);
+    const handleSubmitQC = async () => {
+        const overallResult = qcForm.checklist.some(i => i.result === 'FAIL') ? 'FAIL' : 'PASS';
+        const ok = await save(async () => {
+            const record = await send(`/api/maintenance/${encodeURIComponent(requestId)}/quality-inspection`, 'POST', {
+                inspectorName: qcForm.inspectorName,
+                notes: qcForm.notes,
+                checklist: qcForm.checklist,
+                overallResult,
+            });
+            setQCResult(record as unknown as QualityInspectionRecord);
+        });
+        if (!ok) return;
+        // The server has moved the request on to this status.
+        const status = overallResult === 'PASS' ? MaintenanceStatus.READY_FOR_SERVICE : MaintenanceStatus.INSPECTION_FAILED;
+        setRequest(prev => (prev ? { ...prev, status } : prev));
+        setWorkOrder(prev => (prev ? { ...prev, status: mapMaintenanceStatusToWorkOrderStatus(status) } : prev));
         setShowQCModal(false);
         addToast(
             overallResult === 'PASS'
@@ -1511,7 +1553,9 @@ export default function WorkOrderPage() {
                             </button>
                         </div>
 
-                        {jobCards.length === 0 ? (
+                        {cardsError ? (
+                            <p className="text-sm text-red-400 text-center py-8">{cardsError}</p>
+                        ) : jobCards.length === 0 ? (
                             <p className="text-sm text-[var(--text-faint)] text-center py-8">
                                 No job cards yet — break the work order into assignable cards
                             </p>
@@ -1549,7 +1593,7 @@ export default function WorkOrderPage() {
                                                         className="text-xs text-[var(--text-muted)] hover:text-blue-400"
                                                     >Edit</button>
                                                     <button
-                                                        onClick={() => setJobCards(prev => prev.filter(c => c.id !== card.id))}
+                                                        onClick={() => handleDeleteJobCard(card)}
                                                         className="text-xs text-[var(--text-muted)] hover:text-red-400"
                                                     >Delete</button>
                                                 </div>
@@ -1564,6 +1608,7 @@ export default function WorkOrderPage() {
                                                             <input
                                                                 type="checkbox"
                                                                 checked={task.completed}
+                                                                disabled={saving}
                                                                 onChange={() => handleToggleJobTask(card.id, task.id)}
                                                                 className="h-3 w-3 rounded border-[var(--border-strong)] text-blue-600"
                                                             />
@@ -1683,6 +1728,7 @@ export default function WorkOrderPage() {
                                 </div>
                             </div>
                         ) : (
+                            qcError ? <p className="text-xs text-red-400">{qcError}</p> :
                             <p className="text-xs text-[var(--text-faint)] italic">No inspection run yet. Trigger once the work order reaches Quality Check.</p>
                         )}
                     </div>
@@ -2141,9 +2187,10 @@ export default function WorkOrderPage() {
                             </button>
                             <button
                                 onClick={handleSaveJobCard}
-                                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+                                disabled={saving}
+                                className="disabled:opacity-60 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
                             >
-                                {editingJobCardId ? 'Save Changes' : 'Create Card'}
+                                {saving ? 'Saving…' : editingJobCardId ? 'Save Changes' : 'Create Card'}
                             </button>
                         </div>
                     </div>
@@ -2221,9 +2268,10 @@ export default function WorkOrderPage() {
                             </button>
                             <button
                                 onClick={handleSubmitQC}
-                                className="rounded-lg bg-purple-600 px-4 py-2 text-sm font-medium text-white hover:bg-purple-700"
+                                disabled={saving}
+                                className="disabled:opacity-60 rounded-lg bg-purple-600 px-4 py-2 text-sm font-medium text-white hover:bg-purple-700"
                             >
-                                Submit Inspection
+                                {saving ? 'Saving…' : 'Submit Inspection'}
                             </button>
                         </div>
                     </div>
@@ -2234,12 +2282,12 @@ export default function WorkOrderPage() {
 }
 
 // ─── helper: inline "quick add task" row per job card ───────────────────────
-function QuickAddTask({ cardId, onAdd }: { cardId: string; onAdd: (cardId: string, desc: string) => void }) {
+function QuickAddTask({ cardId, onAdd }: { cardId: string; onAdd: (cardId: string, desc: string) => Promise<boolean> }) {
     const [desc, setDesc] = useState('');
     return (
         <form
             className="mt-2 flex gap-2"
-            onSubmit={(e) => { e.preventDefault(); onAdd(cardId, desc); setDesc(''); }}
+            onSubmit={async (e) => { e.preventDefault(); if (await onAdd(cardId, desc)) setDesc(''); }}
         >
             <input
                 type="text"
