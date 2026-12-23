@@ -184,7 +184,7 @@ function f9_warrantyStatus(inp: RiskScoreInputs): RiskFactor {
 
 /** F10 — Predictive risk (max 5 pts) — bridges to AI Platform */
 function f10_predictiveRisk(inp: RiskScoreInputs): RiskFactor {
-    const ai01 = inp.aiRiskScore01 ?? 0;
+    const ai01 = Number.isFinite(inp.aiRiskScore01) ? (inp.aiRiskScore01 as number) : 0;
     const score = clamp(Math.round(ai01 * 5), 0, 5);
     return {
         key:      'predictive_risk',
@@ -196,6 +196,28 @@ function f10_predictiveRisk(inp: RiskScoreInputs): RiskFactor {
             ? `AI confidence ${Math.round(ai01 * 100)}% failure within window`
             : 'No AI prediction available',
     };
+}
+
+// ── AI bridge ─────────────────────────────────────────────────────────────────
+
+/**
+ * Builds the per-vehicle `aiRiskScore01` lookup from `fleet_risk_scores` rows,
+ * which the Predictive Maintenance agent upserts with `risk_score` on a 0–1
+ * scale. Values arrive from SQL as number, string or Decimal; anything that is
+ * not a finite number is dropped (that vehicle then has no AI signal) and the
+ * rest are clamped to [0, 1].
+ */
+export function aiRiskMapFromRows(
+    rows: ReadonlyArray<{ vehicle_id: unknown; risk_score: unknown }> | null | undefined,
+): Map<string, number> {
+    const out = new Map<string, number>();
+    for (const row of rows ?? []) {
+        if (row.vehicle_id == null) continue;
+        const value = Number(row.risk_score);
+        if (!Number.isFinite(value)) continue;
+        out.set(String(row.vehicle_id), clamp(value, 0, 1));
+    }
+    return out;
 }
 
 // ── main export ───────────────────────────────────────────────────────────────
