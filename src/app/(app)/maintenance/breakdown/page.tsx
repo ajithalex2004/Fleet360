@@ -1,4 +1,5 @@
 'use client';
+import { requestStatus } from '@/lib/maintenance/approval-rules';
 import { KpiCard, StatGrid } from '@/components/ui/page-theme';
 
 import { useCallback, useEffect, useState } from 'react';
@@ -386,7 +387,7 @@ export default function BreakdownPage() {
                                     <dd className="text-[var(--text-muted)] flex items-center gap-1">
                                         <Wrench className="h-3.5 w-3.5" />
                                         {selected.MaintenanceRequest.workOrderNo ?? selected.MaintenanceRequest.id}
-                                        <span className="text-[var(--text-faint)]">({selected.MaintenanceRequest.status})</span>
+                                        <span className="text-[var(--text-faint)]">({requestStatus(selected.MaintenanceRequest.status)})</span>
                                     </dd>
                                 </div>
                             )}

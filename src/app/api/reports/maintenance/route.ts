@@ -1,6 +1,7 @@
 export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
+import { requestStatus } from '@/lib/maintenance/approval-rules';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 import { requireAuthorizedTenant } from '@/lib/tenant-context';
@@ -60,7 +61,7 @@ export async function GET(req: NextRequest) {
           category: r.maintenanceType || 'General',
           cost: Number(r.actualCost ?? r.estimatedCost ?? 0),
           description: r.description || '',
-          status: toBadgeStatus(r.status),
+          status: toBadgeStatus(requestStatus(r.status)),
         };
       });
 

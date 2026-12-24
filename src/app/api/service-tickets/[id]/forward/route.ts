@@ -16,6 +16,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
+import { REQUESTED } from '@/lib/maintenance/approval-rules';
 import {
   type TicketDepartment,
   type TicketPriority,
@@ -164,7 +165,7 @@ export async function POST(req: NextRequest, { params }: RouteParams) {
             vehicleId: existing.vehicle_id || null,
             driverId: existing.related_driver_id || null,
             description: `[Forwarded from Service Ticket ${existing.readable_id || existing.id}] ${existing.title}${body.forwardNotes ? `\n\nNotes: ${body.forwardNotes}` : ''}`,
-            status: 'Open',
+            status: REQUESTED,
             priority: (body.priority || existing.priority || 'Medium'),
             maintenanceType: 'Corrective',
             workOrderNo,

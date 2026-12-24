@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 import { runAsTenant } from '@/lib/rls-scope';
+import { REQUESTED } from '@/lib/maintenance/approval-rules';
 import { publishBreakdownReported } from '@/lib/maintenance/publish-event';
 
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
@@ -149,7 +150,7 @@ export async function POST(request: NextRequest) {
                     driverId:         body.driverId ?? null,
                     maintenanceType:  'BREAKDOWN',
                     priority:         'HIGH',
-                    status:           'Open',
+                    status:           REQUESTED,
                     description:      `Breakdown (${body.breakdownType ?? 'OTHER'})${body.location ? ' at ' + body.location : ''}. Report: ${reportNo}`,
                     requestDate:      new Date(),
                     maintenanceJobs:  [],

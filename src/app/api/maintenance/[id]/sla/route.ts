@@ -5,6 +5,7 @@ export const dynamic = 'force-dynamic';
  * Returns a computed SLASnapshot for one MaintenanceRequest.
  */
 import { NextRequest, NextResponse } from 'next/server';
+import { requestStatus } from '@/lib/maintenance/approval-rules';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 import { computeSLASnapshot } from '@/lib/maintenance/sla-engine';
@@ -55,7 +56,7 @@ export async function GET(
             driverId:        mr.driverId ?? '',
             requestDate:     mr.requestDate?.toISOString() ?? mr.createdAt?.toISOString() ?? new Date().toISOString(),
             description:     mr.description ?? '',
-            status:          (mr.status ?? 'Requested') as MaintenanceRequest['status'],
+            status:          requestStatus(mr.status) as MaintenanceRequest['status'],
             priority:        mr.priority as MaintenanceRequest['priority'],
             maintenanceType: mr.maintenanceType as MaintenanceRequest['maintenanceType'],
             completionDate:  mr.completionDate?.toISOString(),

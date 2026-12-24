@@ -3,6 +3,7 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
+import { requestStatus, withRequestStatus } from '@/lib/maintenance/approval-rules';
 
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 export async function GET(req: NextRequest) {
@@ -29,7 +30,7 @@ export async function GET(req: NextRequest) {
                 },
                 orderBy: { createdAt: 'desc' }
             });
-            return NextResponse.json(JSON.parse(JSON.stringify(requests)));
+            return NextResponse.json(JSON.parse(JSON.stringify(requests.map(withRequestStatus))));
         } catch (e) {
             console.error('Failed to fetch maintenance requests:', e);
             return NextResponse.json({ error: 'Internal Server Error', details: String(e) }, { status: 500 });
@@ -63,7 +64,7 @@ export async function POST(request: NextRequest) {
                     vehicleId: body.vehicleId || body.vehicle_id,
                     driverId: body.driverId || body.driver_id,
                     description: body.description,
-                    status: body.status || 'Open',
+                    status: requestStatus(body.status),
                     priority: body.priority || 'Medium',
                     maintenanceType: body.maintenanceType || body.maintenance_type,
                     workOrderNo: body.workOrderNo || body.work_order_no,

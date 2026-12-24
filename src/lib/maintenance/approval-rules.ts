@@ -115,6 +115,22 @@ export const autoApproveRule = (rules: ApprovalRuleRow[], cost: number | null | 
 
 /** Normalised status text: "Estimation Approved", "ESTIMATION_APPROVED" → "estimation approved". */
 export const statusKey = (s: unknown) => (typeof s === 'string' ? s.replace(/[_-]+/g, ' ').trim().toLowerCase() : '');
+
+export const REQUESTED = 'Requested';
+/**
+ * A request's status, with "Open" and blank read as Requested. The create
+ * form, breakdown reports and forwarded service tickets used to save "Open",
+ * which no approval screen, status menu or approval rule knows, so those
+ * requests could not move on. Rows already saved that way are read through
+ * this, and take a real status the next time theirs changes.
+ */
+export const requestStatus = (s: unknown): string => {
+  const key = statusKey(s);
+  return key === '' || key === 'open' ? REQUESTED : (s as string);
+};
+/** The request with its status read through requestStatus. */
+export const withRequestStatus = <T extends { status?: string | null }>(r: T): T => ({ ...r, status: requestStatus(r.status) });
+
 export const ESTIMATION_APPROVED = 'Estimation Approved';
 export const PENDING_ESTIMATION_APPROVAL = 'Pending Estimation Approval';
 export const UNDER_ESTIMATION = 'Under Estimation';
