@@ -5,7 +5,7 @@
 import crypto from 'crypto';
 import type { DrayageDbClient } from './types';
 import { DRAYAGE_AWAITING_TOKEN, DRAYAGE_L2_TOKEN_PREBOOKED } from './types';
-import { canPrebookL2Token } from './status-rules';
+import { assertCoupledJobKeepsTruck, canPrebookL2Token } from './status-rules';
 import { resolveOperationalMilestoneLocation } from './locations';
 import { sendDispatchChatMessage, ensureDrayageSchema, recordDrayageStatusLog } from './shared';
 import { findBest4FactorAssetsForRampPickup } from './l2-automation';
@@ -748,6 +748,7 @@ export async function swapTractorForPortSlotRescue(
   if (!job) {
     throw new Error('Drayage job not found');
   }
+  assertCoupledJobKeepsTruck(job);
 
   const terminalName = String(job.terminal_name ?? 'Jebel Ali Port - Terminal 1');
   const containerSize = String(job.container_size ?? '40HC');

@@ -25,9 +25,18 @@ import type {
   StreetTurnRecommendation,
   Vehicle4FactorScore,
 } from './types';
-import type { DrayageAutomationConfig } from '@/lib/logistics/drayage-domain';
+import type { CoupledDispatchMode, DrayageAutomationConfig } from '@/lib/logistics/drayage-domain';
+import { CoupledTruckSection, type CoupledNextCheck } from './CoupledTruckSection';
 
 export interface AssignFleetModalProps {
+  /** Set when the pair starts from a coupled L1: the truck, driver and chassis are locked to that job's own. */
+  coupledMode: CoupledDispatchMode | null;
+  coupledCheck: CoupledNextCheck;
+  setCoupledCheck: (check: CoupledNextCheck) => void;
+  acceptCoupledRisk: boolean;
+  setAcceptCoupledRisk: (accept: boolean) => void;
+  nextL1TokenInput: string;
+  setNextL1TokenInput: (token: string) => void;
   assigningJob: DrayageJob | null;
   activeStreetTurnPair: StreetTurnRecommendation | null;
   isBogieAssign: boolean;
@@ -67,6 +76,13 @@ export interface AssignFleetModalProps {
 }
 
 export function AssignFleetModal({
+  coupledMode,
+  coupledCheck,
+  setCoupledCheck,
+  acceptCoupledRisk,
+  setAcceptCoupledRisk,
+  nextL1TokenInput,
+  setNextL1TokenInput,
   assigningJob,
   activeStreetTurnPair,
   isBogieAssign,
@@ -266,6 +282,21 @@ export function AssignFleetModal({
             </div>
           )}
 
+          {coupledMode && activeStreetTurnPair && (
+            <CoupledTruckSection
+              job={activeStreetTurnPair.inboundJob}
+              nextJob={activeStreetTurnPair.outboundJob}
+              mode={coupledMode}
+              hasMoreLegs={Boolean(activeStreetTurnPair.leg3Job)}
+              check={coupledCheck}
+              onCheck={setCoupledCheck}
+              acceptRisk={acceptCoupledRisk}
+              setAcceptRisk={setAcceptCoupledRisk}
+            />
+          )}
+
+          {!coupledMode && (
+          <>
           {/* Select Prime Mover */}
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">
@@ -476,6 +507,9 @@ export function AssignFleetModal({
             />
           </div>
 
+          </>
+          )}
+
           {/* L2 Empty Return Terminal Selector (Unlocked from EN_ROUTE_WAREHOUSE through L2 - PENDING) */}
           {assigningJob && !isBogieAssign && !activeStreetTurnPair && canChangeDrayageReturnTerminal(assigningJob) && (
             <div className="space-y-2 p-3.5 rounded-xl bg-cyan-500/10 border border-cyan-500/30">
@@ -514,6 +548,7 @@ export function AssignFleetModal({
           )}
 
           {/* Port Gate Token & PCS Pre-Dispatch Interlock + 2-Hour Slot Time Window */}
+          {coupledMode !== 'PLAN_NEXT' && (
           <div className="space-y-3 p-3.5 rounded-xl bg-[var(--bg-main)]/60 border border-[var(--border-subtle)]">
             <div className="flex items-center justify-between">
               <label className="font-semibold text-[var(--text-main)] flex items-center gap-1.5">
@@ -529,7 +564,7 @@ export function AssignFleetModal({
             <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
               <div className="sm:col-span-5 space-y-1">
                 <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] block">
-                  Token / Appointment Code
+                  {coupledMode === 'RETURN_TO_PORT' ? 'L2 Drop Token *' : 'Token / Appointment Code'}
                 </span>
                 <input
                   type="text"
@@ -571,6 +606,21 @@ export function AssignFleetModal({
               </div>
             </div>
 
+            {coupledMode === 'RETURN_TO_PORT' && activeStreetTurnPair && (
+              <label className="block space-y-1">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] block">
+                  Next L1 Pickup Token ({activeStreetTurnPair.outboundJob.jobCode}) *
+                </span>
+                <input
+                  type="text"
+                  value={nextL1TokenInput}
+                  onChange={(e) => setNextL1TokenInput(e.target.value.toUpperCase())}
+                  placeholder="e.g. DPW-T1-884121"
+                  className="w-full px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-main)] font-mono font-bold uppercase outline-none focus:border-blue-500 text-xs"
+                />
+              </label>
+            )}
+
             <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)] pt-0.5">
               <span>
                 Selected Port Gate Window:{' '}
@@ -608,6 +658,7 @@ export function AssignFleetModal({
               </div>
             )}
           </div>
+          )}
         </div>
 
         <div className="pt-3 border-t border-[var(--border-subtle)] flex items-center justify-end gap-2">
@@ -621,11 +672,19 @@ export function AssignFleetModal({
           <button
             type="button"
             onClick={handleConfirmAssignment}
-            disabled={submittingAssign}
+            disabled={
+              submittingAssign ||
+              (coupledMode !== null &&
+                (coupledCheck.loading ||
+                  coupledCheck.blockers.length > 0 ||
+                  (coupledCheck.warnings.length > 0 && !acceptCoupledRisk)))
+            }
             className="px-4 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-bold hover:bg-blue-500 transition-colors shadow-sm disabled:opacity-50"
           >
             {submittingAssign
     ? 'Assigning Assets...'
+    : coupledMode === 'PLAN_NEXT'
+    ? 'Plan Next Job'
     : activeStreetTurnPair
     ? 'Confirm'
     : isBogieAssign

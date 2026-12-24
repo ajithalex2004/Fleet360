@@ -15,6 +15,7 @@ export * from './drayage/jobs';
 export * from './drayage/execution-telemetry';
 export * from './drayage/l2-automation';
 export * from './drayage/smart-optimizers';
+export * from './drayage/coupled-dispatch';
 export * from './drayage/merge-chain-rules';
 export * from './drayage/pcs-edi';
 export * from './drayage/allowances';

@@ -191,6 +191,44 @@ export function isDrayageJobCoupled(job: {
   return flag && !detached && COUPLED_PLACEMENT_STATUSES.has(s);
 }
 
+/** A coupled L1 can't be (re)assigned: its container is on its own truck until the trailer is detached. */
+export function assertCoupledJobKeepsTruck(job: Record<string, unknown>): void {
+  if (String(job.job_phase || '').toUpperCase() === 'L2' || !isDrayageJobCoupled(job)) return;
+  const plate = job.assigned_vehicle_plate ? String(job.assigned_vehicle_plate) : 'its truck';
+  throw new Error(
+    `${String(job.job_code || 'This job')} is still coupled to ${plate}, so it can't be assigned again. Use Return to Port on the same truck, or detach the trailer first to use another truck.`,
+  );
+}
+
+/** The truck, driver and chassis a coupled L1 is locked to. Throws when the caller asked for a different one. */
+export function resolveCoupledTruck(
+  job: Record<string, unknown>,
+  requested: { vehicleId?: string; driverId?: string; trailerId?: string },
+) {
+  const code = String(job.job_code || 'This job');
+  if (!job.assigned_vehicle_id || !job.assigned_driver_id || !job.assigned_trailer_id) {
+    throw new Error(`${code} has no truck, driver or chassis on it, so it can't be dispatched as a coupled job.`);
+  }
+  const truck = {
+    vehicleId: String(job.assigned_vehicle_id),
+    vehiclePlate: String(job.assigned_vehicle_plate || ''),
+    driverId: String(job.assigned_driver_id),
+    driverName: String(job.assigned_driver_name || ''),
+    trailerId: String(job.assigned_trailer_id),
+    trailerPlate: String(job.assigned_trailer_plate || ''),
+  };
+  if (
+    (requested.vehicleId && requested.vehicleId !== truck.vehicleId) ||
+    (requested.driverId && requested.driverId !== truck.driverId) ||
+    (requested.trailerId && requested.trailerId !== truck.trailerId)
+  ) {
+    throw new Error(
+      `${code} is still coupled to ${truck.vehiclePlate || 'its truck'}: it must keep that truck, driver and chassis. Detach the trailer first to use another truck.`,
+    );
+  }
+  return truck;
+}
+
 /** Return to Port label for a coupled L1: an import goes back empty, an export goes back full. */
 export function resolveCoupledReturnLabel(shipmentType?: string | null): 'Return Empty to Port' | 'Return FCL to Port' {
   return String(shipmentType || 'IMPORT').trim().toUpperCase() === 'EXPORT' ? 'Return FCL to Port' : 'Return Empty to Port';

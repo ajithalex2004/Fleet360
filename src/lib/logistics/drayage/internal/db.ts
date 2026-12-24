@@ -4,6 +4,7 @@
  */
 import crypto from 'crypto';
 import type { DrayageDbClient } from '../types';
+import { DRAYAGE_UNLOAD_LOAD_COMPLETE } from '../types';
 import { computeHaversineKm } from '../locations';
 import { estimateMergeDropAt, evaluateNextL1Row } from '../merge-chain-rules';
 
@@ -68,7 +69,9 @@ export async function releasePlannedNextJob(
 /** Planned-next-job context: return terminal, chassis and the expected drop time (after the ETC if later). */
 export async function loadPlanContext(db: DrayageDbClient, tenantId: string, sourceJobId: string, now: Date) {
   const ctx = await loadMergeContext(db, tenantId, sourceJobId);
-  const etcMs = ctx.l1.etc_time ? new Date(String(ctx.l1.etc_time)).getTime() : NaN;
+  // Unloading / loading already complete: the truck leaves now, whatever the ETC said
+  const doneAtCustomer = String(ctx.l1.status || '').toUpperCase() === DRAYAGE_UNLOAD_LOAD_COMPLETE;
+  const etcMs = !doneAtCustomer && ctx.l1.etc_time ? new Date(String(ctx.l1.etc_time)).getTime() : NaN;
   const leaveAt = Number.isFinite(etcMs) && etcMs > now.getTime() ? new Date(etcMs) : now;
   const expectedDrop = estimateMergeDropAt(ctx.distanceKm, leaveAt);
   return { ...ctx, expectedDrop };
