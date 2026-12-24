@@ -201,6 +201,18 @@ function f10_predictiveRisk(inp: RiskScoreInputs): RiskFactor {
 // ── AI bridge ─────────────────────────────────────────────────────────────────
 
 /**
+ * Oldest prediction still counted, in days. The agent rescores every vehicle
+ * nightly, so an older row means its runs have been failing or are switched
+ * off; the vehicle then has no AI signal rather than an outdated one.
+ */
+export const AI_RISK_MAX_AGE_DAYS = 7;
+
+/** Predictions scored before this moment are ignored. */
+export function aiRiskCutoff(now: Date): Date {
+    return new Date(now.getTime() - AI_RISK_MAX_AGE_DAYS * 24 * 60 * 60 * 1000);
+}
+
+/**
  * Builds the per-vehicle `aiRiskScore01` lookup from `fleet_risk_scores` rows,
  * which the Predictive Maintenance agent upserts with `risk_score` on a 0–1
  * scale. Values arrive from SQL as number, string or Decimal; anything that is
