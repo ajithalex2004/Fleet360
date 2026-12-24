@@ -33,6 +33,9 @@ const DEFAULT_SCHEDULES: Record<string, string> = {
   'bookings-sweep-penalties': '30 1 * * *',
   'dunning-sweep': '0 2 * * *',
   'bus-ops-generate-schedule-templates': '30 2 * * *',
+  // Refreshes fleet_risk_scores; scores older than 7 days are ignored
+  // (AI_RISK_MAX_AGE_DAYS in src/lib/maintenance/risk-score.ts).
+  'predictive-maintenance-nightly': '15 3 * * *',
   // Auto-grounds vehicles with expired documents. 07:00 Dubai = 03:00 UTC,
   // the time the GitHub Actions workflow used to run it.
   'fleet-documents-sweep': '0 7 * * *',

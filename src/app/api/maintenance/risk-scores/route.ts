@@ -13,6 +13,7 @@ export const dynamic = 'force-dynamic';
  *  - QualityInspection (failed inspections with no subsequent PASS)
  *  - fleet_risk_scores (AI Platform): the Predictive Maintenance agent's latest
  *    0–1 risk per vehicle, fed in as aiRiskScore01 (factor F10, max 5 pts).
+ *    Predictions older than AI_RISK_MAX_AGE_DAYS are ignored.
  *    The table is not in the Prisma schema, so it is read with raw SQL inside a
  *    savepoint: if it is missing or the read fails, vehicles simply have no AI
  *    signal (F10 scores 0) and the rest of the score is unaffected.
@@ -20,7 +21,7 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
-import { aiRiskMapFromRows, computeRiskScore } from '@/lib/maintenance/risk-score';
+import { aiRiskCutoff, aiRiskMapFromRows, computeRiskScore } from '@/lib/maintenance/risk-score';
 import { bestEffortInTx } from '@/lib/db/best-effort';
 import type { RiskScoreInputs } from '@/types/maintenance';
 
@@ -163,9 +164,11 @@ export async function GET(req: NextRequest) {
             tx.$queryRawUnsafe<Array<{ vehicle_id: string; risk_score: number }>>(
                 `SELECT vehicle_id, risk_score::float8 AS risk_score
                    FROM fleet_risk_scores
-                  WHERE tenant_id = $1 AND vehicle_id = ANY($2::text[])`,
+                  WHERE tenant_id = $1 AND vehicle_id = ANY($2::text[])
+                    AND scored_at >= $3::timestamptz`,
                 tenantId,
                 vehicleIds,
+                aiRiskCutoff(now),
             ),
         );
         const aiRisk = aiRiskMapFromRows(aiRiskRows);

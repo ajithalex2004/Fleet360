@@ -68,6 +68,7 @@ import { runAlertTripOverdue }       from '@/lib/jobs/alert-trip-overdue';
 import { runWorkflowEscalation }     from '@/lib/jobs/workflow-escalation';
 import { runServiceTicketAutomationSweep } from '@/lib/jobs/service-tickets-automation-sweep';
 import { runServiceTicketDynamicSlaSweep } from '@/lib/jobs/service-tickets-dynamic-sla-sweep';
+import { runPredictiveMaintenanceNightly } from '@/lib/jobs/predictive-maintenance-nightly';
 import {
   runFuelSweepBill,
   runTrafficFinesSweepBill,
@@ -241,6 +242,13 @@ export const JOB_REGISTRY: JobDef[] = [
     handler:        runDocumentLifecycleSweep,
     maxDurationSec: 120,
     allowedRoles:   ['SUPER_ADMIN', 'TENANT_ADMIN'],
+  },
+  {
+    name:           'predictive-maintenance-nightly',
+    description:    'Nightly Predictive Maintenance agent run — refreshes every vehicle\'s AI risk score, tenant by tenant',
+    handler:        runPredictiveMaintenanceNightly,
+    maxDurationSec: 600,
+    allowedRoles:   ['SUPER_ADMIN', 'TENANT_ADMIN', 'FLEET_MANAGER', 'OPERATIONS'],
   },
 ];
 

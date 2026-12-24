@@ -387,6 +387,7 @@ const JOB_DESCRIPTIONS: Record<string, { purpose: string; frequency: string }> =
   'bookings-sweep-penalties': { purpose: 'Applies automated booking cancellation penalties', frequency: 'Daily at 01:30' },
   'dunning-sweep': { purpose: 'Executes daily automated collection sweeps', frequency: 'Daily at 02:00' },
   'bus-ops-generate-schedule-templates': { purpose: 'Generates daily bus route schedule templates', frequency: 'Daily at 02:30' },
+  'predictive-maintenance-nightly': { purpose: 'Refreshes AI failure-risk scores for every vehicle', frequency: 'Daily at 03:15' },
   'fleet-documents-sweep': { purpose: 'Auto-grounds vehicles with expired legal documents', frequency: 'Daily at 07:00' },
   'inquiries-sweep-followups': { purpose: 'Follows up on unresolved customer charter inquiries', frequency: 'Daily at 09:00' },
   'attendance-sweep-no-show': { purpose: 'Reconciles daily driver and staff attendance no-shows', frequency: 'Daily at 17:00' },

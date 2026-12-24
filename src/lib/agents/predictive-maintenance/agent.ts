@@ -76,8 +76,11 @@ interface TelemetryRow {
 // ── Database Fetchers ──────────────────────────────────────────────────────────
 
 async function fetchVehicles(tenantId: string, vehicleId?: string): Promise<VehicleRow[]> {
-  const filter = vehicleId ? `AND id = $2::uuid` : '';
+  // vehicles.id is TEXT and holds legacy non-uuid ids, so no uuid cast.
+  const filter = vehicleId ? `AND id = $2` : '';
   const params = vehicleId ? [vehicleId] : [];
+  // Not caught: without the vehicle list there is nothing to score, and an
+  // empty list would be reported as a completed run of 0 vehicles.
   return prisma.$queryRawUnsafe<VehicleRow[]>(
     `SELECT id, vehicle_code, make, model, license_plate, purchase_date,
             COALESCE(odometer_reading, 0)::float8 AS odometer_reading
@@ -90,7 +93,7 @@ async function fetchVehicles(tenantId: string, vehicleId?: string): Promise<Vehi
      LIMIT 500`,
     tenantId,
     ...params,
-  ).catch(() => []);
+  );
 }
 
 async function fetchWorkOrderStats(tenantId: string): Promise<WoRow[]> {
