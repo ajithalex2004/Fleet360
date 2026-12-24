@@ -12,6 +12,7 @@ import {
   assertCoupledJobKeepsTruck,
 } from './status-rules';
 import { ensureDrayageSchema, detectShippingLine, recordDrayageStatusLog } from './shared';
+import { allocateDrayageL1Codes } from './job-codes';
 import { computeDriverAllowanceComponents } from './allowances';
 import { dispatchDrayageCustomerMilestoneAlert } from './public-tracking';
 
@@ -79,6 +80,12 @@ export async function createDrayageJobsBatch(db: DrayageDbClient, input: CreateD
   const safeShipmentType = input.shipmentType === 'EXPORT' ? 'EXPORT' : 'IMPORT';
   const safePriority = String(input.priority || 'STANDARD').trim() || 'STANDARD';
 
+  const newCodes = await allocateDrayageL1Codes(
+    db,
+    input.tenantId,
+    input.containers.filter((c) => String(c.containerNumber ?? '').trim()).length,
+  );
+
   for (const item of input.containers) {
     const cntNum = String(item.containerNumber ?? '').trim().toUpperCase();
     if (!cntNum) continue;
@@ -91,7 +98,7 @@ export async function createDrayageJobsBatch(db: DrayageDbClient, input: CreateD
 
     const containerId = existingCnt[0]?.id || `cnt-${crypto.randomUUID().slice(0, 12)}`;
     const jobId = `job-${crypto.randomUUID().slice(0, 12)}`;
-    const jobCode = `DRY-L1-${Math.floor(1000 + Math.random() * 9000)}`;
+    const jobCode = newCodes[createdJobs.length];
     const dischargeIso = safeIsoOrNull(item.dischargeDate) ?? new Date().toISOString();
     const doExpiryIso = safeIsoOrNull(item.doExpiryDate);
     const safeSize = String(item.size || '40HC').trim() || '40HC';

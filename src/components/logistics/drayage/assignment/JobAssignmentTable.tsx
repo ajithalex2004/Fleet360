@@ -15,6 +15,7 @@ import {
   isDrayageReassignStatus,
   isDrayageTokenMissing,
   isMergeableIntoL2,
+  isDrayageJobReopened,
 } from '@/lib/logistics/drayage-domain';
 import {
   ArrowUpDown,
@@ -94,6 +95,15 @@ export interface JobAssignmentTableProps {
   showCompletedJobs: boolean;
   handleOpenBogieModal: () => void;
   handleRunAutoPilot: (jobIdsToOptimize?: string[]) => void;
+}
+
+/** What the dispatcher has to know before working a reopened L1: the later job that already has its container. */
+function describeReopenedJob(job: DrayageJob, jobs: DrayageJob[]): string {
+  const next =
+    jobs.find((j) => j.jobPhase === 'L2' && j.parentJobId === job.id) ??
+    jobs.find((j) => j.id === job.streetTurnJobId);
+  if (!next) return 'Reopened';
+  return `Reopened: ${next.jobCode} already exists (${formatDrayageStatusLabel(next.status, next.shipmentType)})`;
 }
 
 export function JobAssignmentTable({
@@ -497,6 +507,16 @@ export function JobAssignmentTable({
             )}
             <RefreshCw className="w-3 h-3 text-[var(--text-faint)] group-hover:text-emerald-400 transition-colors shrink-0" />
           </button>
+          {isDrayageJobReopened(job) && (
+            <span
+              data-testid="reopened-job-note"
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-semibold leading-tight max-w-[220px] bg-orange-500/10 border-orange-500/30 text-orange-300"
+              title="This L1 was finished and then reopened. Check that its container isn't already being moved by another job."
+            >
+              <RefreshCw className="w-3 h-3 shrink-0" />
+              <span className="whitespace-normal">{describeReopenedJob(job, jobs)}</span>
+            </span>
+          )}
           {isDrayageL2AwaitingDispatchToken(job) && (
             <span
               data-testid="yard-awaiting-token-note"

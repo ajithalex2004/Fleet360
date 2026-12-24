@@ -46,6 +46,8 @@ import {
   type DrayageAutomationConfig,
   type MergeNextL1Candidate,
   drayageStatusRequiresTruck,
+  isDrayageJobFinished,
+  isDrayageJobReopened,
   isDrayageJobWithoutTruck,
   DRAYAGE_AWAITING_TOKEN,
   DEFAULT_AWAITING_TOKEN_ALERT_MINUTES,
@@ -587,16 +589,10 @@ export default function DrayageAssignmentPage() {
   const availableDrivers = useMemo(() => drivers.filter((d) => d.status === 'ACTIVE' && d.complianceOk), [drivers]);
   const availableTrailers = useMemo(() => trailers.filter((t) => t.masterStatus === 'AVAILABLE'), [trailers]);
 
-  // Filter unassigned jobs & active queue jobs (exclude COMPLETED / L2-activated L1 jobs by default)
+  // Filter unassigned jobs & active queue jobs (exclude finished jobs by default; a reopened L1 is shown)
   const [showCompletedJobs, setShowCompletedJobs] = useState(false);
 
-  const isJobCompletedOrSuperseded = useCallback((j: DrayageJob) => {
-    const st = (j.status || '').toUpperCase();
-    return (
-      ['COMPLETED', 'STREET_TURNED', 'EMPTY_DEPOSITED', 'CONTAINER_DROPPED', 'CANCELLED'].includes(st) ||
-      (j.jobPhase === 'L1' && Boolean(j.l2Activated))
-    );
-  }, []);
+  const isJobCompletedOrSuperseded = useCallback((j: DrayageJob) => isDrayageJobFinished(j), []);
 
   const activeQueueJobs = useMemo(
     () => (showCompletedJobs ? jobs : jobs.filter((j) => !isJobCompletedOrSuperseded(j))),
@@ -619,7 +615,8 @@ export default function DrayageAssignmentPage() {
   const unassignedJobs = useMemo(
     () =>
       jobs.filter((j) => {
-        if (isJobCompletedOrSuperseded(j)) return false;
+        // A reopened L1 may already have its L2: the dispatcher handles it by hand, it is never suggested
+        if (isJobCompletedOrSuperseded(j) || isDrayageJobReopened(j)) return false;
         const reassignState = evaluateDispatcherJobReassignState(j);
         return j.status === 'PENDING' || !j.assignedVehicleId || reassignState.canReassign;
       }),

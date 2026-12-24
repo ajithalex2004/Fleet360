@@ -37,6 +37,7 @@ export interface DrayageJob {
   cargoWeightKg?: number;
   shippingLine?: string;
   bogieJobId?: string | null;
+  parentJobId?: string | null;
   streetTurnJobId?: string | null;
   customsInspection?: boolean;
   municipalityInspection?: boolean;

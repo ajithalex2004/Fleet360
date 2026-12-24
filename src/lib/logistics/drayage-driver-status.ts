@@ -47,6 +47,28 @@ const COUPLED_MOVEMENT_STATUSES = new Set([
   "SHUNTING_TO_RAMP",
 ]);
 
+/** Statuses where the driver's leg is finished, so the Driver App moves the job to History. */
+export const DRAYAGE_DRIVER_HISTORY_STATUSES: ReadonlySet<string> = new Set([
+  "COMPLETED",
+  "EMPTY_DEPOSITED",
+  "STREET_TURNED",
+  "TRAILER_DETACHED",
+  "CONTAINER_DETACHED",
+  "REASSIGN_TRAILER_DETACHED",
+  "READY_FOR_PICKUP",
+  "CONTAINER_DROPPED",
+  "FCL_REASSIGN",
+  "MT_REASSIGN",
+  "MT_REASSIGN TO YARD",
+  "FCL_REASSIGN TO YARD",
+  "FCL_REASSIGN TO RAMP",
+  "MT_REASSIGN TO RAMP",
+  "MT_REASSIGN_TO_YARD",
+  "FCL_REASSIGN_TO_YARD",
+  "FCL_REASSIGN_TO_RAMP",
+  "MT_REASSIGN_TO_RAMP",
+]);
+
 /** Is the job's own truck still coupled to the container (Remain Coupled)? */
 export function isDrayageDriverJobCoupled(
   job: DrayageDriverStatusJob | null | undefined,

@@ -26,6 +26,31 @@ export function isDrayageReassignStatus(status?: string | null): boolean {
   return DIRECTIONAL_REASSIGN_STATUS_UPPER_SET.has(s);
 }
 
+const DRAYAGE_FINISHED_STATUSES = new Set([
+  'COMPLETED',
+  'STREET_TURNED',
+  'EMPTY_DEPOSITED',
+  'CONTAINER_DROPPED',
+  'CANCELLED',
+]);
+
+/**
+ * Is there nothing left to dispatch on this job? Goes by the status alone: activating the L2 completes the L1,
+ * so an L1 with l2Activated and any other status was reopened and is being worked again (isDrayageJobReopened).
+ */
+export function isDrayageJobFinished(job: { status?: string | null }): boolean {
+  return DRAYAGE_FINISHED_STATUSES.has(String(job.status || '').trim().toUpperCase());
+}
+
+/** An L1 put back to work after it was completed or street-turned: its container may already have a later job. */
+export function isDrayageJobReopened(job: {
+  jobPhase?: string | null;
+  status?: string | null;
+  l2Activated?: boolean | null;
+}): boolean {
+  return String(job.jobPhase || '').toUpperCase() === 'L1' && Boolean(job.l2Activated) && !isDrayageJobFinished(job);
+}
+
 /**
  * Statuses that only make sense with a truck and driver on the job: the job has been handed to a driver,
  * or a truck is moving / holding the container. A job with no truck and no driver can't be in any of
