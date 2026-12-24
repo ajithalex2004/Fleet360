@@ -5,7 +5,12 @@
  */
 
 import { prisma } from '@/lib/prisma';
+import type { TxClient } from '@/lib/rls';
+import { bestEffortInTx } from '@/lib/db/best-effort';
+import { computeEmergencyRoadEtaMatrix } from './road-routing';
 import type { DispatchJob, Candidate, GeoPoint, AmbulanceLevel, AmbulanceMeta, FreightMeta, PassengerMeta, TechnicianMeta } from './types';
+
+type DispatchDb = TxClient | typeof prisma;
 
 /* ─────────────────────────────────────────────────────────────
    Geo utilities
@@ -82,6 +87,7 @@ export async function getEligibleCandidates(
   job: DispatchJob,
   radiusKm: number,
   preferSameZone: boolean,
+  db: DispatchDb = prisma,
 ): Promise<Candidate[]> {
   const pickup: GeoPoint | null =
     job.pickupLat != null && job.pickupLng != null
@@ -92,50 +98,52 @@ export async function getEligibleCandidates(
 
   // Fetch available driver–vehicle pairs scoped strictly to job.tenantId
   // and excluding drivers who already rejected or timed out on this job
-  const rows = await prisma.$queryRawUnsafe<DriverRow[]>(`
-    SELECT
-      da.driver_id,
-      COALESCE(da.zone_id, v.zone_id::text) AS zone_id,
-      da.hours_worked_today,
-      v.id::text                                      AS vehicle_id,
-      v.type                                          AS vehicle_type,
-      COALESCE(v.seating_capacity, v.capacity, 4)     AS capacity,
-      COALESCE(v.payload_kg,       0)                 AS payload_kg,
-      COALESCE(v.volume_cbm,       0)                 AS volume_cbm,
-      COALESCE(v.cost_per_km,      1.5)               AS cost_per_km,
-      COALESCE(v.has_wheelchair_ramp, FALSE)          AS has_wheelchair_ramp,
-      COALESCE(v.has_child_seat,      FALSE)          AS has_child_seat,
-      COALESCE(v.has_reefer,          FALSE)          AS has_reefer,
-      COALESCE(v.hazmat_certified,    FALSE)          AS hazmat_certified,
-      COALESCE(d.rating,           4.5)               AS driver_rating,
-      COALESCE(d.license_type,     '')                AS license_category,
-      COALESCE(d.contact_number,   '')                AS driver_phone,
-      COALESCE(d.skill_tags,       '[]'::jsonb)       AS skill_tags,
-      COALESCE(vl.lat, 0)                             AS lat,
-      COALESCE(vl.lng, 0)                             AS lng
-    FROM driver_availability da
-    LEFT JOIN drivers d ON d.id::text = da.driver_id
-                       AND d.deleted_at IS NULL
-    JOIN vehicles v     ON (
-                             v.id::text = da.vehicle_id
-                             OR v.assigned_driver_id::text = da.driver_id
-                             OR d.assigned_vehicle_id::text = v.id::text
-                           )
-                       AND v.status = 'AVAILABLE'
-                       AND v.deleted_at IS NULL
-                       AND v.tenant_id::text = $1
-    LEFT JOIN vehicle_locations vl ON vl.vehicle_id = v.id::text
-    WHERE da.status = 'AVAILABLE'
-      AND (da.tenant_id IS NULL OR da.tenant_id = $1)
-      AND (d.id IS NULL OR d.tenant_id::text = $1)
-      AND (COALESCE(da.shift_ends_at, da.shift_end) IS NULL OR COALESCE(da.shift_ends_at, da.shift_end) > NOW())
-      AND NOT EXISTS (
-        SELECT 1 FROM dispatch_attempts da2
-        WHERE da2.dispatch_job_id = $2::uuid
-          AND da2.driver_id = da.driver_id
-          AND da2.response IN ('REJECTED', 'TIMEOUT')
-      )
-  `, job.tenantId, job.id).catch(() => [] as DriverRow[]);
+  const rows = (await bestEffortInTx(db, 'eligibility.getEligibleCandidates', () =>
+    db.$queryRawUnsafe<DriverRow[]>(`
+      SELECT
+        da.driver_id,
+        COALESCE(da.zone_id, v.zone_id::text) AS zone_id,
+        da.hours_worked_today,
+        v.id::text                                      AS vehicle_id,
+        v.type                                          AS vehicle_type,
+        COALESCE(v.seating_capacity, v.capacity, 4)     AS capacity,
+        COALESCE(v.payload_kg,       0)                 AS payload_kg,
+        COALESCE(v.volume_cbm,       0)                 AS volume_cbm,
+        COALESCE(v.cost_per_km,      1.5)               AS cost_per_km,
+        COALESCE(v.has_wheelchair_ramp, FALSE)          AS has_wheelchair_ramp,
+        COALESCE(v.has_child_seat,      FALSE)          AS has_child_seat,
+        COALESCE(v.has_reefer,          FALSE)          AS has_reefer,
+        COALESCE(v.hazmat_certified,    FALSE)          AS hazmat_certified,
+        COALESCE(d.rating,           4.5)               AS driver_rating,
+        COALESCE(d.license_type,     '')                AS license_category,
+        COALESCE(d.contact_number,   '')                AS driver_phone,
+        COALESCE(d.skill_tags,       '[]'::jsonb)       AS skill_tags,
+        COALESCE(vl.lat, 0)                             AS lat,
+        COALESCE(vl.lng, 0)                             AS lng
+      FROM driver_availability da
+      LEFT JOIN drivers d ON d.id::text = da.driver_id
+                         AND d.deleted_at IS NULL
+      JOIN vehicles v     ON (
+                               v.id::text = da.vehicle_id
+                               OR v.assigned_driver_id::text = da.driver_id
+                               OR d.assigned_vehicle_id::text = v.id::text
+                             )
+                         AND v.status = 'AVAILABLE'
+                         AND v.deleted_at IS NULL
+                         AND v.tenant_id::text = $1
+      LEFT JOIN vehicle_locations vl ON vl.vehicle_id = v.id::text
+      WHERE da.status = 'AVAILABLE'
+        AND (da.tenant_id IS NULL OR da.tenant_id = $1)
+        AND (d.id IS NULL OR d.tenant_id::text = $1)
+        AND (COALESCE(da.shift_ends_at, da.shift_end) IS NULL OR COALESCE(da.shift_ends_at, da.shift_end) > NOW())
+        AND NOT EXISTS (
+          SELECT 1 FROM dispatch_attempts da2
+          WHERE da2.dispatch_job_id = $2::uuid
+            AND da2.driver_id = da.driver_id
+            AND da2.response IN ('REJECTED', 'TIMEOUT')
+        )
+    `, job.tenantId, job.id),
+  )) ?? [];
 
   const candidates: Candidate[] = [];
   const seenDrivers = new Set<string>();
@@ -214,6 +222,7 @@ export async function getAmbulanceEligibleCandidates(
   job: DispatchJob,
   radiusKm: number,
   crossZoneAllowed: boolean,
+  db: DispatchDb = prisma,
 ): Promise<Candidate[]> {
   const pickup: GeoPoint | null =
     job.pickupLat != null && job.pickupLng != null
@@ -224,47 +233,51 @@ export async function getAmbulanceEligibleCandidates(
   const requiredLevel    = (ambulanceMeta.requiredAmbulanceLevel ?? 'BLS') as AmbulanceLevel;
   const requiredEquip    = ambulanceMeta.requiredEquipment ?? [];
 
-  const rows = await prisma.$queryRawUnsafe<DriverRow[]>(`
-    SELECT
-      ac.vehicle_id,
-      ac.level,
-      ac.equipment,
-      ac.operational_status,
-      ac.expires_at,
-      ac.paramedic_certified,
-      da.driver_id,
-      COALESCE(da.zone_id, v.zone_id::text) AS zone_id,
-      da.hours_worked_today,
-      COALESCE(vl.lat, 0) AS lat,
-      COALESCE(vl.lng, 0) AS lng,
-      COALESCE(d.rating, 4.5) AS driver_rating,
-      COALESCE(d.contact_number, '') AS driver_phone
-    FROM ambulance_capabilities ac
-    JOIN vehicles v        ON v.id::text = ac.vehicle_id
-                          AND v.status = 'AVAILABLE'
-                          AND v.deleted_at IS NULL
-                          AND v.tenant_id::text = $1
-    JOIN driver_availability da ON (
-                                     da.vehicle_id = v.id::text
-                                     OR da.driver_id = v.assigned_driver_id::text
-                                     OR da.driver_id = ac.paramedic_id
-                                   )
-                               AND da.status = 'AVAILABLE'
-                               AND (da.tenant_id IS NULL OR da.tenant_id = $1)
-    LEFT JOIN drivers d    ON d.id::text = da.driver_id
-                          AND d.deleted_at IS NULL
-    LEFT JOIN vehicle_locations vl ON vl.vehicle_id = ac.vehicle_id
-    WHERE ac.operational_status = 'READY'
-      AND ac.paramedic_certified = TRUE
-      AND (ac.expires_at IS NULL OR ac.expires_at > NOW())
-      AND (ac.tenant_id IS NULL OR ac.tenant_id = $1)
-      AND NOT EXISTS (
-        SELECT 1 FROM dispatch_attempts da2
-        WHERE da2.dispatch_job_id = $2::uuid
-          AND da2.driver_id = da.driver_id
-          AND da2.response IN ('REJECTED', 'TIMEOUT')
-      )
-  `, job.tenantId, job.id).catch(() => [] as DriverRow[]);
+  const rows = (await bestEffortInTx(db, 'eligibility.getAmbulanceEligibleCandidates', () =>
+    db.$queryRawUnsafe<DriverRow[]>(`
+      SELECT
+        ac.vehicle_id,
+        ac.level,
+        ac.equipment,
+        ac.operational_status,
+        ac.expires_at,
+        ac.paramedic_certified,
+        da.driver_id,
+        COALESCE(da.zone_id, v.zone_id::text) AS zone_id,
+        da.hours_worked_today,
+        COALESCE(vl.lat, 0) AS lat,
+        COALESCE(vl.lng, 0) AS lng,
+        COALESCE(d.rating, 4.5) AS driver_rating,
+        COALESCE(d.contact_number, '') AS driver_phone
+      FROM ambulance_capabilities ac
+      JOIN vehicles v        ON v.id::text = ac.vehicle_id
+                            AND v.status = 'AVAILABLE'
+                            AND v.deleted_at IS NULL
+                            AND v.tenant_id::text = $1
+      JOIN driver_availability da ON (
+                                       da.vehicle_id = v.id::text
+                                       OR da.driver_id = v.assigned_driver_id::text
+                                       OR da.driver_id = ac.paramedic_id
+                                     )
+                                 AND da.status = 'AVAILABLE'
+                                 AND (da.tenant_id IS NULL OR da.tenant_id = $1)
+      LEFT JOIN drivers d    ON d.id::text = da.driver_id
+                            AND d.deleted_at IS NULL
+                            AND d.tenant_id::text = $1
+      LEFT JOIN vehicle_locations vl ON vl.vehicle_id = ac.vehicle_id
+                                    AND (vl.tenant_id IS NULL OR vl.tenant_id = $1)
+      WHERE ac.operational_status = 'READY'
+        AND ac.paramedic_certified = TRUE
+        AND (ac.expires_at IS NULL OR ac.expires_at > NOW())
+        AND (ac.tenant_id IS NULL OR ac.tenant_id = $1)
+        AND NOT EXISTS (
+          SELECT 1 FROM dispatch_attempts da2
+          WHERE da2.dispatch_job_id = $2::uuid
+            AND da2.driver_id = da.driver_id
+            AND da2.response IN ('REJECTED', 'TIMEOUT')
+        )
+    `, job.tenantId, job.id),
+  )) ?? [];
 
   const candidates: Candidate[] = [];
   const seenDrivers = new Set<string>();
@@ -303,16 +316,18 @@ export async function getAmbulanceEligibleCandidates(
     const effectiveRadius = crossZoneAllowed ? radiusKm * 3 : radiusKm;
     if (pickup && hasGps && distanceKm > effectiveRadius) continue;
 
-    // Ambulances travel faster (emergency speed)
-    const etaMin = estimateEtaMin(distanceKm, 70);
+    // Initial spatial shortlist estimate (1.3× road detour at urban emergency speed)
+    const shortlistRoadKm = Number((distanceKm * 1.3).toFixed(2));
+    const etaMin = estimateEtaMin(shortlistRoadKm, 58);
 
     seenDrivers.add(driverId);
     candidates.push({
       driverId,
       vehicleId:       s(row.vehicle_id),
       driverPhone:     s(row.driver_phone) || undefined,
-      distanceKm,
+      distanceKm:      shortlistRoadKm,
       etaMinutes:      etaMin,
+      etaProvider:     'road_detour_fallback',
       driverRating:    n(row.driver_rating) || 4.5,
       vehicleCapacity: 1,
       utilizationScore: Math.min(n(row.hours_worked_today) / 12, 1),
@@ -321,6 +336,38 @@ export async function getAmbulanceEligibleCandidates(
       equipmentTags:   equipmentOnBoard,
       ambulanceLevel:  available,
     });
+  }
+
+  // Refine top-10 closest candidates with real traffic-aware road-network ETA routing
+  if (pickup && candidates.length > 0) {
+    const gpsByVehicle = new Map<string, GeoPoint>();
+    for (const row of rows) {
+      const lat = n(row.lat);
+      const lng = n(row.lng);
+      if (lat !== 0 || lng !== 0) gpsByVehicle.set(s(row.vehicle_id), { lat, lng });
+    }
+    const shortlist = [...candidates]
+      .filter((c) => gpsByVehicle.has(c.vehicleId))
+      .sort((a, b) => a.distanceKm - b.distanceKm)
+      .slice(0, 10);
+
+    if (shortlist.length > 0) {
+      const origins = shortlist.map((c) => gpsByVehicle.get(c.vehicleId)!);
+      const isEmergency = ['EMERGENCY', 'P1', 'P2'].includes(job.priority);
+      const roadEtas = await computeEmergencyRoadEtaMatrix(origins, pickup, {
+        emergencyPriority: isEmergency,
+        timeoutMs: 2_000,
+      }).catch(() => []);
+
+      shortlist.forEach((cand, idx) => {
+        const est = roadEtas[idx];
+        if (est) {
+          cand.distanceKm = est.distanceKm;
+          cand.etaMinutes = est.etaMinutes;
+          cand.etaProvider = est.provider;
+        }
+      });
+    }
   }
 
   return candidates;

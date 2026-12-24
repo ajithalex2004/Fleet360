@@ -77,7 +77,11 @@ export async function GET(req: NextRequest) {
             COALESCE(dj.dest_lng,    dj.dropoff_lng) AS dest_lng,
             COALESCE(dj.assigned_driver_id,  dj.driver_id)  AS assigned_driver_id,
             COALESCE(dj.assigned_vehicle_id, dj.vehicle_id) AS assigned_vehicle_id,
-            (SELECT COUNT(*) FROM dispatch_attempts da WHERE da.dispatch_job_id = dj.id)::int AS attempt_count
+            (SELECT COUNT(*) FROM dispatch_attempts da WHERE da.dispatch_job_id = dj.id)::int AS attempt_count,
+            (SELECT COUNT(*) FROM ambulance_unit_assignments aua
+               WHERE aua.tenant_id = dj.tenant_id
+                 AND (aua.dispatch_job_id = dj.id OR aua.call_id = dj.ambulance_call_id)
+                 AND aua.status NOT IN ('RELEASED', 'STOOD_DOWN'))::int AS assigned_units_count
           FROM dispatch_jobs dj
           ${where}
           ORDER BY dj.created_at DESC

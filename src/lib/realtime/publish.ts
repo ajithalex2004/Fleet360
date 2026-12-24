@@ -51,3 +51,44 @@ export function notifyMaintenanceChanged(tenantId: string, payload?: Record<stri
     payload,
   });
 }
+
+/** Unified Incident Management live stream */
+export function notifyIncidentLiveChanged(
+  tenantId: string,
+  eventType = 'incidents.changed',
+  payload?: Record<string, unknown>,
+) {
+  publishRealtime({
+    tenantId,
+    channel: RT_CHANNELS.incidentsLive,
+    type: eventType,
+    payload,
+  });
+}
+
+/** Ambulance Clinical & Auto-Dispatch CAD live stream */
+export function notifyAmbulanceCadChanged(
+  tenantId: string,
+  eventType = 'ambulance.cad.changed',
+  payload?: Record<string, unknown>,
+) {
+  publishRealtime({
+    tenantId,
+    channel: RT_CHANNELS.ambulanceCad,
+    type: eventType,
+    payload,
+  });
+}
+
+/** Server-side Emergency SLA warning / breach / escalation stream */
+export function notifyEmergencySlaEscalated(
+  tenantId: string,
+  payload?: Record<string, unknown>,
+) {
+  publishRealtime({
+    tenantId,
+    channel: RT_CHANNELS.emergencySla,
+    type: 'emergency.sla.escalated',
+    payload,
+  });
+}

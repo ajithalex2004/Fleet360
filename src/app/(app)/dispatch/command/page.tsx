@@ -24,7 +24,7 @@ type JobStatus   = 'PENDING'|'SEARCHING'|'OFFERED'|'ACCEPTED'|'IN_PROGRESS'|'COM
 // SCHOOL_BUS and AMBULANCE services exist in the DB but are deliberately excluded from
 // Dispatch Command Centre. Each has a purpose-built dispatch board in its own module:
 //   SCHOOL_BUS → /school-bus/dispatch    (pre-planned routes, UAE MoE compliance)
-//   AMBULANCE  → /incidents/ambulance/dispatch  (incident-driven, MOHAP/DHA compliance)
+//   AMBULANCE  → /ambulance/dispatch  (incident-driven, MOHAP/DHA compliance)
 // Their vehicles still appear on the map as read-only fleet markers.
 type SvcType     = 'PASSENGER'|'FREIGHT'|'DELIVERY'|'TECHNICIAN'|'SCHOOL_BUS'|'AMBULANCE';
 type Priority    = 'P1'|'P2'|'P3'|'EMERGENCY'|'URGENT'|'NORMAL'|'SCHEDULED';
@@ -482,7 +482,7 @@ export default function CommandCentre() {
       ]);
       // Filter out SCHOOL_BUS and AMBULANCE — each has a dedicated dispatch board:
       //   SCHOOL_BUS → /school-bus/dispatch
-      //   AMBULANCE  → /incidents/ambulance/dispatch
+      //   AMBULANCE  → /ambulance/dispatch
       setJobs((jr.data??[]).filter((j:Job)=>j.service_type!=='SCHOOL_BUS' && (j.service_type as string) !== 'AMBULANCE'));
       setDrivers(dr.data??[]);
     } finally { setLoading(false); }

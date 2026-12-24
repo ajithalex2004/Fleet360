@@ -26,8 +26,11 @@ export async function GET(_: NextRequest, props: { params: Promise<{ id: string 
     try {
         type NoteRow = { id: string; incident_id: string; note_type: string; content: string; author: string | null; created_at: string };
         const notes = await tx.$queryRawUnsafe<NoteRow[]>(
-          `SELECT * FROM incident_notes WHERE incident_id = $1 ORDER BY created_at DESC`,
-          params.id
+          `SELECT * FROM incident_notes
+            WHERE incident_id::text = $1 AND (tenant_id IS NULL OR tenant_id = $2)
+            ORDER BY created_at DESC`,
+          params.id,
+          tenantId,
         ).catch(() => [] as NoteRow[]);
         return NextResponse.json({ notes });
         } catch (err) {
@@ -51,8 +54,15 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
     try {
         const bodyRaw = await req.json();
     const body = stripTenantOwnershipFields(bodyRaw);
-    const { noteType = 'INVESTIGATION', content, author } = body;
+        const { noteType = 'INVESTIGATION', content, author } = body;
         if (!content?.trim()) return NextResponse.json({ error: 'Content is required' }, { status: 400 });
+
+        const [parent] = await tx.$queryRawUnsafe<Array<{ id: string }>>(
+          `SELECT id::text FROM operations.incidents WHERE id::text = $1 AND tenant_id::text = $2 LIMIT 1`,
+          params.id,
+          tenantId,
+        );
+        if (!parent) return NextResponse.json({ error: 'Incident not found' }, { status: 404 });
 
         type NoteRow = { id: string };
         const [note] = await tx.$queryRawUnsafe<NoteRow[]>(

@@ -27,6 +27,7 @@ export type PlatformIconKey =
   | 'hub'
   | 'storefront'
   | 'emergency'
+  | 'ambulance'
   | 'build_circle'
   | 'book_online'
   | 'smartphone'
@@ -323,10 +324,31 @@ export const PLATFORM_DIRECTORY: ReadonlyArray<PlatformModuleEntry> = [
     icon: 'emergency',
     href: '/incidents',
     summary:
-      'Emergency response coordination, ambulance dispatch, on-scene collision intake, and police report documentation.',
-    tags: ['Emergency 999', 'Ambulance Unit', 'Police Reports'],
+      'Emergency SOS escalation, safety incident intake, Evidence Vault, 5-Whys RCA & CAPA, workshop auto-grounding, and SLA escalation ladder.',
+    tags: ['Emergency SOS', 'Evidence Vault', 'RCA & CAPA', 'SLA Ladder'],
     metrics: [{ label: 'Response Desk', value: '24/7 Active' }],
-    actions: [{ label: 'Open Incident Desk', href: '/incidents' }],
+    actions: [
+      { label: 'Open Incident Desk', href: '/incidents' },
+      { label: 'Active Incidents', href: '/incidents/active' },
+    ],
+  },
+  {
+    id: 'ambulance',
+    filterKey: 'core',
+    categoryLabel: 'Core Fleet Operations',
+    name: 'Ambulance Management',
+    status: 'LIVE',
+    icon: 'ambulance',
+    href: '/ambulance',
+    summary:
+      'Dedicated EMS CAD auto-dispatch with traffic-aware road ETA, live geospatial map, clinical call log, non-linear dispositions (GOA/AMA/swap), and BLS/ALS/ICU readiness.',
+    tags: ['CAD Dispatch', 'ALS / BLS / ICU', 'Clinical Log', 'MOHAP / DHA'],
+    metrics: [{ label: 'CAD Mode', value: 'Live SSE' }],
+    actions: [
+      { label: 'Open Ambulance Hub', href: '/ambulance' },
+      { label: 'Auto-Dispatch CAD', href: '/ambulance/dispatch' },
+      { label: 'Clinical Call Log', href: '/ambulance/calls' },
+    ],
   },
   {
     id: 'service-tickets',

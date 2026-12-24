@@ -27,11 +27,13 @@ export const DEFAULT_WEIGHTS: Record<string, Record<string, DispatchWeights>> = 
     URGENT:    { distance: 0.15, eta: 0.40, rating: 0.15, cost: 0.15, load: 0.15 },
   },
   AMBULANCE: {
-    // P1: cardiac arrest / life-threatening — ETA dominates
+    // EMERGENCY: multi-agency life-threatening (5m SLA) — maximum ETA priority
+    EMERGENCY: { distance: 0.00, eta: 0.75, rating: 0.00, cost: 0.00, equipment: 0.10, crewReadiness: 0.10, reliability: 0.05 },
+    // P1: cardiac arrest / life-threatening (8m SLA) — ETA dominates
     P1:        { distance: 0.00, eta: 0.70, rating: 0.00, cost: 0.00, equipment: 0.10, crewReadiness: 0.10, reliability: 0.10 },
-    // P2: trauma / urgent — ETA still dominant but equipment matters
+    // P2: trauma / urgent (15m SLA) — ETA still dominant but equipment matters
     P2:        { distance: 0.05, eta: 0.60, rating: 0.00, cost: 0.00, equipment: 0.15, crewReadiness: 0.10, reliability: 0.10 },
-    // P3: scheduled transfer — balanced scoring
+    // P3: scheduled transfer (45m SLA) — balanced scoring
     P3:        { distance: 0.15, eta: 0.40, rating: 0.05, cost: 0.00, equipment: 0.15, crewReadiness: 0.15, reliability: 0.10 },
   },
   TECHNICIAN: {
@@ -139,6 +141,8 @@ async function _doInit(): Promise<void> {
       ALTER TABLE dispatch_jobs ADD COLUMN IF NOT EXISTS driver_id           TEXT;
       ALTER TABLE dispatch_jobs ADD COLUMN IF NOT EXISTS vehicle_id          TEXT;
       ALTER TABLE dispatch_jobs ADD COLUMN IF NOT EXISTS meta                JSONB;
+      ALTER TABLE dispatch_jobs ADD COLUMN IF NOT EXISTS ambulance_call_id   UUID;
+      ALTER TABLE dispatch_jobs ADD COLUMN IF NOT EXISTS incident_id         TEXT;
 
       -- dispatch_attempts
       CREATE TABLE IF NOT EXISTS dispatch_attempts (
@@ -232,6 +236,29 @@ async function _doInit(): Promise<void> {
       );
 
       ALTER TABLE ambulance_capabilities ADD COLUMN IF NOT EXISTS tenant_id TEXT;
+      ALTER TABLE ambulance_capabilities ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+      ALTER TABLE ambulance_capabilities ADD COLUMN IF NOT EXISTS notes TEXT;
+
+      -- ambulance_unit_assignments (1-to-many multi-unit emergency call assignments)
+      CREATE TABLE IF NOT EXISTS ambulance_unit_assignments (
+        id              UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+        tenant_id       TEXT        NOT NULL,
+        call_id         UUID        NOT NULL,
+        dispatch_job_id UUID,
+        vehicle_id      TEXT        NOT NULL,
+        driver_id       TEXT,
+        paramedic_name  TEXT,
+        unit_role       TEXT        NOT NULL DEFAULT 'PRIMARY',
+        status          TEXT        NOT NULL DEFAULT 'ASSIGNED',
+        assigned_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        on_scene_at     TIMESTAMPTZ,
+        released_at     TIMESTAMPTZ,
+        notes           TEXT,
+        created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_amb_unit_assign_tenant_call ON ambulance_unit_assignments (tenant_id, call_id);
+      CREATE INDEX IF NOT EXISTS idx_amb_unit_assign_tenant_veh  ON ambulance_unit_assignments (tenant_id, vehicle_id, status);
 
       -- Ensure optional dispatch scoring/eligibility columns exist on drivers and vehicles
       ALTER TABLE IF EXISTS drivers  ADD COLUMN IF NOT EXISTS rating              DECIMAL(3,2) DEFAULT 4.5;
@@ -331,11 +358,12 @@ export async function loadDispatchConfig(
   tenantId: string,
   serviceType: ServiceType,
   priority: DispatchPriority,
+  db: { $queryRawUnsafe: typeof prisma.$queryRawUnsafe } = prisma,
 ) {
   await ensureDispatchSchema();
 
   type Row = Record<string, unknown>;
-  const [row] = await prisma.$queryRawUnsafe<Row[]>(`
+  const [row] = await db.$queryRawUnsafe<Row[]>(`
     SELECT * FROM dispatch_weights
     WHERE (tenant_id = $1 OR tenant_id IS NULL)
       AND service_type = $2
@@ -344,7 +372,7 @@ export async function loadDispatchConfig(
     LIMIT 1
   `, tenantId, serviceType, priority).catch(() => [] as Row[]);
 
-  const fallbackPriority = priority.startsWith('P') ? 'P3' : 'NORMAL';
+  const fallbackPriority = priority.startsWith('P') ? 'P3' : serviceType === 'AMBULANCE' ? 'P1' : 'NORMAL';
   const defaultW: DispatchWeights =
     DEFAULT_WEIGHTS[serviceType]?.[priority] ??
     DEFAULT_WEIGHTS[serviceType]?.[fallbackPriority] ??
@@ -371,13 +399,16 @@ export async function loadDispatchConfig(
   }
 
   const defaultPreemptible: DispatchPriority[] =
-    serviceType === 'AMBULANCE' && priority === 'P1'
-      ? ['P2', 'P3', 'NORMAL', 'SCHEDULED']
-      : serviceType === 'AMBULANCE' && priority === 'P2'
-        ? ['P3', 'SCHEDULED']
-        : [];
+    serviceType === 'AMBULANCE' && priority === 'EMERGENCY'
+      ? ['P1', 'P2', 'P3', 'NORMAL', 'SCHEDULED']
+      : serviceType === 'AMBULANCE' && priority === 'P1'
+        ? ['P2', 'P3', 'NORMAL', 'SCHEDULED']
+        : serviceType === 'AMBULANCE' && priority === 'P2'
+          ? ['P3', 'SCHEDULED']
+          : [];
 
-  const isEmergencyAmbulance = serviceType === 'AMBULANCE' && (priority === 'P1' || priority === 'P2');
+  const isEmergencyAmbulance =
+    serviceType === 'AMBULANCE' && (priority === 'EMERGENCY' || priority === 'P1' || priority === 'P2');
 
   return {
     weights,

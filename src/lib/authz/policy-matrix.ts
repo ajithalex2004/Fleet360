@@ -156,10 +156,10 @@ export const AREAS: Readonly<Record<string, AreaRule>> = {
   // tokens (no staff permissions); the Go handler scopes to the tenant.
   'logistics/rates/quote': SELF,
   dispatch: m('dispatch'),
-  'dispatch/ambulance-calls': m('incidents'),   // Go /api/v1/dispatch/ambulance-calls
+  'dispatch/ambulance-calls': m('ambulance'),   // Go /api/v1/dispatch/ambulance-calls
   dispatcher: m('dispatch'),
   incidents: m('incidents'),
-  ambulance: m('incidents'),
+  ambulance: m('ambulance'),
   fleet: m('fleet'),
   vehicles: m('fleet'),
   telematics: m('fleet'),

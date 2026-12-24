@@ -17,7 +17,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 import { ensureDispatchSchema } from '@/lib/dispatch/schema';
-import { runDispatch } from '@/lib/dispatch/engine';
+import { scheduleDispatchInBackground } from '@/lib/dispatch/engine';
+import {
+  slaMinutesForAmbulancePriority,
+  syncAmbulanceCallFromDispatch,
+} from '@/lib/dispatch/ambulance-sync';
+import { notifyAmbulanceCadChanged } from '@/lib/realtime/publish';
 import { logAudit } from '@/lib/audit';
 import type { ServiceType, DispatchPriority } from '@/lib/dispatch/types';
 
@@ -30,7 +35,9 @@ export async function POST(req: NextRequest) {
   }
   const { tenantId } = authz;
 
-  return withTenantRls(prisma, tenantId, async (tx) => {
+  const baseUrl = `${req.nextUrl.protocol}//${req.nextUrl.host}`;
+
+  const { response, jobToRun, ssePayload } = await withTenantRls(prisma, tenantId, async (tx) => {
     try {
       await ensureDispatchSchema();
 
@@ -40,7 +47,9 @@ export async function POST(req: NextRequest) {
         jobId: existingJobId,
         serviceType,
         priority = 'NORMAL',
+        mode,
         bookingId,
+        incidentId,
         pickupLat,
         pickupLng,
         dropoffLat,
@@ -61,7 +70,9 @@ export async function POST(req: NextRequest) {
         jobId?:       string;
         serviceType?: ServiceType;
         priority?:    DispatchPriority;
+        mode?:        string;
         bookingId?:   string;
+        incidentId?:  string;
         pickupLat?:   number;
         pickupLng?:   number;
         dropoffLat?:  number;
@@ -80,42 +91,79 @@ export async function POST(req: NextRequest) {
         metadata?:    Record<string, unknown>;
       };
 
-      const baseUrl = `${req.nextUrl.protocol}//${req.nextUrl.host}`;
-
       // Support re-triggering an existing job by jobId
       if (existingJobId) {
-        const [existing] = await tx.$queryRawUnsafe<{ id: string }[]>(
-          `SELECT id FROM dispatch_jobs WHERE id = $1::uuid AND tenant_id = $2 LIMIT 1`,
+        const [existing] = await tx.$queryRawUnsafe<{ id: string; service_type: string; priority: string }[]>(
+          `SELECT id, service_type, priority FROM dispatch_jobs WHERE id = $1::uuid AND tenant_id = $2 LIMIT 1`,
           existingJobId,
           tenantId,
         );
         if (!existing) {
-          return NextResponse.json({ error: 'Dispatch job not found' }, { status: 404 });
+          return {
+            response: NextResponse.json({ error: 'Dispatch job not found' }, { status: 404 }),
+            jobToRun: null as string | null,
+            ssePayload: null as { eventType: string; payload: Record<string, unknown> } | null,
+          };
         }
 
+        const promoteEmergency = mode === 'AMBULANCE_PRIORITY';
         await tx.$executeRawUnsafe(
           `UPDATE dispatch_jobs
            SET status = CASE WHEN status IN ('PENDING', 'RETRYING') THEN status ELSE 'RETRYING' END,
+               priority = CASE WHEN $3 AND service_type = 'AMBULANCE' AND priority NOT IN ('EMERGENCY', 'P1', 'P2') THEN 'P1' ELSE priority END,
                updated_at = NOW()
            WHERE id = $1::uuid AND tenant_id = $2`,
           existingJobId,
           tenantId,
+          promoteEmergency,
         );
 
-        runDispatch(existingJobId, baseUrl).catch(e =>
-          console.error('[dispatch/trigger] Engine error:', e)
-        );
-
-        return NextResponse.json({ ok: true, jobId: existingJobId, status: 'SEARCHING' });
+        return {
+          response: NextResponse.json({ ok: true, jobId: existingJobId, status: 'SEARCHING' }),
+          jobToRun: existingJobId,
+          ssePayload: existing.service_type === 'AMBULANCE'
+            ? {
+                eventType: 'ambulance.dispatch.retriggered',
+                payload: { jobId: existingJobId, priority: promoteEmergency ? 'P1' : existing.priority },
+              }
+            : null,
+        };
       }
 
-      if (!tenantId)    return NextResponse.json({ error: 'tenantId is required'    }, { status: 400 });
-      if (!serviceType) return NextResponse.json({ error: 'serviceType is required' }, { status: 400 });
+      if (!tenantId) {
+        return {
+          response: NextResponse.json({ error: 'tenantId is required' }, { status: 400 }),
+          jobToRun: null as string | null,
+          ssePayload: null as { eventType: string; payload: Record<string, unknown> } | null,
+        };
+      }
+      if (!serviceType) {
+        return {
+          response: NextResponse.json({ error: 'serviceType is required' }, { status: 400 }),
+          jobToRun: null as string | null,
+          ssePayload: null as { eventType: string; payload: Record<string, unknown> } | null,
+        };
+      }
 
       // School Bus uses a separate route-assignment engine
       if (serviceType === 'SCHOOL_BUS') {
-        return NextResponse.json({ error: 'Use /api/school-bus/routes/[id]/assign for school bus dispatch' }, { status: 400 });
+        return {
+          response: NextResponse.json({ error: 'Use /api/school-bus/routes/[id]/assign for school bus dispatch' }, { status: 400 }),
+          jobToRun: null as string | null,
+          ssePayload: null as { eventType: string; payload: Record<string, unknown> } | null,
+        };
       }
+
+      const effPriority: DispatchPriority =
+        serviceType === 'AMBULANCE' && mode === 'AMBULANCE_PRIORITY' && priority === 'NORMAL'
+          ? 'P1'
+          : priority;
+      const effSlaDeadline =
+        slaDeadline
+          ? new Date(slaDeadline).toISOString()
+          : serviceType === 'AMBULANCE'
+            ? new Date(Date.now() + slaMinutesForAmbulancePriority(effPriority) * 60_000).toISOString()
+            : null;
 
       const effPickupLat  = pickupLat  ?? originLat  ?? null;
       const effPickupLng  = pickupLng  ?? originLng  ?? null;
@@ -142,7 +190,7 @@ export async function POST(req: NextRequest) {
         tenantId,
         bookingId ?? null,
         serviceType,
-        priority,
+        effPriority,
         effPickupLat,
         effPickupLng,
         effDropoffLat,
@@ -152,32 +200,68 @@ export async function POST(req: NextRequest) {
         scheduledPickup ? new Date(scheduledPickup).toISOString() : null,
         passengerCount ?? 1,
         zoneId     ?? null,
-        slaDeadline ? new Date(slaDeadline).toISOString() : null,
+        effSlaDeadline,
         maxAttempts,
         metaJson,
       );
 
       const jobId = row.id;
 
+      // Keep clinical ambulance_calls table in lockstep for every AMBULANCE dispatch job
+      let ambulanceCallId: string | null = null;
+      if (serviceType === 'AMBULANCE') {
+        const metaObj = (metadata ?? {}) as Record<string, unknown>;
+        ambulanceCallId = await syncAmbulanceCallFromDispatch(tx, {
+          tenantId,
+          jobId,
+          dispatchStatus: 'PENDING',
+          priority:       effPriority,
+          pickupLocation: originAddress ?? null,
+          destination:    destinationAddress ?? (typeof metaObj.destinationFacility === 'string' ? metaObj.destinationFacility : null),
+          pickupLat:      effPickupLat,
+          pickupLng:      effPickupLng,
+          chiefComplaint: typeof metaObj.patientCondition === 'string' ? metaObj.patientCondition : null,
+          incidentId:     incidentId ?? (typeof metaObj.incidentId === 'string' ? metaObj.incidentId : null),
+          requiredLevel:  typeof metaObj.requiredAmbulanceLevel === 'string' ? metaObj.requiredAmbulanceLevel : 'BLS',
+        });
+      }
+
       // Audit
-      logAudit({
+      void logAudit({
         tenantId,
         entityType: 'DispatchJob',
         entityId:   jobId,
         action:     'CREATE',
-        details:    `Dispatch job created — ${serviceType} / ${priority}`,
+        details:    `Dispatch job created — ${serviceType} / ${effPriority}`,
         ipAddress:  req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? undefined,
       });
 
-      // Run dispatch engine (async — don't await so client gets fast response)
-      runDispatch(jobId, baseUrl).catch(e =>
-        console.error('[dispatch/trigger] Engine error:', e)
-      );
-
-      return NextResponse.json({ ok: true, jobId, status: 'SEARCHING' }, { status: 201 });
+      return {
+        response: NextResponse.json({ ok: true, jobId, ambulanceCallId, status: 'SEARCHING' }, { status: 201 }),
+        jobToRun: jobId,
+        ssePayload: serviceType === 'AMBULANCE'
+          ? {
+              eventType: 'ambulance.call.created',
+              payload: { jobId, callId: ambulanceCallId, priority: effPriority },
+            }
+          : null,
+      };
     } catch (err) {
       console.error('[dispatch/trigger]', err);
-      return NextResponse.json({ error: String(err) }, { status: 500 });
+      return {
+        response: NextResponse.json({ error: String(err) }, { status: 500 }),
+        jobToRun: null as string | null,
+        ssePayload: null as { eventType: string; payload: Record<string, unknown> } | null,
+      };
     }
   });
+
+  if (ssePayload) {
+    notifyAmbulanceCadChanged(tenantId, ssePayload.eventType, ssePayload.payload);
+  }
+  if (jobToRun) {
+    scheduleDispatchInBackground(jobToRun, baseUrl, tenantId);
+  }
+
+  return response;
 }

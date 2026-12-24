@@ -86,7 +86,7 @@ export default function DispatchOverview() {
       </div>
 
       {/* Cross-links */}
-      <Link href="/incidents/ambulance/dispatch"
+      <Link href="/ambulance/dispatch"
         className="flex items-center justify-between gap-4 rounded-2xl bg-rose-500/5 border border-rose-500/20 px-5 py-4 hover:bg-rose-500/10 transition-all group">
         <div className="flex items-center gap-3">
           <div className="w-11 h-11 rounded-xl bg-rose-500/10 flex items-center justify-center">
@@ -95,7 +95,7 @@ export default function DispatchOverview() {
           <div>
             <p className="text-[var(--text-main)] font-semibold text-sm">Ambulance dispatch</p>
             <p className="text-[var(--text-faint)] text-xs mt-0.5">
-              P1/P2/P3 SLA timers, fleet availability and MOHAP/DHA compliance — managed in Incident &amp; Ambulance.
+              P1/P2/P3 SLA timers, live CAD map, fleet readiness and MOHAP/DHA compliance — managed in Ambulance Management.
             </p>
           </div>
         </div>

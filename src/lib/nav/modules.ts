@@ -94,6 +94,7 @@ import {
   UserCheck,
   FileCheck,
   Mail,
+  Ambulance,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -479,14 +480,27 @@ export const MODULES: ModuleDef[] = [
   {
     id: 'incidents',
     category: 'operations',
-    label: 'Incidents',
+    label: 'Incidents & ERS',
     href: '/incidents',
     icon: Siren,
     subPages: [
-      { label: 'Dashboard', href: '/incidents',           icon: LayoutDashboard },
-      { label: 'Active',    href: '/incidents/active',    icon: AlertTriangle },
-      { label: 'Ambulance', href: '/incidents/ambulance', icon: Send },
-      { label: 'Reports',   href: '/incidents/reports',   icon: FileText },
+      { label: 'Dashboard',           href: '/incidents',         icon: LayoutDashboard },
+      { label: 'Active incidents',    href: '/incidents/active',  icon: AlertTriangle },
+      { label: 'Reports & analytics', href: '/incidents/reports', icon: FileText },
+    ],
+  },
+  {
+    id: 'ambulance',
+    category: 'operations',
+    label: 'Ambulance',
+    href: '/ambulance',
+    icon: Ambulance,
+    subPages: [
+      { label: 'Dashboard',                href: '/ambulance',              icon: LayoutDashboard },
+      { label: 'Clinical call log',        href: '/ambulance/calls',        icon: ClipboardList },
+      { label: 'Auto-dispatch CAD',        href: '/ambulance/dispatch',     icon: Radio },
+      { label: 'Capabilities & readiness', href: '/ambulance/capabilities', icon: ShieldCheck },
+      { label: 'EMS reports',              href: '/ambulance/reports',      icon: BarChart3 },
     ],
   },
   {

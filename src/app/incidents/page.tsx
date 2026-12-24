@@ -1,11 +1,14 @@
 'use client';
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import {
   Siren, AlertTriangle, ClipboardList, CheckCircle2, Ambulance,
-  Activity, Plus, FileText,
+  Activity, Plus, FileText, Radio, ShieldAlert,
 } from 'lucide-react';
 import { PageHeader, Panel, StatusPill, KpiCard, StatGrid } from '@/components/ui/page-theme';
+import { useRealtimeChannel } from '@/hooks/useRealtimeChannel';
+import { usePermissions } from '@/contexts/PermissionContext';
+import { canOpenModule } from '@/lib/nav/module-visibility';
 
 interface IncidentStats {
   totalIncidents: number;
@@ -28,49 +31,68 @@ interface IncidentStats {
 
 const SEVERITY_BADGE: Record<string, string> = {
   CRITICAL: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
-  HIGH:     'bg-orange-500/20 text-orange-300 border-orange-500/40',
-  MEDIUM:   'bg-amber-500/20 text-amber-300 border-amber-500/40',
-  LOW:      'bg-slate-500/20 text-[var(--text-muted)] border-slate-500/40',
+  HIGH:     'bg-orange-500/20 text-orange-300 border-orange-500/30',
+  MEDIUM:   'bg-amber-500/20 text-amber-300 border-amber-500/30',
+  LOW:      'bg-slate-500/20 text-[var(--text-muted)] border-slate-500/30',
 };
 
 export default function IncidentsDashboard() {
+  const { user, tenant, permissions } = usePermissions();
+  const hasAmbulance = canOpenModule('ambulance', {
+    roleCode: user?.roleCode,
+    enabledModules: tenant?.enabledModules,
+    permissions,
+  });
+
   const [data, setData] = useState<IncidentStats | null>(null);
   const [loading, setLoading] = useState(true);
-  const [lastUpdated, setLastUpdated] = useState<Date>(new Date());
+  const [lastUpdated, setLastUpdated] = useState<string>('');
+  const [slaOpenCount, setSlaOpenCount] = useState<number>(0);
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch('/api/incidents', { cache: 'no-store' });
-      if (res.ok) {
-        setData(await res.json());
-        setLastUpdated(new Date());
+      const [incRes, slaRes] = await Promise.all([
+        fetch('/api/incidents', { cache: 'no-store' }),
+        fetch('/api/incidents/sla-sweep', { cache: 'no-store' }),
+      ]);
+      if (incRes.ok) {
+        setData(await incRes.json());
       }
+      if (slaRes.ok) {
+        const s = await slaRes.json();
+        setSlaOpenCount(s.summary?.openCount ?? 0);
+      }
+      setLastUpdated(new Date().toLocaleTimeString('en-AE', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
     } catch { /* silent */ }
     finally { setLoading(false); }
   }, []);
 
-  useEffect(() => {
-    load();
-    const t = setInterval(load, 20000);
-    return () => clearInterval(t);
-  }, [load]);
+  // Live SSE push stream (replaces 20s polling; 60s safety net fallback)
+  useRealtimeChannel(['incidents:live', 'emergency:sla'], () => {
+    void load();
+  });
 
-  const ambulancePct = data && data.ambulanceVehicles > 0
-    ? Math.round((data.ambulanceAvailable / data.ambulanceVehicles) * 100)
-    : 0;
+  useEffect(() => {
+    void load();
+    pollRef.current = setInterval(() => { void load(); }, 60_000);
+    return () => {
+      if (pollRef.current !== null) clearInterval(pollRef.current);
+    };
+  }, [load]);
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Incident & Ambulance Management"
-        subtitle="Real-time incident tracking and emergency vehicle dispatch"
+        title="Incident & Emergency Response"
+        subtitle="Real-time incident intake, Driver SOS escalation, Evidence Vault, 5-Whys RCA & SLA ladder"
         icon={Siren}
         accent="rose"
         actions={
           <>
-            <span className="inline-flex items-center gap-1.5 text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1.5 rounded-full">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              Live · {lastUpdated.toLocaleTimeString()}
+            <span className="inline-flex items-center gap-1.5 text-xs text-emerald-300 bg-emerald-500/10 border border-emerald-500/25 px-3 py-1.5 rounded-full">
+              <Radio className="w-3.5 h-3.5 animate-pulse" />
+              Live SSE{lastUpdated ? ` · ${lastUpdated}` : ''}
             </span>
             <Link href="/incidents/active"
               className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 px-4 py-2 text-sm font-semibold text-white hover:opacity-90 transition-all shadow-lg shadow-rose-500/30">
@@ -82,11 +104,11 @@ export default function IncidentsDashboard() {
 
       {loading ? (
         <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-          {[...Array(6)].map((_, i) => <div key={i} className="h-28 bg-[var(--bg-surface)]/60 rounded-2xl animate-pulse" />)}
+          {[...Array(5)].map((_, i) => <div key={i} className="h-28 bg-[var(--bg-surface)]/60 rounded-2xl animate-pulse" />)}
         </div>
       ) : (
         <>
-          <StatGrid cols={3}>
+          <StatGrid cols={5}>
             <KpiCard
               label="Open incidents"
               value={data?.openIncidents ?? 0}
@@ -104,23 +126,16 @@ export default function IncidentsDashboard() {
             <KpiCard
               label="Resolved today"
               value={data?.resolvedToday ?? 0}
-              sub="Closed this session"
+              sub="Closed today"
               icon={CheckCircle2}
               accent="emerald"
             />
             <KpiCard
-              label="Ambulance fleet"
-              value={data?.ambulanceVehicles ?? 0}
-              sub="Total vehicles"
-              icon={Ambulance}
-              accent="cyan"
-            />
-            <KpiCard
-              label="Ambulance ready"
-              value={data?.ambulanceAvailable ?? 0}
-              sub="Ready to dispatch"
-              icon={Activity}
-              accent="emerald"
+              label="Open SLA escalations"
+              value={slaOpenCount}
+              sub="Active ladder alerts"
+              icon={ShieldAlert}
+              accent={slaOpenCount > 0 ? 'amber' : 'emerald'}
             />
             <KpiCard
               label="Critical alerts"
@@ -130,29 +145,6 @@ export default function IncidentsDashboard() {
               accent={data && data.criticalAlerts > 0 ? 'rose' : 'slate'}
             />
           </StatGrid>
-
-          {(data?.ambulanceVehicles ?? 0) > 0 && (
-            <Panel title="Ambulance fleet readiness" icon={Activity} accent="rose"
-              actions={
-                <span className={`text-sm font-bold ${ambulancePct >= 60 ? 'text-emerald-300' : ambulancePct >= 30 ? 'text-amber-300' : 'text-rose-300'}`}>
-                  {ambulancePct}% Available
-                </span>
-              }>
-              <div className="h-2.5 bg-[var(--bg-surface)] rounded-full overflow-hidden">
-                <div
-                  className={`h-full rounded-full transition-all ${
-                    ambulancePct >= 60 ? 'bg-gradient-to-r from-emerald-500 to-teal-500'
-                    : ambulancePct >= 30 ? 'bg-gradient-to-r from-amber-500 to-orange-500'
-                    : 'bg-gradient-to-r from-rose-600 to-pink-500'
-                  }`}
-                  style={{ width: `${ambulancePct}%` }}
-                />
-              </div>
-              <p className="text-xs text-[var(--text-faint)] mt-2">
-                {data?.ambulanceAvailable} of {data?.ambulanceVehicles} ambulance vehicles ready
-              </p>
-            </Panel>
-          )}
 
           <Panel title="Recent incidents" icon={ClipboardList} accent="rose"
             actions={<Link href="/incidents/active" className="text-sm text-rose-300 hover:text-rose-200">View all →</Link>}>
@@ -195,16 +187,43 @@ export default function IncidentsDashboard() {
               <div className="text-center py-8">
                 <CheckCircle2 className="w-10 h-10 text-emerald-400 mx-auto mb-2" />
                 <p className="text-[var(--text-muted)] text-sm">No incidents recorded</p>
-                <p className="text-[var(--text-faint)] text-xs mt-1">Incidents from trip_incidents table will appear here</p>
+                <p className="text-[var(--text-faint)] text-xs mt-1">Reported fleet, bus-ops, and Driver SOS incidents appear live here</p>
               </div>
             )}
           </Panel>
 
+          {/* Optional cross-module bridge to standalone Ambulance Management (only when enabled) */}
+          {hasAmbulance && (
+            <div className="rounded-2xl bg-rose-500/5 border border-rose-500/20 p-5 flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-xl bg-rose-500/15 flex items-center justify-center">
+                  <Ambulance className="w-5 h-5 text-rose-300" />
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-[var(--text-main)]">Ambulance Management (Connected Module)</p>
+                  <p className="text-xs text-[var(--text-faint)] mt-0.5">
+                    {data?.ambulanceAvailable ?? 0} of {data?.ambulanceVehicles ?? 0} ambulance units ready · injury incidents &amp; Driver SOS auto-bridge to CAD dispatch
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Link href="/ambulance/dispatch"
+                  className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition-colors">
+                  Open CAD Board
+                </Link>
+                <Link href="/ambulance"
+                  className="px-4 py-2 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-main)] text-xs font-semibold hover:bg-[var(--bg-surface-hover)] transition-colors">
+                  Ambulance Hub →
+                </Link>
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             {[
-              { href: '/incidents/active',    icon: AlertTriangle, label: 'Active incidents',   desc: 'View and manage open incidents' },
-              { href: '/incidents/ambulance', icon: Ambulance,     label: 'Ambulance dispatch', desc: 'Track and deploy ambulance fleet' },
-              { href: '/incidents/reports',   icon: FileText,      label: 'Incident reports',   desc: 'Historical reports and analytics' },
+              { href: '/incidents/active',  icon: AlertTriangle, label: 'Active incidents',     desc: 'Evidence Vault, 5-Whys RCA, CAPA & auto-grounding' },
+              { href: '/incidents/reports', icon: FileText,      label: 'Safety analytics',     desc: 'MTTR, preventable rate, CAPA closure & CSV/PDF export' },
+              { href: '/maintenance',       icon: Activity,      label: 'Workshop maintenance', desc: 'Review auto-grounded assets & corrective FWO orders' },
             ].map(link => {
               const Icon = link.icon;
               return (

@@ -21,6 +21,7 @@ import {
   type PlatformModuleMetric,
 } from './modules-directory';
 import {
+  Ambulance,
   ArrowUpRight,
   BadgeCheck,
   BarChart3,
@@ -66,6 +67,7 @@ const ICON_MAP: Record<PlatformIconKey, React.ComponentType<{ className?: string
   hub: Radio,
   storefront: Store,
   emergency: ShieldAlert,
+  ambulance: Ambulance,
   build_circle: Wrench,
   book_online: CalendarCheck,
   smartphone: Smartphone,

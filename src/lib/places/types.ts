@@ -19,6 +19,8 @@ export const PLACE_TYPES = [
   'ACCOMMODATION',        // Staff accommodation site
   'PORT',                 // Sea/air port
   'CUSTOMER_SITE',        // Delivery or pickup at a customer location
+  'HOSPITAL',             // Receiving hospital / ER / trauma center
+  'AMBULANCE_STATION',    // Emergency standby post / ambulance station
 ] as const;
 
 export type PlaceType = typeof PLACE_TYPES[number];
@@ -31,6 +33,7 @@ export const PLACE_TYPE_GROUPS: Array<{ label: string; types: PlaceType[] }> = [
   { label: 'Transport network',   types: ['STOP', 'GEOFENCE', 'OPERATIONAL_ZONE'] },
   { label: 'Facilities',          types: ['DEPOT', 'GARAGE', 'WAREHOUSE'] },
   { label: 'Sites',               types: ['ORIGIN_DESTINATION', 'BASE_CAMP', 'ACCOMMODATION', 'PORT', 'CUSTOMER_SITE'] },
+  { label: 'Emergency & Medical', types: ['HOSPITAL', 'AMBULANCE_STATION'] },
 ];
 
 export function isPlaceType(v: unknown): v is PlaceType {
@@ -54,4 +57,6 @@ export const PLACE_TYPE_LABELS: Record<PlaceType, string> = {
   ACCOMMODATION:       'Accommodation',
   PORT:                'Port',
   CUSTOMER_SITE:       'Customer site',
+  HOSPITAL:            'Hospital / ER',
+  AMBULANCE_STATION:   'Ambulance station',
 };

@@ -174,6 +174,7 @@ export interface Candidate {
   driverPhone?:      string;
   distanceKm:        number;
   etaMinutes:        number;
+  etaProvider?:      string;
   driverRating:      number;   // 0-5
   vehicleCapacity:   number;   // seats or payload kg
   utilizationScore:  number;   // 0-1 (lower = less utilised = prefer)

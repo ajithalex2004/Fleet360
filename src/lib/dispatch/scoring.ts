@@ -98,11 +98,11 @@ export function scoreCandidate(
     ? requiredEquip.filter(eq => onBoard.includes(eq)).length / requiredEquip.length
     : 1;
 
-  // Crew readiness — proxy via driver rating for now; extend with fatigue model
-  const crewScore = rateScore;
+  // Crew readiness — fatigue-adjusted shift utilization (fresh crew scores higher) blended with rating
+  const crewScore = Math.min(1, Math.max(0, utilScore * 0.7 + rateScore * 0.3));
 
-  // Reliability — proxy via driver rating (extend with historical completion rate)
-  const reliabilityScore = rateScore;
+  // Reliability — rating baseline blended with shift availability health
+  const reliabilityScore = Math.min(1, Math.max(0, rateScore * 0.75 + utilScore * 0.25));
 
   // Zone bonus: 5% boost for same-zone dispatch
   const zoneBonus = (!job.zoneId || candidate.zoneId === job.zoneId) ? 0.05 : 0;

@@ -4,7 +4,7 @@ Generated from `src/lib/authz/policy-matrix.ts` and `SYSTEM_ROLES` by `tests/uni
 Do not edit by hand: run `UPDATE_AUTHZ_MATRIX=1 npx vitest run tests/unit/authz-policy-matrix.test.ts`.
 
 - Policy version: `2026-12-14.4`
-- Permission catalogue version: `6da8dd3a` (324 permissions)
+- Permission catalogue version: `fe1c2cfb` (330 permissions)
 
 ## API areas
 
@@ -18,7 +18,7 @@ Do not edit by hand: run `UPDATE_AUTHZ_MATRIX=1 npx vitest run tests/unit/authz-
 | `alert-configs` | 2 | tenant-admin | tenant-admin |
 | `alerts` | 3 | self | self |
 | `alerts/configs` | 0 | tenant-admin | tenant-admin |
-| `ambulance` | 2 | module `incidents` | module `incidents` |
+| `ambulance` | 6 | module `ambulance` | module `ambulance` |
 | `approval-link` | 1 | external | external |
 | `assets` | 33 | module `assets` | module `assets` |
 | `assets/ble/ingest` | 1 | external | external |
@@ -44,7 +44,7 @@ Do not edit by hand: run `UPDATE_AUTHZ_MATRIX=1 npx vitest run tests/unit/authz-
 | `customers/transport-catalog` | 1 | module `customer-mgmt` | tenant-admin |
 | `debug` | 1 | platform | platform |
 | `dispatch` | 12 | module `dispatch` | module `dispatch` |
-| `dispatch/ambulance-calls` | 0 | module `incidents` | module `incidents` |
+| `dispatch/ambulance-calls` | 0 | module `ambulance` | module `ambulance` |
 | `dispatcher` | 2 | module `dispatch` | module `dispatch` |
 | `documents` | 8 | module `compliance` | module `compliance` |
 | `documents/intelligence/cron` | 1 | external | external |
@@ -60,7 +60,7 @@ Do not edit by hand: run `UPDATE_AUTHZ_MATRIX=1 npx vitest run tests/unit/authz-
 | `fleet` | 36 | module `fleet` | module `fleet` |
 | `garages` | 2 | module `maintenance` | module `maintenance` |
 | `health` | 2 | external | external |
-| `incidents` | 3 | module `incidents` | module `incidents` |
+| `incidents` | 8 | module `incidents` | module `incidents` |
 | `integration-configs` | 1 | tenant-admin | tenant-admin |
 | `integrations` | 3 | tenant-admin | tenant-admin |
 | `integrations/enterprise/webhook` | 1 | external | external |
@@ -129,17 +129,17 @@ Do not edit by hand: run `UPDATE_AUTHZ_MATRIX=1 npx vitest run tests/unit/authz-
 
 V view · C create · E edit · D delete · A approve · X export · `*` all resources, `r` some resources only.
 
-| Role | admin | agents | ai-platform | assets | booking-portal | bus-ops | compliance | customer | customer-mgmt | dispatch | drayage | driver-mgmt | finance | fleet | incidents | leasing | logistics | maintenance | mobile-apps | rental | reports | school-bus | service-tickets | sustainability | vendors |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| SUPER_ADMIN | all | all | all | all | all | all | all | all | all | all | all | all | all | all | all | all | all | all | all | all | all | all | all | all | all |
-| TENANT_ADMIN | — | V C E D A X | V C E D A X | V C E D A X | V C E D A X | V Cr Er Dr Ar X Mr | V C A X | V C E D A X | V C E D A X | V C E D A X | V C E D A X | V Cr Er Dr X | V Cr E D Ar X | V Cr Er Dr X | V C E D A X | V Cr Er Dr Ar X | V C E D A X | V Cr Er Ar X | V C E D A X | V Cr Er Dr Ar X | V C X | V C E D A X | V C E D A X | V C E D A X | V C E D A X |
-| LEASING_MANAGER | — | — | — | — | — | — | — | — | — | — | — | — | V | — | — | V Cr Er Dr Ar X | — | — | — | — | V C X | — | — | — | — |
-| LEASING_OPERATOR | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | V Cr Er | — | — | — | — | — | — | — | — | — |
-| RAC_MANAGER | — | — | — | — | — | — | V | — | — | — | — | — | V | V | — | — | — | — | — | V Cr Er Dr Ar X | V X | — | — | — | — |
-| RAC_OPERATOR | — | — | — | — | — | — | — | — | — | — | — | — | — | V | — | — | — | — | — | V Cr Er | — | — | — | — | — |
-| TRANSPORT_MANAGER | — | — | — | — | — | V Cr Er Dr Ar X Mr | — | — | — | V C E D A X | — | V | — | V | — | — | — | — | — | — | V | V C E D A X | — | — | — |
-| TRANSPORT_OPERATOR | — | — | — | — | — | V Cr Er Ar Mr | — | — | — | V C E A | — | V | — | V | — | — | — | — | — | — | — | V C E A | — | — | — |
-| FLEET_MANAGER | — | — | — | V C E D A X | — | — | V C | — | — | — | — | V Cr Er Dr X | — | V Cr Er Dr X | — | — | — | V Cr Er Ar X | — | — | V C X | — | — | — | — |
-| FINANCE_MANAGER | V | V | V | V | V | V | V | V | V | V | V | V | V Cr E D Ar X | V | V | V Cr Dr Ar X | V | V | V | V | V C X | V | V | V | V |
-| VIEWER | Vr | V | V | V | V | V | V | V | V | V | V | V | V | V | V | V | V | V | V | V | V | V | V | V | V |
-| PARTNER | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — |
+| Role | admin | agents | ai-platform | ambulance | assets | booking-portal | bus-ops | compliance | customer | customer-mgmt | dispatch | drayage | driver-mgmt | finance | fleet | incidents | leasing | logistics | maintenance | mobile-apps | rental | reports | school-bus | service-tickets | sustainability | vendors |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| SUPER_ADMIN | all | all | all | all | all | all | all | all | all | all | all | all | all | all | all | all | all | all | all | all | all | all | all | all | all | all |
+| TENANT_ADMIN | — | V C E D A X | V C E D A X | V C E D A X | V C E D A X | V C E D A X | V Cr Er Dr Ar X Mr | V C A X | V C E D A X | V C E D A X | V C E D A X | V C E D A X | V Cr Er Dr X | V Cr E D Ar X | V Cr Er Dr X | V C E D A X | V Cr Er Dr Ar X | V C E D A X | V Cr Er Ar X | V C E D A X | V Cr Er Dr Ar X | V C X | V C E D A X | V C E D A X | V C E D A X | V C E D A X |
+| LEASING_MANAGER | — | — | — | — | — | — | — | — | — | — | — | — | — | V | — | — | V Cr Er Dr Ar X | — | — | — | — | V C X | — | — | — | — |
+| LEASING_OPERATOR | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | V Cr Er | — | — | — | — | — | — | — | — | — |
+| RAC_MANAGER | — | — | — | — | — | — | — | V | — | — | — | — | — | V | V | — | — | — | — | — | V Cr Er Dr Ar X | V X | — | — | — | — |
+| RAC_OPERATOR | — | — | — | — | — | — | — | — | — | — | — | — | — | — | V | — | — | — | — | — | V Cr Er | — | — | — | — | — |
+| TRANSPORT_MANAGER | — | — | — | — | — | — | V Cr Er Dr Ar X Mr | — | — | — | V C E D A X | — | V | — | V | — | — | — | — | — | — | V | V C E D A X | — | — | — |
+| TRANSPORT_OPERATOR | — | — | — | — | — | — | V Cr Er Ar Mr | — | — | — | V C E A | — | V | — | V | — | — | — | — | — | — | — | V C E A | — | — | — |
+| FLEET_MANAGER | — | — | — | — | V C E D A X | — | — | V C | — | — | — | — | V Cr Er Dr X | — | V Cr Er Dr X | — | — | — | V Cr Er Ar X | — | — | V C X | — | — | — | — |
+| FINANCE_MANAGER | V | V | V | V | V | V | V | V | V | V | V | V | V | V Cr E D Ar X | V | V | V Cr Dr Ar X | V | V | V | V | V C X | V | V | V | V |
+| VIEWER | Vr | V | V | V | V | V | V | V | V | V | V | V | V | V | V | V | V | V | V | V | V | V | V | V | V | V |
+| PARTNER | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — |

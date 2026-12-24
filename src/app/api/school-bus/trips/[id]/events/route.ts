@@ -23,7 +23,11 @@ export const dynamic = 'force-dynamic';
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
+import { runOutsideRlsScope } from '@/lib/rls-scope';
 import { prisma } from '@/lib/prisma';
+import { bestEffortInTx } from '@/lib/db/best-effort';
+import { nextIncidentNumber } from '@/lib/dispatch/ambulance-sync';
+import { publishEvent } from '@/lib/agents/orchestrator';
 
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 type Row = Record<string, unknown>;
@@ -68,7 +72,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
   const { tenantId } = authz;
 
-  return withTenantRls(prisma, tenantId, async (tx) => {
+  const { response, mirroredIncident } = await withTenantRls(prisma, tenantId, async (tx) => {
     try {
         const { id: tripId } = await params;
         const bodyRaw = await req.json();
@@ -86,13 +90,25 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           eventTime,
         } = body;
 
-        if (!eventType) return NextResponse.json({ error: 'eventType is required' }, { status: 400 });
+        if (!eventType) {
+          return {
+            response: NextResponse.json({ error: 'eventType is required' }, { status: 400 }),
+            mirroredIncident: null,
+          };
+        }
 
-        // Validate trip exists
+        // Validate trip exists & pull vehicle/driver/route references for incident mirroring
         const [trip] = await tx.$queryRawUnsafe<Row[]>(
-          `SELECT id, status FROM school_bus_trips WHERE id = $1::uuid AND tenant_id = $2`, tripId, tenantId,
+          `SELECT id, status, route_id, vehicle_id, driver_id FROM school_bus_trips WHERE id = $1::uuid AND tenant_id = $2`,
+          tripId,
+          tenantId,
         );
-        if (!trip) return NextResponse.json({ error: 'Trip not found' }, { status: 404 });
+        if (!trip) {
+          return {
+            response: NextResponse.json({ error: 'Trip not found' }, { status: 404 }),
+            mirroredIncident: null,
+          };
+        }
 
         // Insert the event
         const [event] = await tx.$queryRawUnsafe<Row[]>(`
@@ -168,15 +184,120 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
           );
         }
 
-        return NextResponse.json({
-          ok: true,
-          event: ser(event),
-          isSafetyAlert: SAFETY_EVENTS.includes(eventType),
-        }, { status: 201 });
+        // ── Mirror INCIDENT & BREAKDOWN events into unified operations.incidents ──
+        let createdMirror: { id: string; incidentNo: string; incidentType: string; severity: string } | null = null;
+        if (eventType === 'INCIDENT' || eventType === 'BREAKDOWN') {
+          const metaObj = (metadata && typeof metadata === 'object' ? metadata : {}) as Record<string, unknown>;
+          const rawSev = typeof metaObj.severity === 'string' ? metaObj.severity.toUpperCase() : 'HIGH';
+          const effSev = ['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].includes(rawSev) ? rawSev : 'HIGH';
+          const mappedType = eventType === 'BREAKDOWN' ? 'BREAKDOWN' : 'ACCIDENT';
+          const incNo = await nextIncidentNumber(tx);
+          const numLat = lat != null && Number.isFinite(Number(lat)) ? Number(lat) : null;
+          const numLng = lng != null && Number.isFinite(Number(lng)) ? Number(lng) : null;
+          const locLabel = stopName ? `School Bus Stop: ${stopName}` : `School Bus Trip ${tripId.slice(0, 8)}`;
+
+          const mirrored =
+            (await bestEffortInTx(tx, 'schoolBus.mirrorIncidentFull', () =>
+              tx.$queryRawUnsafe<Array<{ id: string; incident_no: string }>>(
+                `INSERT INTO operations.incidents (
+                   id, tenant_id, incident_no, schedule_id, route_id, vehicle_id, driver_id,
+                   incident_date, incident_type, severity, status, location, description,
+                   module_source, lat, lng, created_at, updated_at
+                 ) VALUES (
+                   gen_random_uuid(), $1, $2, $3, $4, $5, $6,
+                   $7::timestamptz, $8, $9, 'OPEN', $10, $11,
+                   'SCHOOL_BUS', $12, $13, NOW(), NOW()
+                 )
+                 RETURNING id::text, incident_no`,
+                tenantId,
+                incNo,
+                tripId,
+                trip.route_id ? String(trip.route_id) : null,
+                trip.vehicle_id ? String(trip.vehicle_id) : null,
+                trip.driver_id ? String(trip.driver_id) : null,
+                eventTime ?? new Date().toISOString(),
+                mappedType,
+                effSev,
+                locLabel,
+                description ?? `School bus ${eventType.toLowerCase()} reported`,
+                numLat,
+                numLng,
+              ),
+            )) ??
+            (await bestEffortInTx(tx, 'schoolBus.mirrorIncidentBasic', () =>
+              tx.$queryRawUnsafe<Array<{ id: string; incident_no: string }>>(
+                `INSERT INTO operations.incidents (
+                   id, tenant_id, incident_no, schedule_id, route_id, vehicle_id, driver_id,
+                   incident_date, incident_type, severity, status, location, description,
+                   module_source, created_at, updated_at
+                 ) VALUES (
+                   gen_random_uuid(), $1, $2, $3, $4, $5, $6,
+                   $7::timestamptz, $8, $9, 'OPEN', $10, $11,
+                   'SCHOOL_BUS', NOW(), NOW()
+                 )
+                 RETURNING id::text, incident_no`,
+                tenantId,
+                incNo,
+                tripId,
+                trip.route_id ? String(trip.route_id) : null,
+                trip.vehicle_id ? String(trip.vehicle_id) : null,
+                trip.driver_id ? String(trip.driver_id) : null,
+                eventTime ?? new Date().toISOString(),
+                mappedType,
+                effSev,
+                locLabel,
+                description ?? `School bus ${eventType.toLowerCase()} reported`,
+              ),
+            ));
+
+          if (mirrored?.[0]) {
+            createdMirror = {
+              id: mirrored[0].id,
+              incidentNo: mirrored[0].incident_no,
+              incidentType: mappedType,
+              severity: effSev,
+            };
+          }
+        }
+
+        return {
+          response: NextResponse.json({
+            ok: true,
+            event: ser(event),
+            isSafetyAlert: SAFETY_EVENTS.includes(eventType),
+            incidentId: createdMirror?.id ?? null,
+            incidentNo: createdMirror?.incidentNo ?? null,
+          }, { status: 201 }),
+          mirroredIncident: createdMirror,
+        };
         } catch (err) {
         console.error('[trip-events POST]', err);
-        return NextResponse.json({ error: String(err) }, { status: 500 });
+        return {
+          response: NextResponse.json({ error: String(err) }, { status: 500 }),
+          mirroredIncident: null,
+        };
       }
   });
+
+  if (mirroredIncident) {
+    const inc = mirroredIncident;
+    void runOutsideRlsScope(() =>
+      publishEvent({
+        tenant_id:  tenantId,
+        agent_id:   'incident-triage',
+        event_type: 'incident.created',
+        entity_id:  inc.id,
+        payload:    {
+          incidentId:   inc.id,
+          incidentNo:   inc.incidentNo,
+          incidentType: inc.incidentType,
+          severity:     inc.severity,
+          source:       'school-bus',
+        },
+      }),
+    ).catch((err) => console.warn('[school-bus/events] incident.created publish failed:', err));
+  }
+
+  return response;
 }
 

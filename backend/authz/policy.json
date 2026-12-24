@@ -1,6 +1,6 @@
 {
  "policyVersion": "2026-12-14.4",
- "catalogueVersion": "6da8dd3a",
+ "catalogueVersion": "fe1c2cfb",
  "catalogue": [
   "leasing:view:*",
   "leasing:create:inquiries",
@@ -325,7 +325,13 @@
   "rental:create:preauth",
   "rental:edit:preauth",
   "rental:delete:preauth",
-  "rental:approve:preauth"
+  "rental:approve:preauth",
+  "ambulance:view:*",
+  "ambulance:create:*",
+  "ambulance:edit:*",
+  "ambulance:delete:*",
+  "ambulance:approve:*",
+  "ambulance:export:*"
  ],
  "moduleAliases": {
   "rental": [
@@ -337,9 +343,6 @@
   ],
   "driver-mgmt": [
    "drivers"
-  ],
-  "incidents": [
-   "ambulance"
   ],
   "school-bus": [
    "school_bus"
@@ -441,11 +444,11 @@
    "prefix": "ambulance",
    "read": {
     "kind": "module",
-    "module": "incidents"
+    "module": "ambulance"
    },
    "write": {
     "kind": "module",
-    "module": "incidents"
+    "module": "ambulance"
    }
   },
   {
@@ -697,11 +700,11 @@
    "prefix": "dispatch/ambulance-calls",
    "read": {
     "kind": "module",
-    "module": "incidents"
+    "module": "ambulance"
    },
    "write": {
     "kind": "module",
-    "module": "incidents"
+    "module": "ambulance"
    }
   },
   {

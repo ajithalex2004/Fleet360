@@ -257,6 +257,27 @@ export async function GET(req: NextRequest) {
         tenantId,
       );
 
+      const activeAmbulanceCalls = await safeCount(
+        tx,
+        tables,
+        'public.ambulance_calls',
+        `SELECT COUNT(*) AS cnt FROM public.ambulance_calls
+          WHERE tenant_id::text = $1
+            AND UPPER(COALESCE(status, '')) NOT IN ('CLEARED', 'CANCELLED')`,
+        tenantId,
+      );
+
+      const readyAmbulances = await safeCount(
+        tx,
+        tables,
+        'public.vehicles',
+        `SELECT COUNT(*) AS cnt FROM public.vehicles
+          WHERE tenant_id::text = $1 AND deleted_at IS NULL
+            AND UPPER(COALESCE(vehicle_usage, '')) = 'AMBULANCE'
+            AND UPPER(COALESCE(status, '')) = 'AVAILABLE'`,
+        tenantId,
+      );
+
       const activeCustomers = await safeCount(
         tx,
         tables,
@@ -382,6 +403,10 @@ export async function GET(req: NextRequest) {
         incidents: [
           { label: 'Open Incidents', value: fmtInt(openIncidents) },
           { label: 'Response Desk', value: '24/7 Active' },
+        ],
+        ambulance: [
+          { label: 'Active Calls', value: fmtInt(activeAmbulanceCalls) },
+          { label: 'Ready Units', value: fmtInt(readyAmbulances) },
         ],
         'service-tickets': [
           { label: 'Open Requests', value: `${fmtInt(openServiceTickets)} Open` },

@@ -96,9 +96,15 @@ export const MODULE_FEATURES: readonly ModuleFeatureDef[] = [
   f('logistics', 'logistics.proof-of-delivery', 'Proof of Delivery', 'Photo and signature capture on delivery', true),
   f('logistics', 'logistics.carrier-marketplace', 'Carrier Marketplace', 'RFQs and bids from external carriers', false),
 
-  // ── Incidents & Ambulance ──
-  f('incidents', 'incidents.ambulance-dispatch', 'Ambulance Dispatch', 'Emergency ambulance call handling and dispatch', true),
-  f('incidents', 'incidents.breakdown-reports', 'Breakdown Reports', 'Driver-reported breakdowns and roadside incidents', true),
+  // ── Incident & Emergency Response ──
+  f('incidents', 'incidents.breakdown-reports', 'Breakdown Reports', 'Driver-reported breakdowns, Driver SOS and roadside incidents', true),
+  f('incidents', 'incidents.evidence-vault', 'Evidence Vault', 'Photo, dashcam, video, audio and police PDF attachments', true),
+  f('incidents', 'incidents.rca-capa', '5-Whys RCA & CAPA', 'Preventability root cause analysis and corrective action tracking', true),
+
+  // ── Ambulance Management ──
+  f('ambulance', 'ambulance.cad-dispatch', 'CAD Auto-Dispatch & Live Map', 'Traffic-aware ambulance auto-dispatch, preemption and live CAD map', true),
+  f('ambulance', 'ambulance.clinical-log', 'Clinical Call Log & Dispositions', 'Multi-unit EMS call lifecycle, GOA/AMA/unit-swap dispositions and hospital handover', true),
+  f('ambulance', 'ambulance.capabilities', 'BLS / ALS / ICU Readiness', 'Clinical tiers, medical equipment tags and paramedic certification gating', true),
 
   // ── Fleet ──
   f('fleet', 'fleet.fuel-management', 'Fuel Management', 'Fuel cards, fuel logs and consumption analytics', true),

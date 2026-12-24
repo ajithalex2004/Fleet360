@@ -7,15 +7,17 @@ import { prisma } from '@/lib/prisma';
 import { OutsourceEngine } from '@/lib/exchange/outsource-engine';
 import { MarketplaceService } from '@/lib/exchange/marketplace-service';
 
+import { bestEffortInTx } from '@/lib/db/best-effort';
+import { notifyIncidentLiveChanged } from '@/lib/realtime/publish';
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 /**
- * Full incident lifecycle: REPORTED → UNDER_INVESTIGATION → ESCALATED → RESOLVED → CLOSED
+ * Full incident lifecycle: REPORTED → UNDER_INVESTIGATION / INVESTIGATING → ESCALATED → RESOLVED → CLOSED
  *
  * PATCH /api/incidents/:id  — advance status, add notes, escalate, or outsource recovery to Exchange
- * GET   /api/incidents/:id  — full incident detail with notes
+ * GET   /api/incidents/:id  — full incident detail with notes, AI triage assessment, and linked ambulance call
  */
 
-const VALID_STATUS = ['REPORTED', 'OPEN', 'UNDER_INVESTIGATION', 'IN_PROGRESS', 'ESCALATED', 'RESOLVED', 'CLOSED'];
+const VALID_STATUS = ['REPORTED', 'OPEN', 'UNDER_INVESTIGATION', 'INVESTIGATING', 'IN_PROGRESS', 'ESCALATED', 'RESOLVED', 'CLOSED'];
 
 export async function PATCH(req: NextRequest, props: { params: Promise<{ id: string }> }) {
   const params = await props.params;
@@ -26,7 +28,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
   }
   const { tenantId } = authz;
 
-  return withTenantRls(prisma, tenantId, async (tx) => {
+  const res = await withTenantRls(prisma, tenantId, async (tx) => {
     try {
       const bodyRaw = await req.json();
       const body = stripTenantOwnershipFields(bodyRaw);
@@ -198,6 +200,11 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
       return NextResponse.json({ error: 'Failed to update incident' }, { status: 500 });
     }
   });
+
+  if (res.status < 300) {
+    notifyIncidentLiveChanged(tenantId, 'incident.updated', { incidentId: params.id });
+  }
+  return res;
 }
 
 export async function GET(_: NextRequest, props: { params: Promise<{ id: string }> }) {
@@ -214,29 +221,154 @@ export async function GET(_: NextRequest, props: { params: Promise<{ id: string 
       type IncidentRow = Record<string, unknown>;
       const [incident] = await tx.$queryRawUnsafe<IncidentRow[]>(
         `SELECT i.*,
-                v.plate_number AS vehicle_plate,
-                CONCAT(d.first_name, ' ', d.last_name) AS driver_name
+                COALESCE(v.plate_number, v.license_plate, v.registration_no) AS vehicle_plate,
+                COALESCE(NULLIF(TRIM(COALESCE(d.first_name, '') || ' ' || COALESCE(d.last_name, '')), ''), d.name) AS driver_name
            FROM operations.incidents i
-           LEFT JOIN vehicles v ON v.id = i.vehicle_id
-           LEFT JOIN drivers d  ON d.id = i.driver_id
-          WHERE i.id = $1 LIMIT 1`,
-        params.id
+           LEFT JOIN vehicles v ON v.id::text = i.vehicle_id::text AND v.tenant_id::text = $2
+           LEFT JOIN drivers d  ON d.id::text = i.driver_id::text  AND d.tenant_id::text = $2
+          WHERE i.id::text = $1 AND i.tenant_id::text = $2 LIMIT 1`,
+        params.id,
+        tenantId,
       );
       if (!incident) return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
       type NoteRow = { id: string; note_type: string; content: string; author: string | null; created_at: string };
-      const notes = await tx.$queryRawUnsafe<NoteRow[]>(
-        `SELECT id, note_type, content, author, created_at
-           FROM incident_notes WHERE incident_id::text = $1 ORDER BY created_at ASC`,
-        params.id
-      ).catch(() => [] as NoteRow[]);
+      const notes =
+        (await bestEffortInTx(tx, 'incidents.GET.notes', () =>
+          tx.$queryRawUnsafe<NoteRow[]>(
+            `SELECT id, note_type, content, author, created_at
+               FROM incident_notes
+              WHERE incident_id::text = $1 AND (tenant_id IS NULL OR tenant_id = $2)
+              ORDER BY created_at ASC`,
+            params.id,
+            tenantId,
+          ),
+        )) ?? [];
+
+      type TriageRow = {
+        id: string;
+        reported_severity: string | null;
+        ai_severity: string;
+        severity_changed: boolean;
+        triage_score: number;
+        nearest_unit_id: string | null;
+        nearest_unit_code: string | null;
+        nearest_unit_eta_min: number | null;
+        dispatch_priority: string;
+        ai_recommendation: string | null;
+        risk_factors: unknown;
+        actions_suggested: unknown;
+        status: string;
+        assessed_at: Date | string | null;
+      };
+      const triageRows = await bestEffortInTx(tx, 'incidents.GET.triage', () =>
+        tx.$queryRawUnsafe<TriageRow[]>(
+          `SELECT id::text, reported_severity, ai_severity, severity_changed,
+                  triage_score::float8, nearest_unit_id, nearest_unit_code,
+                  nearest_unit_eta_min, dispatch_priority, ai_recommendation,
+                  risk_factors, actions_suggested, status, assessed_at
+             FROM incident_triage_assessments
+            WHERE incident_id = $1 AND (tenant_id IS NULL OR tenant_id = $2)
+            LIMIT 1`,
+          params.id,
+          tenantId,
+        ),
+      );
+      const rawTriage = triageRows?.[0] ?? null;
+      const triageAssessment = rawTriage
+        ? {
+            id: rawTriage.id,
+            reportedSeverity: rawTriage.reported_severity,
+            aiSeverity: rawTriage.ai_severity,
+            severityChanged: Boolean(rawTriage.severity_changed),
+            triageScore: Number(rawTriage.triage_score ?? 0),
+            nearestUnitId: rawTriage.nearest_unit_id,
+            nearestUnitCode: rawTriage.nearest_unit_code,
+            nearestUnitEtaMin: rawTriage.nearest_unit_eta_min,
+            dispatchPriority: rawTriage.dispatch_priority,
+            aiRecommendation: rawTriage.ai_recommendation,
+            riskFactors: Array.isArray(rawTriage.risk_factors) ? rawTriage.risk_factors : [],
+            actionsSuggested: Array.isArray(rawTriage.actions_suggested) ? rawTriage.actions_suggested : [],
+            status: rawTriage.status,
+            assessedAt: rawTriage.assessed_at instanceof Date ? rawTriage.assessed_at.toISOString() : rawTriage.assessed_at,
+          }
+        : null;
+
+      type LinkedCallRow = {
+        id: string; call_no: string; status: string; priority: string;
+        dispatch_job_id?: string | null; vehicle_plate?: string | null;
+      };
+      const linkedCallRows = await bestEffortInTx(tx, 'incidents.GET.linkedCall', () =>
+        tx.$queryRawUnsafe<LinkedCallRow[]>(
+          `SELECT c.id::text, c.call_no, c.status, c.priority, c.dispatch_job_id::text,
+                  v.plate_number AS vehicle_plate
+             FROM ambulance_calls c
+             LEFT JOIN vehicles v ON v.id::text = c.vehicle_id AND v.tenant_id::text = $2
+            WHERE (c.incident_id = $1 OR c.id::text = $3)
+              AND c.tenant_id = $2
+            ORDER BY c.call_received_at DESC
+            LIMIT 1`,
+          params.id,
+          tenantId,
+          String(incident.ambulance_call_id ?? ''),
+        ),
+      );
+      const linkedAmbulanceCall = linkedCallRows?.[0]
+        ? {
+            id: linkedCallRows[0].id,
+            callNo: linkedCallRows[0].call_no,
+            status: linkedCallRows[0].status,
+            priority: linkedCallRows[0].priority,
+            dispatchJobId: linkedCallRows[0].dispatch_job_id ?? null,
+            vehiclePlate: linkedCallRows[0].vehicle_plate ?? null,
+          }
+        : null;
+
+      // P1 summary counts: evidence vault, RCA status, open CAPA tasks
+      const [evCountRows, rcaRows, capaCountRows] = await Promise.all([
+        bestEffortInTx(tx, 'incidents.GET.evidenceCount', () =>
+          tx.$queryRawUnsafe<Array<{ cnt: bigint }>>(
+            `SELECT COUNT(*) AS cnt FROM incident_evidence WHERE incident_id = $1 AND tenant_id = $2`,
+            params.id,
+            tenantId,
+          ),
+        ),
+        bestEffortInTx(tx, 'incidents.GET.rcaSummary', () =>
+          tx.$queryRawUnsafe<Array<{ preventability: string; primary_cause: string | null }>>(
+            `SELECT preventability, primary_cause FROM incident_rca WHERE incident_id = $1 AND tenant_id = $2 LIMIT 1`,
+            params.id,
+            tenantId,
+          ),
+        ),
+        bestEffortInTx(tx, 'incidents.GET.openCapaCount', () =>
+          tx.$queryRawUnsafe<Array<{ open_cnt: bigint; total_cnt: bigint }>>(
+            `SELECT
+               COUNT(*) FILTER (WHERE status NOT IN ('VERIFIED')) AS open_cnt,
+               COUNT(*) AS total_cnt
+             FROM incident_capa_actions
+            WHERE incident_id = $1 AND tenant_id = $2`,
+            params.id,
+            tenantId,
+          ),
+        ),
+      ]);
 
       return NextResponse.json({
         ...incident,
         incident_date: (incident.incident_date as Date)?.toISOString?.() ?? incident.incident_date,
         created_at:    (incident.created_at    as Date)?.toISOString?.() ?? incident.created_at,
         updated_at:    (incident.updated_at    as Date)?.toISOString?.() ?? incident.updated_at,
+        sla_deadline:  (incident.sla_deadline  as Date)?.toISOString?.() ?? incident.sla_deadline ?? null,
+        sla_breached_at: (incident.sla_breached_at as Date)?.toISOString?.() ?? incident.sla_breached_at ?? null,
         notes,
+        triageAssessment,
+        linkedAmbulanceCall,
+        evidenceCount: Number(evCountRows?.[0]?.cnt ?? 0),
+        rcaSummary: rcaRows?.[0]
+          ? { preventability: rcaRows[0].preventability, primaryCause: rcaRows[0].primary_cause }
+          : null,
+        openCapaCount: Number(capaCountRows?.[0]?.open_cnt ?? 0),
+        totalCapaCount: Number(capaCountRows?.[0]?.total_cnt ?? 0),
       });
     } catch (err) {
       console.error('[incidents GET/:id]', err);

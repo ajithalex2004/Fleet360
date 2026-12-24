@@ -84,11 +84,18 @@ export async function GET(req: NextRequest) {
             vl.lng                                                        AS last_lng,
             vl.heading                                                    AS last_heading,
             vl.speed_kmh                                                  AS last_speed_kmh,
-            vl.recorded_at                                                AS location_updated_at
+            vl.recorded_at                                                AS location_updated_at,
+            ac.level                                                      AS ambulance_level,
+            ac.equipment                                                  AS ambulance_equipment,
+            ac.paramedic_certified                                        AS paramedic_certified,
+            ac.operational_status                                         AS capability_status,
+            ac.expires_at                                                 AS capability_expires_at
           FROM driver_availability da
           JOIN drivers d  ON d.id::text = da.driver_id AND d.deleted_at IS NULL
           LEFT JOIN vehicles v  ON v.id::text = COALESCE(da.vehicle_id, d.assigned_vehicle_id::text) AND v.deleted_at IS NULL
           LEFT JOIN vehicle_locations vl ON vl.vehicle_id = COALESCE(da.vehicle_id, v.id::text)
+          LEFT JOIN ambulance_capabilities ac ON ac.vehicle_id = COALESCE(da.vehicle_id, v.id::text)
+                                             AND (ac.tenant_id IS NULL OR ac.tenant_id = $1)
           ${where}
           ORDER BY da.status ASC, da.last_ping DESC NULLS LAST
           LIMIT $${values.length + 1} OFFSET $${values.length + 2}

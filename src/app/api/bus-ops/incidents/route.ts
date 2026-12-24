@@ -3,9 +3,12 @@ export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
+import { runOutsideRlsScope } from '@/lib/rls-scope';
 import { prisma } from '@/lib/prisma';
 import { cacheRead, privateCacheControl, revalidateCache } from '@/lib/server-cache';
 import { raiseAlert } from '@/lib/alerts/raise';
+import { publishEvent } from '@/lib/agents/orchestrator';
+import { nextIncidentNumber } from '@/lib/dispatch/ambulance-sync';
 
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 import type { Prisma } from '@prisma/client';
@@ -82,8 +85,7 @@ export async function POST(req: NextRequest) {
 
         const bodyRaw = await req.json();
       const body = stripTenantOwnershipFields(bodyRaw);
-        const count = await tx.tripIncident.count({ where: { tenantId } });
-        const incidentNo = body.incidentNo ?? `INC-${String(count + 1).padStart(5, '0')}`;
+        const incidentNo = body.incidentNo ?? (await nextIncidentNumber(tx));
         const source = req.headers.get('x-incident-source') ?? body.source ?? 'ops-ui';
         const incident = await tx.tripIncident.create({
           data: { ...body, incidentNo, tenantId } as Prisma.TripIncidentUncheckedCreateInput,
@@ -133,6 +135,24 @@ export async function POST(req: NextRequest) {
         }
 
         revalidateCache([CACHE_TAG]);
+
+        // Emit incident.created in a detached RLS scope so Incident Auto-Triage runs live
+        void runOutsideRlsScope(() =>
+          publishEvent({
+            tenant_id:  tenantId,
+            agent_id:   'incident-triage',
+            event_type: 'incident.created',
+            entity_id:  incident.id,
+            payload:    {
+              incidentId:   incident.id,
+              incidentNo,
+              incidentType: incident.incidentType,
+              severity:     incident.severity,
+              source:       'bus-ops',
+            },
+          }),
+        ).catch((err) => console.warn('[bus-ops/incidents POST] incident.created publish failed:', err));
+
         return NextResponse.json(incident, { status: 201 });
     });
   } catch (e) {

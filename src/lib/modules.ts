@@ -41,6 +41,7 @@ export type ModuleKey =
   | 'logistics'
   | 'drayage'
   | 'incidents'
+  | 'ambulance'
   | 'fleet'
   | 'driver-mgmt'
   | 'customer-mgmt'
@@ -266,19 +267,34 @@ export const MODULES: readonly ModuleDef[] = [
   },
   {
     key: 'incidents',
-    name: 'Incident & Ambulance',
-    shortName: 'Incidents',
-    description: 'Real-time incident reporting, ambulance dispatch, emergency response coordination and compliance tracking',
+    name: 'Incident & Emergency Response',
+    shortName: 'Incidents & ERS',
+    description: 'Real-time incident intake, Driver SOS escalation, Evidence Vault, 5-Whys RCA & CAPA, workshop auto-grounding, SLA escalation ladder and safety analytics',
     href: '/incidents',
     iconName: 'Siren',
     gradient: 'from-red-600 to-rose-600',
     glow: 'shadow-red-500/20',
     border: 'border-red-500/30',
-    tags: ['Emergency', 'Ambulance', 'Compliance', 'Safety'],
+    tags: ['Emergency SOS', 'Safety IMS', 'RCA & CAPA', 'Evidence Vault', 'Compliance'],
+    subscription: 'toggleable',
+    status: 'live',
+    apiPathPrefixes: ['/api/incidents'],
+  },
+  {
+    key: 'ambulance',
+    name: 'Ambulance Management',
+    shortName: 'Ambulance',
+    description: 'Emergency ambulance CAD auto-dispatch, live geospatial map & traffic road ETA, clinical call log, non-linear dispositions, BLS/ALS/ICU readiness and EMS analytics',
+    href: '/ambulance',
+    iconName: 'Ambulance',
+    gradient: 'from-rose-600 to-pink-700',
+    glow: 'shadow-rose-500/20',
+    border: 'border-rose-500/30',
+    tags: ['EMS', 'CAD Dispatch', 'ALS / BLS / ICU', 'Clinical Log', 'MOHAP / DHA'],
     subscription: 'toggleable',
     accountPrefixes: ['AMBULANCE'],
     status: 'live',
-    apiPathPrefixes: ['/api/ambulance', '/api/incidents'],
+    apiPathPrefixes: ['/api/ambulance'],
   },
   {
     key: 'fleet',
@@ -505,7 +521,6 @@ export const LEGACY_MODULE_ALIASES: Readonly<Record<string, ModuleKey>> = {
   bus_ops: 'bus-ops',
   drivers: 'driver-mgmt',
   staff: 'bus-ops',
-  ambulance: 'incidents',
   school_bus: 'school-bus',
   'port-drayage': 'drayage',
   'port_drayage': 'drayage',
@@ -598,7 +613,7 @@ export const PREFIX_TO_MODULE: Readonly<Record<string, ModuleKey>> = (() => {
         LOGISTICS:       'logistics',
         LEASING:         'leasing',
         STAFF_TRANSPORT: 'bus-ops',
-        AMBULANCE:       'incidents',
+        AMBULANCE:       'ambulance',
       };
       const moduleKey = moduleByGroup[grp];
       for (const prefix of ACCOUNT_CODE_PREFIXES[grp]) {

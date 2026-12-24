@@ -8,7 +8,8 @@ export const dynamic = 'force-dynamic';
  * GET version is used by the WhatsApp accept link (opens in browser).
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { withTenantRls } from '@/lib/rls';
+import { withPlatformAdmin, withTenantRls } from '@/lib/rls';
+import { runOutsideRlsScope } from '@/lib/rls-scope';
 import { handleDriverResponse } from '@/lib/dispatch/engine';
 import { prisma }               from '@/lib/prisma';
 import { dispatch as agentDispatch } from '@/lib/agents/orchestrator';
@@ -17,13 +18,18 @@ import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenan
 
 async function resolveTenantFromToken(token: string): Promise<string | null> {
   if (!token) return null;
-  const rows = await prisma.$queryRawUnsafe<{ tenant_id: string }[]>(
-    `SELECT dj.tenant_id
-     FROM dispatch_attempts da
-     JOIN dispatch_jobs dj ON dj.id = da.dispatch_job_id
-     WHERE da.accept_token = $1
-     LIMIT 1`,
-    token,
+  const rows = await withPlatformAdmin(
+    prisma,
+    (tx) =>
+      tx.$queryRawUnsafe<{ tenant_id: string }[]>(
+        `SELECT dj.tenant_id
+         FROM dispatch_attempts da
+         JOIN dispatch_jobs dj ON dj.id = da.dispatch_job_id
+         WHERE da.accept_token = $1
+         LIMIT 1`,
+        token,
+      ),
+    { skipSessionRevocationGuard: true },
   ).catch(() => [] as { tenant_id: string }[]);
   return rows[0]?.tenant_id ? String(rows[0].tenant_id) : null;
 }
@@ -41,26 +47,25 @@ async function handle(tenantId: string, token: string, action: string, reason: s
       action as 'accept' | 'reject' | 'timeout',
       reason,
       baseUrl,
+      tenantId,
     );
 
     if (!result.ok) {
       return NextResponse.json({ error: result.message }, { status: 404 });
     }
 
-    // ── On rejection / timeout — re-run optimiser so a new driver is ranked immediately ──
+    // ── On rejection / timeout — re-run optimiser in its own detached RLS scope ──
     if ((action === 'reject' || action === 'timeout') && result.jobId) {
-      prisma.$queryRawUnsafe<{ tenant_id: string }[]>(
-        `SELECT tenant_id FROM dispatch_jobs WHERE id = $1::uuid LIMIT 1`,
-        result.jobId,
-      ).then(rows => {
-        return agentDispatch({
+      const targetJobId = result.jobId;
+      void runOutsideRlsScope(() =>
+        agentDispatch({
           agent_id:   'dispatch-optimiser',
           event_type: 'dispatch.job_reassign',
-          tenant_id:  rows[0]?.tenant_id ?? tenantId,
-          entity_id:  result.jobId,
+          tenant_id:  tenantId,
+          entity_id:  targetJobId,
           payload:    { reason: reason ?? action },
-        });
-      }).catch(err =>
+        }),
+      ).catch((err) =>
         console.warn('[dispatch/respond] reassign optimiser trigger failed (non-fatal):', err),
       );
     }

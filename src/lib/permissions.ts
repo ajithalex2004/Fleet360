@@ -74,6 +74,7 @@ export const MODULES = [
   'customer', 'mobile-apps', 'ai-platform', 'vendors',
   // Appended (the permission claim catalogue is append-only).
   'drayage',
+  'ambulance',
 ] as const satisfies readonly Module[];
 
 export const ACTIONS = [
@@ -474,6 +475,13 @@ export const ALL_PERMISSIONS: readonly AppPermission[] = [
   { module: 'rental', action: 'edit',    resource: 'preauth',     label: 'Edit RAC Pre-Auth Holds' },
   { module: 'rental', action: 'delete',  resource: 'preauth',     label: 'Delete RAC Pre-Auth Holds' },
   { module: 'rental', action: 'approve', resource: 'preauth',     label: 'Release / Override RAC Pre-Auth Holds' },
+  // ── AMBULANCE (appended: the permission claim catalogue is append-only) ──
+  { module: 'ambulance', action: 'view',    resource: '*', label: 'View Ambulance Management' },
+  { module: 'ambulance', action: 'create',  resource: '*', label: 'Create Ambulance Calls & Units' },
+  { module: 'ambulance', action: 'edit',    resource: '*', label: 'Edit Ambulance Calls & Readiness' },
+  { module: 'ambulance', action: 'delete',  resource: '*', label: 'Delete Ambulance Records' },
+  { module: 'ambulance', action: 'approve', resource: '*', label: 'Approve Ambulance Dispatches & Dispositions' },
+  { module: 'ambulance', action: 'export',  resource: '*', label: 'Export Ambulance & EMS Reports' },
 ];
 
 // Helper: all modules view only permissions

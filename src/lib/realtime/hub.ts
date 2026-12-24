@@ -41,6 +41,9 @@ function key(tenantId: string, channel: string) {
 export const RT_CHANNELS = {
   schedules: 'bus-ops:schedules',
   incidents: 'bus-ops:incidents',
+  incidentsLive: 'incidents:live',
+  ambulanceCad: 'ambulance:cad',
+  emergencySla: 'emergency:sla',
   scheduleTemplates: 'bus-ops:schedule-templates',
   drivers: 'bus-ops:drivers',
   maintenance: 'maintenance:requests',

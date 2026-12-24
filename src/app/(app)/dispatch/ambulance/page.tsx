@@ -1,6 +1,6 @@
 'use client';
 /**
- * Redirect — Ambulance Dispatch has moved to the Incident & Ambulance Management module.
+ * Redirect — Ambulance Dispatch has moved to the standalone Ambulance Management module.
  *
  * Ambulance operations are incident-driven: every call creates a patient record,
  * hospital handover, and MOHAP/DHA compliance trail. They belong alongside that
@@ -14,7 +14,7 @@ export default function AmbulanceDispatchRedirect() {
   const router = useRouter();
 
   useEffect(() => {
-    const t = setTimeout(() => router.replace('/incidents/ambulance/dispatch'), 1500);
+    const t = setTimeout(() => router.replace('/ambulance/dispatch'), 1200);
     return () => clearTimeout(t);
   }, [router]);
 
@@ -25,15 +25,15 @@ export default function AmbulanceDispatchRedirect() {
         <h2 className="text-xl font-bold text-[var(--text-main)]">Ambulance Dispatch has moved</h2>
         <p className="text-[var(--text-muted)] text-sm max-w-sm">
           Ambulance dispatch is now part of the{' '}
-          <strong className="text-red-400">Incident & Ambulance Management</strong> module,
-          where clinical records, compliance trails, and dispatch are co-located.
+          <strong className="text-red-400">Ambulance Management</strong> module,
+          where clinical call records, CAD dispatch, readiness, and compliance live together.
         </p>
       </div>
       <div className="flex items-center gap-2 text-[var(--text-faint)] text-sm">
         <span className="w-4 h-4 border-2 border-red-500 border-t-transparent rounded-full animate-spin" />
         Redirecting…
       </div>
-      <Link href="/incidents/ambulance/dispatch"
+      <Link href="/ambulance/dispatch"
         className="px-6 py-3 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 text-white font-bold text-sm hover:opacity-90 transition-all">
         Go Now →
       </Link>
