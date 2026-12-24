@@ -73,6 +73,11 @@ async function runIncidentTriage(event: AgentEvent): Promise<AgentRunResult> {
   const reportedPoint = await hasIncidentCoordinateColumns(prisma)
     ? Prisma.sql`i.latitude::float8 AS incident_lat, i.longitude::float8 AS incident_lng`
     : Prisma.sql`NULL::float8 AS incident_lat, NULL::float8 AS incident_lng`;
+  // incident.created names the new incident: assess that one only, not every
+  // open incident again each time somebody reports one.
+  const onlyNew = event.event_type === 'incident.created' && event.entity_id
+    ? Prisma.sql`AND i.id::text = ${event.entity_id}`
+    : Prisma.empty;
   const incidents = await prisma.$queryRaw<IncidentRow[]>`
     SELECT
       i.id::text, i.incident_no, i.incident_type, i.severity,
@@ -82,9 +87,10 @@ async function runIncidentTriage(event: AgentEvent): Promise<AgentRunResult> {
     FROM operations.incidents i
     LEFT JOIN incident_triage_assessments a ON a.incident_id = i.id::text
     LEFT JOIN vehicles iv ON iv.id::text = i.vehicle_id::text AND iv.tenant_id::text = i.tenant_id::text
-    WHERE i.tenant_id = ${event.tenant_id}::uuid
+    WHERE i.tenant_id::text = ${event.tenant_id}
       AND i.status = ANY(${TRIAGE_STATUSES}::text[])
       AND (a.id IS NULL OR i.updated_at > NOW() - INTERVAL '24 hours')
+      ${onlyNew}
     ORDER BY
       CASE i.severity
         WHEN 'CRITICAL' THEN 1 WHEN 'HIGH' THEN 2 WHEN 'MEDIUM' THEN 3 ELSE 4

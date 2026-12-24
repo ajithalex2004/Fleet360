@@ -10,6 +10,7 @@ import { toTriageView, jsonStringField, type TriageDbRow } from '@/lib/incidents
 import {
   addIncidentNote, dispatchAvailable, dispatchJson, listDispatches, moveDispatch, syncIncidentStatus, vehicleLabel,
 } from '@/lib/incidents/dispatch-db';
+import { afterIncidentClosed } from '@/lib/incidents/follow-up';
 import {
   canCancelIncident, incidentActions, isOpenDispatch, normalizeIncidentStatus,
 } from '@/lib/incidents/dispatch-lifecycle';
@@ -48,7 +49,8 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
   }
   const { tenantId } = authz;
 
-  return withTenantRls(prisma, tenantId, async (tx) => {
+  let closed = false;
+  const res = await withTenantRls(prisma, tenantId, async (tx) => {
     try {
       const bodyRaw = await req.json();
       const body = stripTenantOwnershipFields(bodyRaw);
@@ -178,6 +180,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
           content: `Incident cancelled: ${fullReason}${dispatches.some((d) => isOpenDispatch(d.status))
             ? ` (dispatch cancelled for ${dispatches.filter((d) => isOpenDispatch(d.status)).map(vehicleLabel).join(', ')})` : ''}`,
         });
+        closed = true;
         return NextResponse.json({ success: true, id: params.id, status: 'CANCELLED' });
       }
 
@@ -211,6 +214,8 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
       return NextResponse.json({ error: 'Failed to update incident' }, { status: 500 });
     }
   });
+  if (closed) afterIncidentClosed(tenantId, params.id);
+  return res;
 }
 
 export async function GET(_: NextRequest, props: { params: Promise<{ id: string }> }) {

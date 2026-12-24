@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 
+import { afterAmbulanceDispatched } from '@/lib/incidents/follow-up';
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 /**
  * PATCH /api/ambulance/calls/[id]  — advance status or update fields
@@ -34,7 +35,8 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
   }
   const { tenantId } = authz;
 
-  return withTenantRls(prisma, tenantId, async (tx) => {
+  let dispatched = false;
+  const res = await withTenantRls(prisma, tenantId, async (tx) => {
     try {
         const bodyRaw = await req.json();
       const body = stripTenantOwnershipFields(bodyRaw);
@@ -92,12 +94,13 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
             }
           }
 
+          dispatched = nextStatus === 'DISPATCHED';
           return NextResponse.json({ ok: true, newStatus: nextStatus });
         }
 
         if (action === 'assign') {
           const { vehicleId, driverId, paramedicName } = body;
-          await tx.$executeRawUnsafe(
+          const assigned = await tx.$executeRawUnsafe(
             `UPDATE ambulance_calls
                 SET vehicle_id = $1, driver_id = $2, paramedic_name = $3,
                     status = 'DISPATCHED', dispatched_at = NOW(), updated_at = NOW()
@@ -110,6 +113,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
               `UPDATE vehicles SET status = 'DISPATCHED', updated_at = NOW() WHERE id = $1`, vehicleId
             ).catch(() => {});
           }
+          dispatched = assigned > 0;
           return NextResponse.json({ ok: true, newStatus: 'DISPATCHED' });
         }
 
@@ -136,5 +140,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
         return NextResponse.json({ error: 'Failed to update call' }, { status: 500 });
       }
   });
+  if (dispatched) afterAmbulanceDispatched(tenantId, params.id);
+  return res;
 }
 

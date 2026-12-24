@@ -51,6 +51,7 @@ const fakeTx = {
     }
     throw new Error(`unexpected query: ${sql}`);
   },
+  $executeRawUnsafe: async () => 1,
   busGpsPing: {
     create: async ({ data }: { data: Record<string, unknown> }) => { state.pings.push(data); return data; },
   },

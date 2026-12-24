@@ -19,6 +19,7 @@ import {
   DISPATCH_UNAVAILABLE, DispatchError, addIncidentNote, dispatchAvailable, dispatchJson, getDispatch,
   listDriverDispatches, moveDispatch, syncIncidentStatus, vehicleLabel,
 } from '@/lib/incidents/dispatch-db';
+import { afterIncidentClosed } from '@/lib/incidents/follow-up';
 import { DRIVER_ACTIONS, driverActionsFor, isDriverAction } from '@/lib/incidents/driver-actions';
 
 export const runtime = 'nodejs';
@@ -38,8 +39,9 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   if (!isDriverAction(body.action)) return NextResponse.json({ error: 'Unknown action' }, { status: 400 });
   const action = body.action;
 
+  let closedIncident: string | null = null;
   try {
-    return await withTenantRls(prisma, tenantId, async (tx) => {
+    const res = await withTenantRls(prisma, tenantId, async (tx) => {
       const actor = await requireDriverActor(tx, session);
       if (actor instanceof NextResponse) return actor;
       if (!(await dispatchAvailable(tx))) return NextResponse.json({ error: DISPATCH_UNAVAILABLE }, { status: 503 });
@@ -58,6 +60,7 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
         reason: str(body.reason), externalResource: str(body.externalResource), delayReason: str(body.delayReason),
       });
       const incidentStatus = await syncIncidentStatus(tx, tenantId, job.incident_id);
+      if (incidentStatus === 'COMPLETED') closedIncident = job.incident_id;
       const detail = [str(body.reason), str(body.externalResource), str(body.delayReason) && `delay: ${str(body.delayReason)}`]
         .filter(Boolean).join(' · ');
       await addIncidentNote(tx, {
@@ -71,6 +74,8 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
         job: updated ? { ...dispatchJson(updated), actions: driverActionsFor(updated.status) } : null,
       });
     });
+    if (closedIncident) afterIncidentClosed(tenantId, closedIncident);
+    return res;
   } catch (err) {
     if (err instanceof DispatchError) return NextResponse.json({ error: err.message }, { status: err.status });
     console.error('[driver-app incident-jobs POST]', err);

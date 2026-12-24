@@ -18,6 +18,7 @@ import {
   DISPATCH_UNAVAILABLE, DispatchError, addIncidentNote, createDispatch, dispatchAvailable, dispatchJson,
   getDispatch, listDispatches, moveDispatch, syncIncidentStatus, vehicleLabel,
 } from '@/lib/incidents/dispatch-db';
+import { afterIncidentClosed, afterVehicleDispatched } from '@/lib/incidents/follow-up';
 import { DISPATCH_STAGES, type DispatchStage, normalizeIncidentStatus } from '@/lib/incidents/dispatch-lifecycle';
 
 const STAGE_LABEL: Record<string, string> = {
@@ -40,8 +41,10 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
 
   // DispatchError is thrown out of the transaction so a half-done change
   // (e.g. a reassignment whose new vehicle turns out busy) rolls back.
+  let sent: string | null = null;
+  let closed = false;
   try {
-    return await withTenantRls(prisma, tenantId, async (tx) => {
+    const res = await withTenantRls(prisma, tenantId, async (tx) => {
       if (!(await dispatchAvailable(tx))) return NextResponse.json({ error: DISPATCH_UNAVAILABLE }, { status: 503 });
       const d = await getDispatch(tx, tenantId, dispatchId);
       if (!d || d.incident_id !== id) return NextResponse.json({ error: 'Dispatch not found' }, { status: 404 });
@@ -64,6 +67,7 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
           tenantId, incidentId: id, author: by,
           content: `${vehicleLabel(d)} → ${STAGE_LABEL[status] ?? status} (updated by operator: ${reason})${extra ? ` — ${extra}` : ''}`,
         });
+        closed = incidentStatus === 'COMPLETED';
         const updated = await getDispatch(tx, tenantId, dispatchId);
         return NextResponse.json({ success: true, status: normalizeIncidentStatus(incidentStatus), dispatch: updated ? dispatchJson(updated) : null });
       }
@@ -84,11 +88,15 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
           tenantId, incidentId: id, author: by,
           content: `Vehicle reassigned: ${vehicleLabel(d)} → ${created ? vehicleLabel(created) : vehicleId}${reason ? ` (${reason})` : ''}`,
         });
+        sent = newId;
         return NextResponse.json({ success: true, status: normalizeIncidentStatus(incidentStatus), dispatch: created ? dispatchJson(created) : { id: newId } });
       }
 
       return NextResponse.json({ error: 'Unknown action' }, { status: 400 });
     });
+    if (sent) afterVehicleDispatched(tenantId, sent);
+    if (closed) afterIncidentClosed(tenantId, id);
+    return res;
   } catch (err) {
     if (err instanceof DispatchError) return NextResponse.json({ error: err.message }, { status: err.status });
     console.error('[incident dispatch PATCH]', err);

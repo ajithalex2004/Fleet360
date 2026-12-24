@@ -18,7 +18,10 @@ import { checkAndTriggerPmOdometerAlerts } from '@/lib/telematics/pm-odometer-sy
 import { evaluateTelemetryTripTransitions } from '@/lib/bus-ops/telemetry-trip-transitions';
 import { bestEffortInTx } from '@/lib/db/best-effort';
 import { TRIP_IN_FLIGHT_STATUSES } from '@/lib/trip-status';
-import { hasColumns } from '@/lib/incidents/coordinates';
+import { hasColumns, parseIncidentCoordinates } from '@/lib/incidents/coordinates';
+import { createSosIncident } from '@/lib/incidents/create';
+import { afterIncidentReported } from '@/lib/incidents/follow-up';
+import { tenantHasModule } from '@/lib/module-policies';
 
 const PING_MONITOR_COLUMNS = { schema: 'fleet', table: 'bus_gps_pings', columns: ['ignition', 'event_code'] } as const;
 
@@ -414,7 +417,10 @@ export async function processTelemetryBatch(
 
   if (pings.length === 0) return result;
 
-  return withTenantRls(prisma, tenantId, async (tx) => {
+  const sosOpensIncident = pings.some((p) => p.sosPanic) && await tenantHasModule(tenantId, 'incidents');
+  const sosIncidents = new Set<string>();
+
+  const done = await withTenantRls(prisma, tenantId, async (tx) => {
     // 1. Fetch vehicles matching these device IDs / IMEIs in the tenant
     const uniqueImeis = Array.from(new Set(pings.map((p) => p.imei)));
 
@@ -460,6 +466,7 @@ export async function processTelemetryBatch(
       // made every later ping fail and the COMMIT silently roll back the
       // entire batch while the result still reported most pings processed.
       const counters = { processed: result.processed, matched: result.matchedVehicles, alerts: result.alertsTriggered };
+      let pingSos: string | null = null; // announced only if this ping is kept
       await tx.$executeRawUnsafe(`SAVEPOINT ${PING_SAVEPOINT}`);
       try {
 
@@ -583,6 +590,17 @@ export async function processTelemetryBatch(
             // strict mode so a failed SOS really fails the ping.
             throwOnError: true,
           });
+          // One incident per emergency, however often the device repeats the
+          // alarm. Best-effort: the alert above stands even if this fails.
+          if (sosOpensIncident) {
+            const coords = parseIncidentCoordinates({ latitude: ping.latitude, longitude: ping.longitude, locationSource: 'GPS' });
+            const sos = await bestEffortInTx(tx, 'telematics-ingest.sos-incident', () => createSosIncident(tx, {
+              tenantId, vehicleId: vehicle.id, driverId: null, medical: false,
+              detail: `Panic button pressed in vehicle ${vehicle.vehicleCode || vehicle.licensePlate} at ${ping.speedKmh.toFixed(0)} km/h.`,
+              point: coords.ok ? coords.value : null, occurredAt: ping.occurredAt,
+            }));
+            if (sos?.created) pingSos = sos.id;
+          }
         }
 
         // B. Excessive Speeding Alert (> 120 km/h)
@@ -601,6 +619,7 @@ export async function processTelemetryBatch(
           }));
         }
         await tx.$executeRawUnsafe(`RELEASE SAVEPOINT ${PING_SAVEPOINT}`);
+        if (pingSos) sosIncidents.add(pingSos);
       } catch (err) {
         await tx.$executeRawUnsafe(`ROLLBACK TO SAVEPOINT ${PING_SAVEPOINT}`);
         await tx.$executeRawUnsafe(`RELEASE SAVEPOINT ${PING_SAVEPOINT}`);
@@ -614,4 +633,6 @@ export async function processTelemetryBatch(
     result.unmatchedImeis = Array.from(unmatchedSet);
     return result;
   });
+  for (const id of sosIncidents) afterIncidentReported(tenantId, id);
+  return done;
 }

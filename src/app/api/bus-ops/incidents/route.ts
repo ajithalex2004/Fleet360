@@ -11,6 +11,10 @@ import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenan
 import { hasIncidentCoordinateColumns, parseIncidentCoordinates } from '@/lib/incidents/coordinates';
 import { findIncidentZone, incidentZoneColumnsExist } from '@/lib/incidents/zone';
 import { incidentSourceColumnsExist } from '@/lib/incidents/source';
+import { MEDICAL_INCIDENT, createAmbulanceCallForIncident } from '@/lib/incidents/create';
+import { afterIncidentReported } from '@/lib/incidents/follow-up';
+import { bestEffortInTx } from '@/lib/db/best-effort';
+import { tenantHasModule } from '@/lib/module-policies';
 import type { Prisma } from '@prisma/client';
 const CACHE_TAG = 'bus-ops:incidents';
 
@@ -81,7 +85,8 @@ export async function POST(req: NextRequest) {
 
     const { tenantId } = authz;
 
-  return withTenantRls(prisma, tenantId, async (tx) => {
+  let createdId: string | null = null;
+  const res = await withTenantRls(prisma, tenantId, async (tx) => {
 
         const bodyRaw = await req.json();
       const stripped = stripTenantOwnershipFields(bodyRaw);
@@ -133,6 +138,15 @@ export async function POST(req: NextRequest) {
           }
         }
 
+        // A medical incident also becomes an emergency call, for tenants with
+        // Ambulance Management. The incident is kept if the call fails.
+        if (incident.incidentType === MEDICAL_INCIDENT && await tenantHasModule(tenantId, 'ambulance-mgmt')) {
+          await bestEffortInTx(tx, 'bus-ops-incidents.ambulance-call', () => createAmbulanceCallForIncident(tx, {
+            tenantId, incidentId: incident.id, incidentNo: incident.incidentNo, severity: incident.severity,
+            description: incident.description, location: incident.location, point,
+          }));
+        }
+
         // Alert Engine — reference migration. Instead of writing tx.alert
         // directly with a hardcoded severity map, publish alert.condition_detected
         // and let AlertEngineConsumer resolve severity / channels / recipients /
@@ -179,8 +193,11 @@ export async function POST(req: NextRequest) {
         }
 
         revalidateCache([CACHE_TAG]);
+        createdId = incident.id;
         return NextResponse.json({ ...incident, coordinatesSaved }, { status: 201 });
     });
+  if (createdId) afterIncidentReported(tenantId, createdId);
+  return res;
   } catch (e) {
     console.error('[incidents.POST]', e);
     return NextResponse.json({ error: 'Failed to create' }, { status: 500 });
