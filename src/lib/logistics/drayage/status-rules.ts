@@ -762,6 +762,65 @@ export function canReturnCoupledJobToPort(job: {
   return st === 'REASSIGN_PLACED_AT_YARD' && isDrayageJobCoupled(job);
 }
 
+/** L2 statuses before the truck has done anything with the container: the return can still be (re)assigned. */
+const L2_NOT_STARTED_STATUSES = new Set(['', 'PENDING', 'ASSIGNED', 'RE-ASSIGNED', 'ACCEPTED']);
+
+export type ReopenedReturnDecision =
+  /** The L2 hasn't started: put it on the L1's truck and carry on from there. */
+  | { action: 'CONTINUE_ON_L2' }
+  /** The L2 is already waiting for its token or moving on this same truck: only the L1 has to be closed. */
+  | { action: 'CLOSE_L1_ONLY' }
+  | { action: 'REFUSE'; reason: string };
+
+/**
+ * Return to Port on a reopened L1 (l2_activated stays TRUE after a reopen, so its L2 may already exist).
+ * Continues on that L2 unless it is finished, missing or in another driver's hands. Takes raw job rows.
+ */
+export function resolveReopenedReturn(
+  l1: Record<string, unknown>,
+  l2: Record<string, unknown> | null | undefined,
+): ReopenedReturnDecision {
+  const l1Code = String(l1.job_code || 'This job');
+  if (!l2) {
+    return {
+      action: 'REFUSE',
+      reason: /Inland Street-Turned to/i.test(String(l1.notes || ''))
+        ? `${l1Code} was reopened after its container was street-turned to an export job, so it has no return to the port. Contact dispatch.`
+        : `${l1Code} was reopened after its return was started, but its return job can't be found. Contact dispatch.`,
+    };
+  }
+  const l2Code = String(l2.job_code || 'its return job');
+  const l2Status = String(l2.status || '').trim().toUpperCase();
+  if (isDrayageJobFinished({ status: l2Status })) {
+    const how =
+      l2Status === 'CANCELLED' ? 'was cancelled' : l2Status === 'STREET_TURNED' ? 'was street-turned' : 'is already completed';
+    return {
+      action: 'REFUSE',
+      reason: `${l1Code} was reopened, but its return to the port (${l2Code}) ${how}. Contact dispatch.`,
+    };
+  }
+  const l2Vehicle = String(l2.assigned_vehicle_id || '');
+  const l2Driver = String(l2.assigned_driver_id || '');
+  if (
+    (l2Vehicle && l2Vehicle !== String(l1.assigned_vehicle_id || '')) ||
+    (l2Driver && l2Driver !== String(l1.assigned_driver_id || ''))
+  ) {
+    const holder = [l2.assigned_driver_name, l2.assigned_vehicle_plate].filter(Boolean).join(', ');
+    return {
+      action: 'REFUSE',
+      reason: `The return to the port for ${l1Code} (${l2Code}) is already assigned to another driver or truck${holder ? ` (${holder})` : ''}. Contact dispatch.`,
+    };
+  }
+  if (L2_NOT_STARTED_STATUSES.has(l2Status)) return { action: 'CONTINUE_ON_L2' };
+  if (!l2Vehicle || !l2Driver) {
+    return {
+      action: 'REFUSE',
+      reason: `The return to the port for ${l1Code} (${l2Code}) is already under way without a truck and driver on it. Contact dispatch.`,
+    };
+  }
+  return { action: 'CLOSE_L1_ONLY' };
+}
+
 /** Has this job a truck but only a placeholder port token (driver's Return to Port or a system chain)? */
 export function isDrayageTokenMissing(job: {
   pcsTokenStatus?: string | null;
