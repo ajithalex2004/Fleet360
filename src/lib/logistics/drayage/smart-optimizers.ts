@@ -15,6 +15,8 @@ import {
   isDrayageL2AwaitingDispatchToken,
   canReturnCoupledJobToPort,
   getDrayageOperationalStageIndex,
+  isDrayageJobCoupled,
+  resolveCoupledTruck,
 } from './status-rules';
 import { computeHaversineKm } from './locations';
 import { ensureDrayageSchema, getWarehouseZoneName, detectShippingLine } from './shared';
@@ -699,6 +701,37 @@ export async function executeStreetTurnTriangulation(
   if (isExportBoxReuse && !isExportBooking) {
     throw new Error(
       `Street-turn (empty reuse) needs an export booking, but ${expJobCode || args.exportJobId} is an import. Pair it as a Port Terminal Reload at the same terminal, or assign the jobs separately.`,
+    );
+  }
+
+  // Remain Coupled: the container is on the L1's own truck. An inland street-turn may move the empty box on that
+  // truck; a port run has to go through Return to Port first (dispatchSmartAnalysisPair).
+  if (String(l2.job_phase || '').toUpperCase() !== 'L2' && isDrayageJobCoupled(l2)) {
+    const canLeave = canReturnCoupledJobToPort({
+      jobPhase: l2.job_phase ? String(l2.job_phase) : null,
+      status: l2.status ? String(l2.status) : null,
+      remainCoupled: Boolean(l2.remain_coupled),
+      trailerDetached: Boolean(l2.trailer_detached),
+      l2Activated: Boolean(l2.l2_activated),
+    });
+    if (!isExportBoxReuse || !canLeave || String(l2.shipment_type || '').toUpperCase() === 'EXPORT') {
+      throw new Error(
+        `${String(l2.job_code)} is still coupled to its truck: ${
+          isExportBoxReuse ? 'only an unloaded import container can be street-turned' : 'use Return to Port on the same truck'
+        }.`,
+      );
+    }
+    args = { ...args, ...resolveCoupledTruck(l2, args) };
+    await releasePlannedNextJob(db, {
+      tenantId: args.tenantId,
+      sourceJob: l2,
+      reason: `${String(l2.job_code)} was street-turned to ${expJobCode}`,
+      actor: args.actor || 'Dispatcher',
+    });
+    await db.$executeRawUnsafe(
+      `UPDATE logistics_drayage_jobs SET remain_coupled = FALSE, updated_at = NOW() WHERE id = $1 AND tenant_id = $2`,
+      args.l2JobId,
+      args.tenantId,
     );
   }
 

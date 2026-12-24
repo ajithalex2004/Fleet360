@@ -38,6 +38,7 @@ import {
   evaluateDispatcherJobReassignState,
   isDrayageReassignStatus,
   isDrayageJobCoupled,
+  resolveCoupledDispatchMode,
   needsNextL1,
   isDrayageTokenMissing,
   type ChainAssignedTruck,
@@ -69,6 +70,7 @@ import { PcsTokenModal } from '@/components/logistics/drayage/assignment/PcsToke
 import { StatusUpdateModal } from '@/components/logistics/drayage/assignment/StatusUpdateModal';
 import { ReturnTerminalModal } from '@/components/logistics/drayage/assignment/ReturnTerminalModal';
 import { AssignFleetModal } from '@/components/logistics/drayage/assignment/AssignFleetModal';
+import type { CoupledNextCheck } from '@/components/logistics/drayage/assignment/CoupledTruckSection';
 import { ChainJobsModal } from '@/components/logistics/drayage/assignment/ChainJobsModal';
 import { MergeJobsModal } from '@/components/logistics/drayage/assignment/MergeJobsModal';
 import { AutoPilotModal } from '@/components/logistics/drayage/assignment/AutoPilotModal';
@@ -132,6 +134,20 @@ export default function DrayageAssignmentPage() {
   const [editTokenSlotStartHour, setEditTokenSlotStartHour] = useState<number>(6);
   const [isBogieAssign, setIsBogieAssign] = useState(false);
   const [activeStreetTurnPair, setActiveStreetTurnPair] = useState<StreetTurnRecommendation | null>(null);
+  // Remain Coupled: a pair that starts from a coupled L1 is locked to that job's own truck, driver and chassis
+  const coupledMode = useMemo(
+    () =>
+      activeStreetTurnPair
+        ? resolveCoupledDispatchMode(
+            activeStreetTurnPair.inboundJob,
+            activeStreetTurnPair.matchMode === 'INLAND_STREET_TURN',
+          )
+        : null,
+    [activeStreetTurnPair],
+  );
+  const [coupledCheck, setCoupledCheck] = useState<CoupledNextCheck>({ loading: false, blockers: [], warnings: [] });
+  const [acceptCoupledRisk, setAcceptCoupledRisk] = useState(false);
+  const [nextL1TokenInput, setNextL1TokenInput] = useState('');
   const [holdLeg3InModal, setHoldLeg3InModal] = useState<boolean>(true);
 
   // Return Terminal Redirection Modal State
@@ -936,6 +952,8 @@ export default function DrayageAssignmentPage() {
         return j.status === 'PENDING' || j.status === 'WAITING_MT_RETURN' || !j.assignedVehicleId;
       }
       if (j.jobPhase === 'L1' && !j.l2Activated) {
+        // A coupled truck whose next job is already planned needs no other pairing
+        if (j.plannedNextL1Id && isDrayageJobCoupled(j)) return false;
         const st = (j.status || '').toUpperCase();
         const isInitialFclYardDrop =
           ['PLACED_AT_YARD', 'FCL_REASSIGN', 'FCL_REASSIGN TO RAMP'].includes(st) ||
@@ -1027,6 +1045,8 @@ export default function DrayageAssignmentPage() {
         // (drop the empty at the same terminal the import is collected from). Pairing an import at a
         // different terminal as a street-turn would overwrite its container with the empty one.
         if (!isExportBooking && !isPortTerminalReload) continue;
+        // Coupled L1: skip pairings its truck can't run now (e.g. a street-turn while the box is still full)
+        if (resolveCoupledDispatchMode(j2, !isPortTerminalReload) === 'BLOCKED') continue;
 
         // Container Size Compatibility: 20FT with 20FT, 40FT/40HC with 40FT/40HC (for inland reuse; port reload on a 40FT chassis supports any standard container)
         const sizeMatch =
@@ -1065,7 +1085,9 @@ export default function DrayageAssignmentPage() {
         let holdLeg3Recommended = false;
 
         // Company setting: 2-leg only (L2 + L1) never proposes a 3rd leg
-        const allowThirdLeg = (automationConfig.smartAnalysisMaxLegs ?? 3) >= 3;
+        // A coupled street-turn stays 2-leg: a 3-leg pair is dispatched as a port run, not as a reuse of the empty box
+        const isCoupledStreetTurn = !isPortTerminalReload && j2.jobPhase === 'L1' && isDrayageJobCoupled(j2);
+        const allowThirdLeg = (automationConfig.smartAnalysisMaxLegs ?? 3) >= 3 && !isCoupledStreetTurn;
         for (const j3 of allowThirdLeg ? l2Inbound : []) {
           if (j3.id === j2.id || j3.id === j1.id) continue;
           if (j3.jobPhase !== 'L2') continue;
@@ -1533,6 +1555,13 @@ export default function DrayageAssignmentPage() {
         showToast('error', `${job.jobCode} is already completed and cannot be reassigned.`);
         return;
       }
+      if (job.jobPhase === 'L1' && isDrayageJobCoupled(job)) {
+        showToast(
+          'error',
+          `${job.jobCode} is still coupled to ${job.assignedVehiclePlate || 'its truck'}. Use Smart Analysis or Return to Port on the same truck, or detach the trailer first.`,
+        );
+        return;
+      }
       const reassignState = evaluateDispatcherJobReassignState(job);
       if (reassignState.isWaitingForFirstRampAlert && reassignState.reassignLabel) {
         showToast(
@@ -1544,6 +1573,7 @@ export default function DrayageAssignmentPage() {
         return;
       }
       setAssigningJob(job);
+      setActiveStreetTurnPair(null); // a pair left over from a cancelled Smart Analysis dispatch
       setIsBogieAssign(false);
       setSelectedJobIds([job.id]);
       setSelectedVehicleId('');
@@ -2082,6 +2112,17 @@ export default function DrayageAssignmentPage() {
     setSelectedJobIds(ids);
     setAssigningJob(pair.inboundJob);
     setIsBogieAssign(false);
+    setAcceptCoupledRisk(false);
+    setNextL1TokenInput(pair.outboundJob.tokenNumber || '');
+    if (resolveCoupledDispatchMode(pair.inboundJob, pair.matchMode === 'INLAND_STREET_TURN')) {
+      // The container is on this truck: lock to it. The L1's own token was used to collect it, so start blank.
+      setSelectedVehicleId(pair.inboundJob.assignedVehicleId || '');
+      setSelectedDriverId(pair.inboundJob.assignedDriverId || '');
+      setSelectedTrailerId(pair.inboundJob.assignedTrailerId || '');
+      setTokenInput('');
+      setTokenSlotStartHour(extractStartHourFromJob(pair.outboundJob));
+      return;
+    }
     const rec = getSmartRecommendedAssets(pair.inboundJob, false);
     setSelectedVehicleId(rec.vehicleId);
     setSelectedDriverId(rec.driverId);
@@ -2159,6 +2200,7 @@ export default function DrayageAssignmentPage() {
     const firstJob = selectedJobs[0];
     if (!firstJob) return;
     setAssigningJob(firstJob);
+    setActiveStreetTurnPair(null);
     setIsBogieAssign(true);
     const rec = getSmartRecommendedAssets(firstJob, true);
     setSelectedVehicleId(rec.vehicleId);
@@ -2417,6 +2459,10 @@ export default function DrayageAssignmentPage() {
       showToast('error', 'Please select a Prime Mover, Driver, and Chassis');
       return;
     }
+    if (coupledMode === 'RETURN_TO_PORT' && (!tokenInput.trim() || !nextL1TokenInput.trim())) {
+      showToast('error', 'Enter both port tokens: the L2 drop and the next L1 pickup');
+      return;
+    }
     const veh = vehicles.find((v) => v.id === selectedVehicleId);
     const drv = drivers.find((d) => d.id === selectedDriverId);
     const tr = trailers.find((t) => t.id === effectiveTrailerId);
@@ -2440,6 +2486,8 @@ export default function DrayageAssignmentPage() {
                 ? (activeStreetTurnPair.extraLegs ?? []).map((leg) => leg.id)
                 : undefined,
             matchMode: activeStreetTurnPair.matchMode,
+            exportTokenNumber: coupledMode === 'RETURN_TO_PORT' ? nextL1TokenInput : undefined,
+            acceptRisk: coupledMode ? acceptCoupledRisk : undefined,
             vehicleId: selectedVehicleId,
             vehiclePlate: veh?.plateNumber || 'DXB-TRACTOR',
             driverId: selectedDriverId,
@@ -2466,7 +2514,9 @@ export default function DrayageAssignmentPage() {
               : `Street-Turn ${data.streetTurnRef}`;
         showToast(
           'success',
-          `⚡ ${modeLabel} executed! Window: ${slotWindowLabel} · Saved ${data.deadheadKmSaved}km deadhead (${data.co2SavedKg}kg CO₂)!`
+          data.coupledMode === 'PLAN_NEXT'
+            ? `📅 ${data.exportJobCode} is reserved for ${data.vehiclePlate || 'the coupled truck'} after ${data.l1JobCode}. It starts at Return to Port.`
+            : `⚡ ${modeLabel} executed! Window: ${slotWindowLabel} · Saved ${data.deadheadKmSaved}km deadhead (${data.co2SavedKg}kg CO₂)!`
         );
         setActiveStreetTurnPair(null);
         setSelectedJobIds([]);
@@ -2550,7 +2600,7 @@ export default function DrayageAssignmentPage() {
   const handleRunAutoPilot = (jobIdsToOptimize?: string[]) => {
     const candidateJobs =
       jobIdsToOptimize && jobIdsToOptimize.length > 0
-        ? jobs.filter((j) => jobIdsToOptimize.includes(j.id))
+        ? jobs.filter((j) => jobIdsToOptimize.includes(j.id) && !(j.jobPhase === 'L1' && isDrayageJobCoupled(j)))
         : unassignedJobs;
 
     if (candidateJobs.length === 0) {
@@ -3239,6 +3289,13 @@ export default function DrayageAssignmentPage() {
       />
 
       <AssignFleetModal
+        coupledMode={coupledMode}
+        coupledCheck={coupledCheck}
+        setCoupledCheck={setCoupledCheck}
+        acceptCoupledRisk={acceptCoupledRisk}
+        setAcceptCoupledRisk={setAcceptCoupledRisk}
+        nextL1TokenInput={nextL1TokenInput}
+        setNextL1TokenInput={setNextL1TokenInput}
         assigningJob={assigningJob}
         activeStreetTurnPair={activeStreetTurnPair}
         isBogieAssign={isBogieAssign}

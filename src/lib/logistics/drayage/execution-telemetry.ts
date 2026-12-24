@@ -281,7 +281,15 @@ async function applyRemainCoupledAction(
  */
 export async function returnCoupledJobToPort(
   db: DrayageDbClient,
-  args: { tenantId: string; l1JobId: string; actor?: string },
+  args: {
+    tenantId: string;
+    l1JobId: string;
+    actor?: string;
+    /** Job code of the next L1 dispatch picked in Smart Analysis: the caller chains it, so no plan / auto-chain here. */
+    nextJobChosenByDispatch?: string;
+    pcsSlotStart?: string | null;
+    pcsSlotEnd?: string | null;
+  },
 ) {
   await ensureDrayageSchema(db);
   const rows = await db.$queryRawUnsafe<Array<Record<string, unknown>>>(
@@ -316,7 +324,14 @@ export async function returnCoupledJobToPort(
   // still fits it is chained on this truck after the drop; otherwise it is released for normal dispatch.
   let plannedNextL1Id: string | null = null;
   let plannedNextReleasedReason: string | undefined;
-  if (l1.planned_next_l1_id) {
+  if (args.nextJobChosenByDispatch) {
+    await releasePlannedNextJob(db, {
+      tenantId: args.tenantId,
+      sourceJob: l1,
+      reason: `dispatch sent ${l1Code} to the port with ${args.nextJobChosenByDispatch} as its next job`,
+      actor,
+    });
+  } else if (l1.planned_next_l1_id) {
     const check = await recheckPlannedNextL1(db, { tenantId: args.tenantId, sourceJob: l1 });
     await releasePlannedNextJob(db, {
       tenantId: args.tenantId,
@@ -336,7 +351,7 @@ export async function returnCoupledJobToPort(
   let autoChained = false;
   let autoChainSkippedReason: string | undefined;
   let offHoursWindow = '';
-  if (!plannedNextL1Id) {
+  if (!plannedNextL1Id && !args.nextJobChosenByDispatch) {
     const cfg = await getTenantAutomationConfig(db, args.tenantId);
     offHoursWindow = `${cfg.dispatcherHoursStart}–${cfg.dispatcherHoursEnd}`;
     if (cfg.autoChainOffHours && !isWithinDispatcherHours(cfg)) {
@@ -377,6 +392,8 @@ export async function returnCoupledJobToPort(
     nextL1JobId: plannedNextL1Id,
     nextL1PreChecked: Boolean(plannedNextL1Id),
     nextL1TokenNumber: nextL1OwnToken || undefined,
+    pcsSlotStart: args.pcsSlotStart ?? null,
+    pcsSlotEnd: args.pcsSlotEnd ?? null,
   });
 
   // Nobody typed a port token: flag the new L2 (and a chained L1 without its own token) for dispatch to book

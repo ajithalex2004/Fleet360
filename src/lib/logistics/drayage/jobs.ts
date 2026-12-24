@@ -9,6 +9,7 @@ import {
   resolveDrayageInspectionStatus,
   isDrayageL2AwaitingDispatchToken,
   isDrayageReassignStatus,
+  assertCoupledJobKeepsTruck,
 } from './status-rules';
 import { ensureDrayageSchema, detectShippingLine, recordDrayageStatusLog } from './shared';
 import { computeDriverAllowanceComponents } from './allowances';
@@ -739,6 +740,7 @@ export async function assignDrayageJob(
   );
   const job = jobRows[0];
   if (!job) throw new Error('Drayage job not found');
+  assertCoupledJobKeepsTruck(job);
   if (job.reserved_for_job_id) {
     const srcRows = await db
       .$queryRawUnsafe<Array<{ job_code: string }>>(

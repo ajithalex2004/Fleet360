@@ -39,7 +39,7 @@ import {
   settleDriverAllowancesPayout,
   recordDrayageStatusLog,
   findStreetTurnCandidates,
-  executeStreetTurnTriangulation,
+  dispatchSmartAnalysisPair,
   findMergeNextL1Candidates,
   mergeReassignIntoL2,
   findChainL1Candidates,
@@ -685,7 +685,7 @@ export async function POST(req: NextRequest) {
         }
 
         case 'execute_street_turn': {
-          const res = await executeStreetTurnTriangulation(tx, {
+          const res = await dispatchSmartAnalysisPair(tx, {
             tenantId,
             l2JobId: String(body.l2JobId),
             exportJobId: String(body.exportJobId),
@@ -704,6 +704,8 @@ export async function POST(req: NextRequest) {
             tokenNumber: body.tokenNumber ? String(body.tokenNumber) : undefined,
             pcsSlotStart: body.pcsSlotStart ? String(body.pcsSlotStart) : null,
             pcsSlotEnd: body.pcsSlotEnd ? String(body.pcsSlotEnd) : null,
+            exportTokenNumber: body.exportTokenNumber ? String(body.exportTokenNumber) : undefined,
+            acceptRisk: Boolean(body.acceptRisk),
             actor: dispatcherActor,
           });
           return res;

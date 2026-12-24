@@ -26,7 +26,7 @@ import type {
   StreetTurnRecommendation,
   Vehicle4FactorScore,
 } from './types';
-import type { DrayageAutomationConfig } from '@/lib/logistics/drayage-domain';
+import { resolveCoupledDispatchMode, type DrayageAutomationConfig } from '@/lib/logistics/drayage-domain';
 
 export interface SmartAnalysisPanelProps {
   showSmartAnalysis: boolean;
@@ -287,7 +287,10 @@ export function SmartAnalysisPanel({
 
           {/* 2. Zone-Based Street Turn, Port Terminal Reload & 3-Leg Daisy-Chain Triangulation Matches */}
           {(smartAnalysisFilter === 'ALL' || smartAnalysisFilter === 'STREET_TURN') &&
-            streetTurnPairs.map((pair, idx) => (
+            streetTurnPairs.map((pair, idx) => {
+              const coupledMode = resolveCoupledDispatchMode(pair.inboundJob, pair.matchMode === 'INLAND_STREET_TURN');
+              const dispatchLabel = coupledMode === 'PLAN_NEXT' ? '📅 Plan Next Job' : '⚡ Dispatch Job';
+              return (
               <div
                 key={pair.id}
                 className={`rounded-xl bg-[var(--bg-surface)] smart-widget-running-border smart-border-${(bogieCombos.length + idx) % 6} p-2.5 space-y-1.5 transition-all flex flex-col justify-between`}
@@ -312,6 +315,16 @@ export function SmartAnalysisPanel({
                       Score: {pair.score}
                     </span>
                   </div>
+
+                  {coupledMode && (
+                    <div
+                      data-testid="smart-coupled-truck"
+                      className="w-full px-2.5 py-1 rounded-lg bg-teal-500/10 border border-teal-500/30 text-[11px] font-bold text-teal-300 truncate"
+                    >
+                      🔗 Coupled on L1: {pair.inboundJob.assignedVehiclePlate || 'own truck'}
+                      {pair.inboundJob.assignedDriverName ? ` (${pair.inboundJob.assignedDriverName})` : ''}
+                    </div>
+                  )}
 
                   {/* Carrier Line, Size & Grade Match Badge (Single Compact Row) */}
                   <div className="w-full bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 rounded-lg flex items-center justify-between gap-2 text-xs">
@@ -438,14 +451,14 @@ export function SmartAnalysisPanel({
 
                 {/* Dispatch Action Footer */}
                 <div className="pt-1">
-                  {pair.leg3Job ? (
+                  {pair.leg3Job && coupledMode !== 'PLAN_NEXT' ? (
                     <div className="grid grid-cols-2 gap-1.5">
                       <button
                         onClick={() => handleUseStreetTurnPair(pair, true)}
                         className="w-full inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-500 transition-colors shadow-sm"
                       >
                         <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                        <span className="truncate">⚡ Dispatch Job</span>
+                        <span className="truncate">{dispatchLabel}</span>
                       </button>
                       <button
                         onClick={() => handleUseStreetTurnPair(pair, false)}
@@ -461,12 +474,13 @@ export function SmartAnalysisPanel({
                       className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-500 transition-colors shadow-sm"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
-                      ⚡ Dispatch Job
+                      {dispatchLabel}
                     </button>
                   )}
                 </div>
               </div>
-            ))}
+              );
+            })}
 
           {/* 2B. Smart Backhaul Hold Advisor Cards (Non-Urgent L2 Empties to Deadhead Terminals like T2) */}
           {(smartAnalysisFilter === 'ALL' || smartAnalysisFilter === 'BACKHAUL_HOLD') &&
