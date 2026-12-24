@@ -1,6 +1,7 @@
 export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
+import { syncVehicleWithRepair } from '@/lib/maintenance/vehicle-status';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 import type { Prisma } from '@prisma/client';
@@ -109,6 +110,7 @@ export async function POST(
                     where: { id },
                     data:  { status: nextStatus },
                 });
+                await syncVehicleWithRepair(tx, tenantId, existing, mr);
                 if (statusKey(existing.status) !== statusKey(nextStatus)) {
                     await tx.statusHistory.create({
                         data: {

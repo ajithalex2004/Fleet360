@@ -91,7 +91,8 @@ export async function POST(
       }
       if (job.current_vehicle_id) {
         await tx.$executeRawUnsafe(
-          `UPDATE vehicles SET status = 'AVAILABLE' WHERE id::text = $1 AND tenant_id::text = $2`,
+          `UPDATE vehicles SET status = 'AVAILABLE' WHERE id::text = $1 AND tenant_id::text = $2
+             AND COALESCE(status, '') NOT IN ('MAINTENANCE', 'GROUNDED')`,
           String(job.current_vehicle_id),
           tenantId,
         ).catch(() => {});

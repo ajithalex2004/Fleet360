@@ -3,6 +3,7 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
+import { syncVehicleWithRepair } from '@/lib/maintenance/vehicle-status';
 import { requestStatus, withRequestStatus } from '@/lib/maintenance/approval-rules';
 
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
@@ -76,6 +77,8 @@ export async function POST(request: NextRequest) {
                     maintenanceJobs: body.maintenanceJobs || body.maintenance_jobs || [],
                 }
             });
+
+            await syncVehicleWithRepair(tx, tenantId, null, req);
 
             return NextResponse.json(JSON.parse(JSON.stringify(req)), { status: 201 });
             } catch (e) {

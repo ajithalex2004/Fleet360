@@ -4,9 +4,13 @@
  * When a maintenance work order is completed (garage invoice submitted),
  * marks the vehicle's operational status back to AVAILABLE in the fleet module.
  *
- * The vehicle was set to IN_MAINTENANCE when the request was approved.
- * This consumer closes that loop so dispatch, leasing, and rental can
- * see the vehicle is back in service.
+ * The vehicle is normally released as soon as it leaves the workshop
+ * (src/lib/maintenance/vehicle-status.ts); this catches one still marked as
+ * in maintenance when the invoice arrives. A vehicle with another repair in
+ * the workshop is left alone.
+ *
+ * deleted_at is read through to_jsonb because bus_pretrip_checks lacks that
+ * column when built from the migrations; naming it failed the whole update.
  *
  * Idempotency:
  *   - event_consumer_inbox UNIQUE(consumer_name, event_id) — inbox level
@@ -18,6 +22,15 @@ import type { DomainEventEnvelope }                  from '@/events/event-envelo
 import { MAINTENANCE_WORK_ORDER_COMPLETED }          from '@/events/registry';
 import type { MaintenanceWorkOrderCompletedPayload } from '@/events/contracts/maintenance.events';
 import { prisma }                                    from '@/lib/prisma';
+import { MAINTENANCE_IN_WORKSHOP }                   from '@/lib/fleet/grounding-blocks';
+
+const NO_OTHER_REPAIR = `NOT EXISTS (
+            SELECT 1 FROM maintenance_requests mr
+             WHERE mr.vehicle_id::text = vehicles.id::text
+               AND mr.tenant_id = vehicles.tenant_id
+               AND mr.deleted_at IS NULL
+               AND upper(regexp_replace(coalesce(mr.status, ''), '[^A-Za-z]', '', 'g')) IN (${MAINTENANCE_IN_WORKSHOP.map((s) => `'${s}'`).join(', ')})
+          )`;
 
 export class FleetMaintenanceConsumer extends BaseEventConsumer<MaintenanceWorkOrderCompletedPayload> {
   readonly consumerName = 'fleet-vehicle-available';
@@ -42,15 +55,16 @@ export class FleetMaintenanceConsumer extends BaseEventConsumer<MaintenanceWorkO
               updated_at = NOW()
         WHERE id = $1
           AND status IN ('MAINTENANCE', 'IN_MAINTENANCE', 'UNDER_REPAIR')
+          AND ${NO_OTHER_REPAIR}
           AND NOT EXISTS (
             SELECT 1 FROM bus_pretrip_checks bpc
-             WHERE bpc.vehicle_id = vehicles.id
-               AND bpc.deleted_at IS NULL
+             WHERE bpc.vehicle_id::text = vehicles.id::text
+               AND to_jsonb(bpc)->>'deleted_at' IS NULL
                AND bpc.overall_pass = false
                AND NOT EXISTS (
                  SELECT 1 FROM bus_pretrip_checks bpc2
                   WHERE bpc2.vehicle_id = bpc.vehicle_id
-                    AND bpc2.deleted_at IS NULL
+                    AND to_jsonb(bpc2)->>'deleted_at' IS NULL
                     AND bpc2.overall_pass = true
                     AND bpc2.performed_at > bpc.performed_at
                )
@@ -64,15 +78,16 @@ export class FleetMaintenanceConsumer extends BaseEventConsumer<MaintenanceWorkO
                 updated_at         = NOW()
           WHERE id = $1
             AND operational_status IN ('MAINTENANCE', 'IN_MAINTENANCE', 'UNDER_REPAIR')
+            AND ${NO_OTHER_REPAIR}
             AND NOT EXISTS (
               SELECT 1 FROM bus_pretrip_checks bpc
-               WHERE bpc.vehicle_id = vehicles.id
-                 AND bpc.deleted_at IS NULL
+               WHERE bpc.vehicle_id::text = vehicles.id::text
+                 AND to_jsonb(bpc)->>'deleted_at' IS NULL
                  AND bpc.overall_pass = false
                  AND NOT EXISTS (
                    SELECT 1 FROM bus_pretrip_checks bpc2
                     WHERE bpc2.vehicle_id = bpc.vehicle_id
-                      AND bpc2.deleted_at IS NULL
+                      AND to_jsonb(bpc2)->>'deleted_at' IS NULL
                       AND bpc2.overall_pass = true
                       AND bpc2.performed_at > bpc.performed_at
                  )

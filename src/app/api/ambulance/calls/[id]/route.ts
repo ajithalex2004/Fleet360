@@ -86,7 +86,8 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
             );
             if (v?.vehicle_id) {
               await tx.$executeRawUnsafe(
-                `UPDATE vehicles SET status = 'AVAILABLE', updated_at = NOW() WHERE id = $1`, v.vehicle_id
+                `UPDATE vehicles SET status = 'AVAILABLE', updated_at = NOW() WHERE id = $1
+                   AND COALESCE(status, '') NOT IN ('MAINTENANCE', 'GROUNDED')`, v.vehicle_id
               ).catch(() => {});
             }
           }

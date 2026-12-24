@@ -14,7 +14,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 vi.mock('next/server', async () => await import('next/server.js'));
 
 type Row = Record<string, any>;
-const db = vi.hoisted(() => ({ requests: [] as any[], cards: [] as any[], tasks: [] as any[], inspections: [] as any[], history: [] as any[], events: [] as string[] }));
+const db = vi.hoisted(() => ({ requests: [] as any[], cards: [] as any[], tasks: [] as any[], inspections: [] as any[], history: [] as any[], events: [] as string[], vehicles: [] as any[] }));
 const uid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 let seq = 100;
 
@@ -31,6 +31,10 @@ const tx = vi.hoisted(() => {
       findFirst: async ({ where }: any) => { const r = mine(where.id, where.tenantId); return r ? { ...r } : null; },
       update: async ({ where, data }: any) => Object.assign(db.requests.find((r) => r.id === where.id), data),
     },
+    vehicle: { updateMany: async ({ where, data }: any) => { db.vehicles.push({ id: where.id, ...data }); return { count: 1 }; } },
+    $queryRawUnsafe: async () => [],
+    $executeRawUnsafe: async () => 0,
+    vehicleDocument: { findMany: async () => [] },
     statusHistory: { create: async ({ data }: any) => { db.history.push(data); } },
     qualityInspection: {
       create: async ({ data }: any) => { const row = { id: 'qi', ...data }; db.inspections.push(row); return row; },

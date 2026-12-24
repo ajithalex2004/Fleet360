@@ -116,7 +116,7 @@ export const canInspect = (status: unknown): boolean => INSPECTABLE.has(statusKe
 
 /** The tenant's maintenance request, or null. */
 export const findRequest = (tx: Tx, tenantId: string, id: string) =>
-  tx.maintenanceRequest.findFirst({ where: { id, tenantId, deletedAt: null }, select: { id: true, status: true } });
+  tx.maintenanceRequest.findFirst({ where: { id, tenantId, deletedAt: null }, select: { id: true, status: true, vehicleId: true } });
 
 /** Job cards of a request, including any filed under its WorkOrder row. */
 export const cardsOf = (tenantId: string, requestId: string): Prisma.JobCardWhereInput => ({
