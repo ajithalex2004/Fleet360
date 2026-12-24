@@ -49,6 +49,7 @@ import {
   computeHaversineKm,
 } from './locations';
 import { purgeLegacySampleDrayageRecords, ensureDrayageSchema, detectShippingLine } from './shared';
+import { splitDuplicateDrayageL2s } from './job-codes';
 import { getTenantAutomationConfig, clampCoupledAlertGraceMinutes } from './automation-config';
 import { checkAndAutoActivateExpiredEtcJobs } from './l2-automation';
 import {
@@ -1096,29 +1097,14 @@ export async function getDrayageWorkspaceData(db: DrayageDbClient, tenantId: str
     };
   });
 
-  // Deduplicate any race-condition duplicate jobs sharing the same (jobPhase, jobCode)
-  const jobsByPhaseCode = new Map<string, DrayageJob>();
-  const duplicateJobIdsToDelete: string[] = [];
+  // Drop an L2 that a race created twice for the same L1 (never a different job that shares its code)
   const scoreJobProgress = (j: DrayageJob): number => {
     const stage = getDrayageOperationalStageIndex(j.status, j.trailerDetached);
     const hasDriverOrVehicle = Boolean(j.assignedDriverId || j.assignedVehicleId);
     const nonPending = j.status.toUpperCase() !== 'PENDING';
     return stage * 100 + (nonPending ? 20 : 0) + (hasDriverOrVehicle ? 10 : 0);
   };
-  for (const job of mappedJobs) {
-    const key = `${job.jobPhase}:${job.jobCode.trim().toUpperCase()}`;
-    const existing = jobsByPhaseCode.get(key);
-    if (!existing) {
-      jobsByPhaseCode.set(key, job);
-      continue;
-    }
-    if (scoreJobProgress(job) > scoreJobProgress(existing)) {
-      duplicateJobIdsToDelete.push(existing.id);
-      jobsByPhaseCode.set(key, job);
-    } else {
-      duplicateJobIdsToDelete.push(job.id);
-    }
-  }
+  const { jobs, duplicateIds: duplicateJobIdsToDelete } = splitDuplicateDrayageL2s(mappedJobs, scoreJobProgress);
   for (const dupId of duplicateJobIdsToDelete) {
     pendingSyncWrites.push(
       db.$executeRawUnsafe(
@@ -1128,7 +1114,6 @@ export async function getDrayageWorkspaceData(db: DrayageDbClient, tenantId: str
       ).catch(() => {}),
     );
   }
-  const jobs: DrayageJob[] = Array.from(jobsByPhaseCode.values());
 
   // Trailer locations come from the jobs they are used on (the typed location is only a fallback)
   for (const tr of trailers) {

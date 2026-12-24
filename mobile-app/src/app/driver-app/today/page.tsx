@@ -50,6 +50,7 @@ import {
 import {
   getDrayageDriverStatus,
   type DrayageDriverStatusTone,
+  DRAYAGE_DRIVER_HISTORY_STATUSES,
 } from '@/lib/logistics/drayage-driver-status';
 import {
   formatAbuDhabiDateTime,
@@ -366,26 +367,7 @@ function doesDriverJobRequirePod(job: DrayageAssignment | null | undefined): boo
   return Boolean(job?.podRequired);
 }
 
-// Terminal statuses where the driver's leg is finished and the job moves to History
-const HISTORY_STATUSES = new Set([
-  'COMPLETED',
-  'EMPTY_DEPOSITED',
-  'TRAILER_DETACHED',
-  'CONTAINER_DETACHED',
-  'REASSIGN_TRAILER_DETACHED',
-  'READY_FOR_PICKUP',
-  'CONTAINER_DROPPED',
-  'FCL_REASSIGN',
-  'MT_REASSIGN',
-  'MT_REASSIGN TO YARD',
-  'FCL_REASSIGN TO YARD',
-  'FCL_REASSIGN TO RAMP',
-  'MT_REASSIGN TO RAMP',
-  'MT_REASSIGN_TO_YARD',
-  'FCL_REASSIGN_TO_YARD',
-  'FCL_REASSIGN_TO_RAMP',
-  'MT_REASSIGN_TO_RAMP',
-]);
+const HISTORY_STATUSES = DRAYAGE_DRIVER_HISTORY_STATUSES;
 
 /**
  * Exact LogiXL-Connect Single Next-Action State Machine

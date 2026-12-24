@@ -378,7 +378,7 @@ export async function activateL2EmptyReturnJob(
        FROM logistics_drayage_jobs
       WHERE tenant_id = $1
         AND job_phase = 'L2'
-        AND (parent_job_id = $2 OR UPPER(job_code) = UPPER($3))
+        AND (parent_job_id = $2 OR (parent_job_id IS NULL AND UPPER(job_code) = UPPER($3)))
       ORDER BY created_at ASC
       LIMIT 1`,
     args.tenantId,
@@ -445,7 +445,7 @@ export async function activateL2EmptyReturnJob(
          FROM logistics_drayage_jobs
         WHERE tenant_id = $1
           AND job_phase = 'L2'
-          AND (parent_job_id = $2 OR UPPER(job_code) = UPPER($3))
+          AND (parent_job_id = $2 OR (parent_job_id IS NULL AND UPPER(job_code) = UPPER($3)))
         ORDER BY created_at ASC
         LIMIT 1`,
       args.tenantId,
@@ -852,7 +852,7 @@ export async function updateDrayageReturnTerminal(
           WHERE tenant_id = $1
             AND job_phase = 'L2'
             AND status = 'PENDING'
-            AND (parent_job_id = $2 OR UPPER(job_code) = UPPER($3))`,
+            AND (parent_job_id = $2 OR (parent_job_id IS NULL AND UPPER(job_code) = UPPER($3)))`,
         args.tenantId,
         args.jobId,
         l2Code,
