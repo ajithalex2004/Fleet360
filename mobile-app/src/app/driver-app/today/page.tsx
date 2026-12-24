@@ -4188,7 +4188,7 @@ export default function DriverTodayPage() {
                       : nextStep?.nextStatus === 'ACCEPTED'
                       ? tr('✓ Accept Job →')
                       : nextStep
-                      ? `${tr('Next Action:')} ${tr(nextStep.label)} →`
+                      ? `${tr('Proceed to Next Action')} →`
                       : tr('View Completed Job Details →')}
                   </span>
                 </button>

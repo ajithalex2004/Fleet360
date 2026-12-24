@@ -14,6 +14,7 @@ import {
   DISPATCH_UNAVAILABLE, DispatchError, addIncidentNote, createDispatch, dispatchAvailable, dispatchJson,
   getIncidentState, listDispatches, syncIncidentStatus, vehicleLabel,
 } from '@/lib/incidents/dispatch-db';
+import { afterVehicleDispatched } from '@/lib/incidents/follow-up';
 import { incidentActions, isOpenDispatch, normalizeIncidentStatus } from '@/lib/incidents/dispatch-lifecycle';
 
 function actorOf(req: NextRequest): string {
@@ -57,8 +58,9 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
   if (!vehicleId) return NextResponse.json({ error: 'vehicleId is required' }, { status: 400 });
 
   // DispatchError is thrown out of the transaction so nothing half-done is kept.
+  let sent: string | null = null;
   try {
-    return await withTenantRls(prisma, tenantId, async (tx) => {
+    const res = await withTenantRls(prisma, tenantId, async (tx) => {
       if (!(await dispatchAvailable(tx))) return NextResponse.json({ error: DISPATCH_UNAVAILABLE }, { status: 503 });
       const inc = await getIncidentState(tx, tenantId, id);
       if (!inc) return NextResponse.json({ error: 'Incident not found' }, { status: 404 });
@@ -78,8 +80,11 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
         tenantId, incidentId: id, author: by,
         content: `${additional ? 'Additional vehicle dispatched' : 'Vehicle dispatched'}: ${created ? vehicleLabel(created) : vehicleId}${created?.driver_name ? ` (driver ${created.driver_name})` : ' (no driver assigned to the vehicle)'}`,
       });
+      sent = dispatchId;
       return NextResponse.json({ success: true, status, dispatch: created ? dispatchJson(created) : { id: dispatchId } }, { status: 201 });
     });
+    if (sent) afterVehicleDispatched(tenantId, sent);
+    return res;
   } catch (err) {
     if (err instanceof DispatchError) return NextResponse.json({ error: err.message }, { status: err.status });
     console.error('[incident dispatches POST]', err);

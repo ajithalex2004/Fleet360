@@ -5,6 +5,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 
+import { afterIncidentClosed } from '@/lib/incidents/follow-up';
+import { COMPLETED_STATUS_VALUES } from '@/lib/incidents/dispatch-lifecycle';
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 export async function GET(req: NextRequest, props: { params: Promise<{ id: string }> }) {
   const policyError = await requireBusOpsRequest(req);
@@ -49,20 +51,25 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
 
   const { tenantId } = authz;
 
-  return withTenantRls(prisma, tenantId, async (tx) => {
+  let closed = false;
+  const res = await withTenantRls(prisma, tenantId, async (tx) => {
 
       try {
-        const existing = await tx.tripIncident.findFirst({ where: { id: params.id, tenantId }, select: { id: true } });
+        const existing = await tx.tripIncident.findFirst({ where: { id: params.id, tenantId }, select: { id: true, status: true } });
         if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 });
         const bodyRaw = await req.json();
       const body = stripTenantOwnershipFields(bodyRaw);
         if (body.status === 'RESOLVED' && !body.resolvedAt) body.resolvedAt = new Date();
         const incident = await tx.tripIncident.update({ where: { id: params.id }, data: { ...body, updatedAt: new Date() } });
+        const done = (s: string | null) => (COMPLETED_STATUS_VALUES as readonly string[]).includes(s ?? '');
+        closed = done(incident.status) && !done(existing.status);
         return NextResponse.json(incident);
       } catch {
         return NextResponse.json({ error: 'Failed to update' }, { status: 500 });
       }
   });
+  if (closed) afterIncidentClosed(tenantId, params.id);
+  return res;
 }
 
 

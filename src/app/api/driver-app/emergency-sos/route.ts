@@ -8,6 +8,11 @@ import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 import { raiseAlert } from '@/lib/alerts/raise';
 import { logAudit } from '@/lib/audit';
+import { bestEffortInTx } from '@/lib/db/best-effort';
+import { tenantHasModule } from '@/lib/module-policies';
+import { parseIncidentCoordinates } from '@/lib/incidents/coordinates';
+import { MEDICAL_INCIDENT, createAmbulanceCallForIncident, createSosIncident } from '@/lib/incidents/create';
+import { afterIncidentReported } from '@/lib/incidents/follow-up';
 
 export const runtime = 'nodejs';
 
@@ -19,7 +24,9 @@ export const runtime = 'nodejs';
  * Only an active driver of the session's tenant may raise it (see
  * src/lib/driver-app-actor.ts). The driver, name and vehicle on the alert
  * come from server-side records: the driver row, their IN_PROGRESS trip,
- * else their ACTIVE shift. Identifiers in the body are ignored rather than
+ * else their ACTIVE shift. For tenants with the Incidents module it also opens
+ * a CRITICAL incident (one per emergency), and an ambulance call when the
+ * emergency is medical. Identifiers in the body are ignored rather than
  * rejected, so an SOS is never blocked by a stale client value.
  */
 export async function POST(req: NextRequest) {
@@ -33,7 +40,12 @@ export async function POST(req: NextRequest) {
   const session = await requireDriverSessionForTenant(req, tenantId);
   if (session instanceof NextResponse) return session;
 
-  return withTenantRls(prisma, tenantId, async (tx) => {
+  const [hasIncidents, hasAmbulance] = await Promise.all([
+    tenantHasModule(tenantId, 'incidents'), tenantHasModule(tenantId, 'ambulance-mgmt'),
+  ]);
+
+  let reported: string | null = null;
+  const res = await withTenantRls(prisma, tenantId, async (tx) => {
     const actor = await requireDriverActor(tx, session);
     if (actor instanceof NextResponse) return actor;
 
@@ -84,7 +96,31 @@ export async function POST(req: NextRequest) {
         },
       });
 
-      // 2. Log Audit Trail. logAudit takes a single AuditPayload object, not
+      // 2. Open the incident. Best-effort: the alert above stands even if this fails.
+      let incidentNo: string | null = null;
+      if (hasIncidents) {
+        const coords = parseIncidentCoordinates({ latitude: lat, longitude: lng, locationSource: 'GPS' });
+        const point = coords.ok ? coords.value : null;
+        const detail = `${driverName} pressed SOS${vehiclePlate ? ` in ${vehiclePlate}` : ''} (${String(emergencyType)}).${notes ? ` ${String(notes)}` : ''}`;
+        const sos = await bestEffortInTx(tx, 'emergency-sos.incident', () => createSosIncident(tx, {
+          tenantId, vehicleId: vehicle?.id ?? null, driverId: actor.driverId,
+          medical: /MEDICAL/i.test(String(emergencyType)), detail, point,
+        }));
+        if (sos) {
+          incidentNo = sos.incidentNo;
+          if (sos.created) {
+            reported = sos.id;
+            if (hasAmbulance && sos.incidentType === MEDICAL_INCIDENT) {
+              await bestEffortInTx(tx, 'emergency-sos.ambulance-call', () => createAmbulanceCallForIncident(tx, {
+                tenantId, incidentId: sos.id, incidentNo, severity: 'CRITICAL', description: detail,
+                location: sos.location, point,
+              }));
+            }
+          }
+        }
+      }
+
+      // 3. Log Audit Trail. logAudit takes a single AuditPayload object, not
       // positional args — this call was built against an old signature, so
       // at runtime `prisma` (a PrismaClient) would have been passed in as
       // the whole payload and the intended fields silently dropped.
@@ -102,6 +138,7 @@ export async function POST(req: NextRequest) {
         ok: true,
         message: '🚨 Emergency SOS alert dispatched to Operations Control Tower. Standby for contact.',
         timestamp: now.toISOString(),
+        incidentNo,
       });
     } catch (err) {
       console.error('[api/driver-app/emergency-sos POST]', err);
@@ -111,4 +148,6 @@ export async function POST(req: NextRequest) {
       );
     }
   });
+  if (reported) afterIncidentReported(tenantId, reported);
+  return res;
 }

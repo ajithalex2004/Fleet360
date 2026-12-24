@@ -1,0 +1,175 @@
+/**
+ * Creating incidents and the records that come with them:
+ *  - insertIncident: a NEW incident (Report Incident, driver SOS)
+ *  - createSosIncident: one incident per emergency, however often the button
+ *    is pressed or the tracking device repeats the alarm
+ *  - createAmbulanceCallForIncident: a MEDICAL incident's emergency call
+ *
+ * All run inside the caller's tenant-scoped transaction.
+ */
+import {
+  hasAmbulancePickupCoordinateColumns, hasIncidentCoordinateColumns, type IncidentCoordinates,
+} from '@/lib/incidents/coordinates';
+import { findIncidentZone, incidentZoneColumnsExist } from '@/lib/incidents/zone';
+import { incidentSourceColumnsExist, type IncidentSource } from '@/lib/incidents/source';
+import { addIncidentNote } from '@/lib/incidents/dispatch-db';
+import { ACTIVE_STATUS_VALUES } from '@/lib/incidents/dispatch-lifecycle';
+
+type Tx = {
+  $queryRawUnsafe: <T = unknown>(sql: string, ...values: unknown[]) => Promise<T>;
+  $executeRawUnsafe: (sql: string, ...values: unknown[]) => Promise<number>;
+};
+
+export const MEDICAL_INCIDENT = 'MEDICAL';
+
+const UUID_RE = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+const pointText = (p: IncidentCoordinates) => `${p.latitude.toFixed(5)}, ${p.longitude.toFixed(5)}`;
+
+/** INC-YYYYMMDD-XXXX / AMB-YYYYMMDD-XXXX */
+function dailyNumber(prefix: string): string {
+  const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+  return `${prefix}-${date}-${Math.floor(Math.random() * 9000) + 1000}`;
+}
+
+export interface NewIncident {
+  tenantId: string; incidentType: string; severity: string;
+  description?: string | null; location?: string | null; point?: IncidentCoordinates | null;
+  vehicleId?: string | null; driverId?: string | null; incidentDate?: Date;
+  source?: IncidentSource | null; callerMobile?: string | null;
+}
+
+export async function insertIncident(tx: Tx, a: NewIncident): Promise<{
+  id: string; incidentNo: string; location: string | null; coordinatesSaved: boolean;
+}> {
+  const point = a.point ?? null;
+  // Stored only once migration 20261222090000_incident_coordinates has run;
+  // before that the incident is saved with its text location.
+  const storePoint = point !== null && await hasIncidentCoordinateColumns(tx);
+  const location = a.location?.trim() || (point ? pointText(point) : null);
+  const incidentNo = dailyNumber('INC');
+
+  const columns = [
+    'tenant_id', 'incident_no', 'incident_type', 'severity', 'description', 'location',
+    'vehicle_id', 'driver_id', 'incident_date',
+  ];
+  const values: unknown[] = [
+    a.tenantId, incidentNo, a.incidentType, a.severity, a.description ?? null, location,
+    a.vehicleId ?? null, a.driverId ?? null, a.incidentDate ?? new Date(),
+  ];
+  if (storePoint && point) {
+    columns.push('latitude', 'longitude', 'location_accuracy_m', 'location_source');
+    values.push(point.latitude, point.longitude, point.accuracyM, point.source);
+    // Inside / outside an Operational Zone, for the response KPI (IMS guide 6.6).
+    if (await incidentZoneColumnsExist(tx)) {
+      const zone = await findIncidentZone(tx, a.tenantId, { lat: point.latitude, lng: point.longitude });
+      columns.push('in_zone', 'zone_place_id');
+      values.push(zone.inZone, zone.placeId);
+    }
+  }
+  // Who reported it and the requester's mobile (migration 20261225090000_incident_source_caller).
+  if ((a.source || a.callerMobile) && await incidentSourceColumnsExist(tx)) {
+    columns.push('incident_source', 'caller_mobile');
+    values.push(a.source ?? null, a.callerMobile ?? null);
+  }
+
+  // incidents.tenant_id is a UUID column, and Postgres refuses a text
+  // parameter for one without a cast. A cast UUID also fits a text column.
+  const tenantParam = UUID_RE.test(a.tenantId) ? '$1::uuid' : '$1';
+  const placeholders = values.map((_, i) => (i === 0 ? tenantParam : `$${i + 1}`)).join(', ');
+  // A failed statement aborts the transaction, so there is no retry here.
+  const inserted = await tx.$queryRawUnsafe<Array<{ id: string }>>(
+    `INSERT INTO operations.incidents
+       (id, ${columns.join(', ')}, status, created_at, updated_at)
+     VALUES
+       (gen_random_uuid(), ${placeholders}, 'NEW', NOW(), NOW())
+     RETURNING id::text AS id`,
+    ...values,
+  );
+  return { id: inserted[0]?.id, incidentNo, location, coordinatesSaved: storePoint };
+}
+
+/** SOS incidents are recognised by how their description starts. */
+const SOS_PREFIX = 'Driver SOS';
+/** A press this long after the first is treated as a new emergency. */
+const SAME_SOS_HOURS = 4;
+
+/**
+ * The incident for an SOS. While an SOS incident for the same vehicle (or
+ * driver, when there is no vehicle) is still being worked, another press
+ * adds a line to its timeline, at most one every five minutes.
+ */
+export async function createSosIncident(tx: Tx, a: {
+  tenantId: string; vehicleId: string | null; driverId: string | null; medical: boolean;
+  detail: string; point: IncidentCoordinates | null; occurredAt?: Date;
+}): Promise<{ id: string; incidentNo: string | null; created: boolean; incidentType: string; location: string | null }> {
+  const subject = a.vehicleId ?? a.driverId;
+  // Two presses at once must not both find "no open incident".
+  await tx.$executeRawUnsafe(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, `incident-sos:${a.tenantId}:${subject}`);
+  const [open] = await tx.$queryRawUnsafe<Array<{
+    id: string; incident_no: string | null; incident_type: string; location: string | null;
+  }>>(
+    `SELECT id::text AS id, incident_no, incident_type, location
+       FROM operations.incidents
+      WHERE tenant_id::text = $1 AND ${a.vehicleId ? 'vehicle_id' : 'driver_id'}::text = $2
+        AND status = ANY($3::text[]) AND description LIKE '${SOS_PREFIX}%'
+        AND created_at > NOW() - INTERVAL '${SAME_SOS_HOURS} hours'
+      ORDER BY created_at DESC LIMIT 1`,
+    a.tenantId, subject, [...ACTIVE_STATUS_VALUES],
+  );
+  if (open) {
+    const [recent] = await tx.$queryRawUnsafe<Array<{ n: bigint | number }>>(
+      `SELECT COUNT(*) AS n FROM incident_notes
+        WHERE incident_id::text = $1 AND content LIKE 'SOS pressed again%' AND created_at > NOW() - INTERVAL '5 minutes'`,
+      open.id,
+    );
+    if (Number(recent?.n ?? 0) === 0) {
+      await addIncidentNote(tx, {
+        tenantId: a.tenantId, incidentId: open.id, author: 'System',
+        content: `SOS pressed again${a.point ? ` at ${pointText(a.point)}` : ''}. ${a.detail}`,
+      });
+    }
+    return { id: open.id, incidentNo: open.incident_no, created: false, incidentType: open.incident_type, location: open.location };
+  }
+
+  const incidentType = a.medical ? MEDICAL_INCIDENT : 'OTHER';
+  const inc = await insertIncident(tx, {
+    tenantId: a.tenantId, incidentType, severity: 'CRITICAL', description: `${SOS_PREFIX}. ${a.detail}`,
+    point: a.point, vehicleId: a.vehicleId, driverId: a.driverId, incidentDate: a.occurredAt, source: 'DRIVER',
+  });
+  return { id: inc.id, incidentNo: inc.incidentNo, created: true, incidentType, location: inc.location };
+}
+
+/**
+ * The emergency call for a MEDICAL incident, waiting in Ambulance Management
+ * as CALL_RECEIVED for a dispatcher to assign a unit. The caller checks that
+ * the tenant has the ambulance-mgmt module. Returns the call number.
+ */
+export async function createAmbulanceCallForIncident(tx: Tx, a: {
+  tenantId: string; incidentId: string; incidentNo: string | null; severity: string | null;
+  description: string | null; location: string | null; point: IncidentCoordinates | null;
+  callerMobile?: string | null;
+}): Promise<string> {
+  const callNo = dailyNumber('AMB');
+  const no = a.incidentNo ?? a.incidentId;
+  const priority = (['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'] as const).find((p) => p === a.severity?.toUpperCase()) ?? 'HIGH';
+  const columns = ['tenant_id', 'call_no', 'priority', 'caller_phone', 'chief_complaint', 'pickup_location', 'notes'];
+  const values: unknown[] = [
+    a.tenantId, callNo, priority, a.callerMobile ?? null, a.description?.slice(0, 500) || 'Medical incident',
+    a.location || (a.point ? pointText(a.point) : `Location not given, see incident ${no}`),
+    `Created from incident ${no}`,
+  ];
+  if (a.point && await hasAmbulancePickupCoordinateColumns(tx)) {
+    columns.push('pickup_latitude', 'pickup_longitude', 'pickup_accuracy_m', 'pickup_location_source');
+    values.push(a.point.latitude, a.point.longitude, a.point.accuracyM, a.point.source);
+  }
+  await tx.$executeRawUnsafe(
+    `INSERT INTO ambulance_calls (${columns.join(', ')}) VALUES (${values.map((_, i) => `$${i + 1}`).join(', ')})`,
+    ...values,
+  );
+  await addIncidentNote(tx, {
+    tenantId: a.tenantId, incidentId: a.incidentId, author: 'System',
+    content: `Ambulance call ${callNo} created. Assign a unit in Ambulance Management.`,
+  });
+  return callNo;
+}

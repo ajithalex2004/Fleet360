@@ -5,9 +5,12 @@ import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
-import { hasIncidentCoordinateColumns, parseIncidentCoordinates } from '@/lib/incidents/coordinates';
-import { findIncidentZone, incidentZoneColumnsExist } from '@/lib/incidents/zone';
-import { incidentSourceColumnsExist, parseSourceAndCaller } from '@/lib/incidents/source';
+import { parseIncidentCoordinates } from '@/lib/incidents/coordinates';
+import { parseSourceAndCaller } from '@/lib/incidents/source';
+import { MEDICAL_INCIDENT, createAmbulanceCallForIncident, insertIncident } from '@/lib/incidents/create';
+import { afterIncidentReported, afterVehicleDispatched } from '@/lib/incidents/follow-up';
+import { bestEffortInTx } from '@/lib/db/best-effort';
+import { tenantHasModule } from '@/lib/module-policies';
 import {
   DispatchError, addIncidentNote, createDispatch, dispatchAvailable, listDispatches, syncIncidentStatus, vehicleLabel,
 } from '@/lib/incidents/dispatch-db';
@@ -28,8 +31,9 @@ export async function POST(req: NextRequest) {
 
   // DispatchError (dispatching at creation) is thrown out of the transaction
   // so the incident is not kept without the dispatch the operator asked for.
+  let created: { id: string; dispatchId: string | null } | null = null;
   try {
-    return await withTenantRls(prisma, tenantId, async (tx) => {
+    const res = await withTenantRls(prisma, tenantId, async (tx) => {
         const bodyRaw = await req.json();
       const body = stripTenantOwnershipFields(bodyRaw);
         const {
@@ -54,67 +58,22 @@ export async function POST(req: NextRequest) {
         if (!reporter.ok) {
           return NextResponse.json({ error: reporter.error }, { status: 400 });
         }
-        // Stored only once migration 20261222090000_incident_coordinates has
-        // run; before that the incident is saved with its text location.
-        const storePoint = point !== null && await hasIncidentCoordinateColumns(tx);
-
-        const typedLocation = typeof location === 'string' && location.trim() ? location.trim() : null;
-        const locationText = typedLocation
-          ?? (point ? `${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}` : null);
-
-        // Generate incident number: INC-YYYYMMDD-XXXX
-        const today = new Date();
-        const dateStr = today.toISOString().slice(0, 10).replace(/-/g, '');
-        const rand = Math.floor(Math.random() * 9000) + 1000;
-        const incidentNo = `INC-${dateStr}-${rand}`;
-
-        const columns = [
-          'tenant_id', 'incident_no', 'incident_type', 'severity', 'description', 'location',
-          'vehicle_id', 'driver_id', 'incident_date',
-        ];
-        const values: unknown[] = [
-          tenantId, incidentNo, incidentType, severity,
-          description ?? null, locationText,
-          vehicleId ?? null, driverId ?? null,
-          incidentDate ? new Date(incidentDate) : today,
-        ];
-        if (storePoint && point) {
-          columns.push('latitude', 'longitude', 'location_accuracy_m', 'location_source');
-          values.push(point.latitude, point.longitude, point.accuracyM, point.source);
-          // Inside / outside an Operational Zone, for the response KPI (IMS guide 6.6).
-          if (await incidentZoneColumnsExist(tx)) {
-            const zone = await findIncidentZone(tx, tenantId, { lat: point.latitude, lng: point.longitude });
-            columns.push('in_zone', 'zone_place_id');
-            values.push(zone.inZone, zone.placeId);
-          }
-        }
-        // Who reported it and the requester's mobile (migration 20261225090000_incident_source_caller).
-        if ((reporter.source || reporter.callerMobile) && await incidentSourceColumnsExist(tx)) {
-          columns.push('incident_source', 'caller_mobile');
-          values.push(reporter.source, reporter.callerMobile);
-        }
-        const placeholders = values.map((_, i) => `$${i + 1}`).join(', ');
-
-        // A failed statement aborts the transaction, so there is no retry
-        // here: the old "fallback" insert ran on an already-aborted
-        // transaction and could never succeed.
-        const inserted = await tx.$queryRawUnsafe<Array<{ id: string }>>(
-          `INSERT INTO operations.incidents
-             (id, ${columns.join(', ')}, status, created_at, updated_at)
-           VALUES
-             (gen_random_uuid(), ${placeholders}, 'NEW', NOW(), NOW())
-           RETURNING id::text AS id`,
-          ...values,
-        );
-        const id = inserted[0]?.id;
+        const inc = await insertIncident(tx, {
+          tenantId, incidentType, severity, description, point, vehicleId, driverId,
+          location: typeof location === 'string' ? location : null,
+          incidentDate: incidentDate ? new Date(incidentDate) : undefined,
+          source: reporter.source, callerMobile: reporter.callerMobile,
+        });
+        const { id, incidentNo } = inc;
 
         let status: string = 'NEW';
+        let dispatchId: string | null = null;
         if (dispatchVehicleId && id) {
           if (!(await dispatchAvailable(tx))) {
             throw new DispatchError('Incident dispatch needs migration 20261223090000_incident_dispatches to be applied', 503);
           }
           const by = req.headers.get('x-user-name') || req.headers.get('x-user-id') || 'Dispatcher';
-          await createDispatch(tx, { tenantId, incidentId: id, vehicleId: dispatchVehicleId, by });
+          dispatchId = await createDispatch(tx, { tenantId, incidentId: id, vehicleId: dispatchVehicleId, by });
           status = await syncIncidentStatus(tx, tenantId, id);
           const [d] = await listDispatches(tx, tenantId, id);
           await addIncidentNote(tx, {
@@ -123,8 +82,28 @@ export async function POST(req: NextRequest) {
           });
         }
 
-        return NextResponse.json({ success: true, id, incidentNo, status, coordinatesSaved: storePoint }, { status: 201 });
+        // A medical incident also becomes an emergency call, for tenants with
+        // Ambulance Management. The incident is kept if the call fails.
+        let ambulanceCallNo: string | null = null;
+        if (id && incidentType === MEDICAL_INCIDENT && await tenantHasModule(tenantId, 'ambulance-mgmt')) {
+          ambulanceCallNo = await bestEffortInTx(tx, 'incidents.ambulance-call', () => createAmbulanceCallForIncident(tx, {
+            tenantId, incidentId: id, incidentNo, severity, description: description ?? null,
+            location: inc.location, point, callerMobile: reporter.callerMobile,
+          })) ?? null;
+        }
+
+        if (id) created = { id, dispatchId };
+        return NextResponse.json({
+          success: true, id, incidentNo, status, coordinatesSaved: inc.coordinatesSaved, ambulanceCallNo,
+        }, { status: 201 });
     });
+    // Saved: tell staff, start the triage and alert the driver.
+    const saved = created as { id: string; dispatchId: string | null } | null;
+    if (saved) {
+      afterIncidentReported(tenantId, saved.id);
+      if (saved.dispatchId) afterVehicleDispatched(tenantId, saved.dispatchId);
+    }
+    return res;
   } catch (err) {
     if (err instanceof DispatchError) return NextResponse.json({ error: err.message }, { status: err.status });
     console.error('[incidents POST]', err);

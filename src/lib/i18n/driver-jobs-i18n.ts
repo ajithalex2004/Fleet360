@@ -165,7 +165,7 @@ export const DRIVER_JOBS_TRANSLATIONS: Record<string, Translation> = {
   Pickup: { ar: 'الاستلام', hi: 'पिकअप' },
   Dropoff: { ar: 'التسليم', hi: 'ड्रॉप-ऑफ़' },
   Navigate: { ar: 'الملاحة', hi: 'नेविगेट' },
-  'Next Action:': { ar: 'الإجراء التالي:', hi: 'अगला कदम:' },
+  'Proceed to Next Action': { ar: 'الانتقال إلى الإجراء التالي', hi: 'अगले कदम पर जाएँ' },
   '✓ Accept Job →': { ar: '✓ قبول المهمة ←', hi: '✓ जॉब स्वीकार करें →' },
   Accept: { ar: 'قبول', hi: 'स्वीकार करें' },
   Reject: { ar: 'رفض', hi: 'अस्वीकार करें' },
