@@ -1283,6 +1283,8 @@ export async function mergeReassignIntoL2(
     actor?: string;
     /** Remain Coupled → Return to Port: the job's own truck takes it from the coupled ramp / second yard placement. */
     coupledReturn?: boolean;
+    /** Coupled return of a reopened L1: the caller checked that its existing L2 can be continued. */
+    reopenedL2Checked?: boolean;
     /** The next L1 was already re-checked (planned next job): skip the strict Merge + Next L1 list check. */
     nextL1PreChecked?: boolean;
     /** Port token for the next L1's pickup at the terminal (required with nextL1JobId on a dispatcher merge). */
@@ -1297,7 +1299,7 @@ export async function mergeReassignIntoL2(
     jobPhase: l1.job_phase ? String(l1.job_phase) : null,
     status: l1.status ? String(l1.status) : null,
     placementLocation: l1.placement_location ? String(l1.placement_location) : null,
-    l2Activated: Boolean(l1.l2_activated),
+    l2Activated: Boolean(l1.l2_activated) && !(args.coupledReturn && args.reopenedL2Checked),
     remainCoupled: Boolean(l1.remain_coupled),
     trailerDetached: Boolean(l1.trailer_detached),
   };

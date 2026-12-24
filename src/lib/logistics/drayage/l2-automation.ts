@@ -350,6 +350,26 @@ export async function findBest4FactorAssetsForRampPickup(
   };
 }
 
+/** The L2 already created for an L1 (by parent, or by code for old rows without one). */
+export async function findExistingL2ForL1(
+  db: DrayageDbClient,
+  args: { tenantId: string; l1JobId: string; l1JobCode: string },
+): Promise<Record<string, unknown> | null> {
+  const rows = await db.$queryRawUnsafe<Array<Record<string, unknown>>>(
+    `SELECT *
+       FROM logistics_drayage_jobs
+      WHERE tenant_id = $1
+        AND job_phase = 'L2'
+        AND (parent_job_id = $2 OR (parent_job_id IS NULL AND UPPER(job_code) = UPPER($3)))
+      ORDER BY created_at ASC
+      LIMIT 1`,
+    args.tenantId,
+    args.l1JobId,
+    args.l1JobCode.replace('L1', 'L2'),
+  );
+  return rows[0] ?? null;
+}
+
 export async function activateL2EmptyReturnJob(
   db: DrayageDbClient,
   args: {
@@ -373,20 +393,12 @@ export async function activateL2EmptyReturnJob(
   const l2Code = String(l1.job_code).replace('L1', 'L2') || `DRY-L2-${Math.floor(1000 + Math.random() * 9000)}`;
 
   // Idempotency & race guard: if an L2 job already exists for this L1 job or L2 jobCode, return it without inserting a duplicate
-  const existingL2Rows = await db.$queryRawUnsafe<Array<Record<string, unknown>>>(
-    `SELECT id, job_code, assigned_vehicle_plate, assigned_driver_name
-       FROM logistics_drayage_jobs
-      WHERE tenant_id = $1
-        AND job_phase = 'L2'
-        AND (parent_job_id = $2 OR (parent_job_id IS NULL AND UPPER(job_code) = UPPER($3)))
-      ORDER BY created_at ASC
-      LIMIT 1`,
-    args.tenantId,
-    args.l1JobId,
-    l2Code,
-  );
-  if (existingL2Rows.length > 0) {
-    const existingL2 = existingL2Rows[0];
+  const existingL2 = await findExistingL2ForL1(db, {
+    tenantId: args.tenantId,
+    l1JobId: args.l1JobId,
+    l1JobCode: String(l1.job_code),
+  });
+  if (existingL2) {
     if (!l1.l2_activated || String(l1.status).toUpperCase() !== 'COMPLETED') {
       await db.$executeRawUnsafe(
         `UPDATE logistics_drayage_jobs

@@ -20,6 +20,7 @@ import {
   isDrayageJobCoupled,
   canReturnCoupledJobToPort,
   resolveCoupledReturnLabel,
+  resolveReopenedReturn,
   drayageStatusRequiresTruck,
   isDrayageJobWithoutTruck,
   isDrayageL1OnlyStatus,
@@ -33,8 +34,9 @@ import {
 import { resolveOperationalMilestoneLocation, resolveUaePlaceNameFromCoords } from './locations';
 import { ensureDrayageSchema, sendDispatchChatMessage } from './shared';
 import { getTenantAutomationConfig, isWithinDispatcherHours } from './automation-config';
-import { getTenantAutoL2DispatchEnabled, activateL2EmptyReturnJob } from './l2-automation';
+import { getTenantAutoL2DispatchEnabled, activateL2EmptyReturnJob, findExistingL2ForL1 } from './l2-automation';
 import { mergeReassignIntoL2 } from './smart-optimizers';
+import { releaseDrayageAwaitingTokenGate } from './pcs-edi';
 import { dispatchDrayageCustomerMilestoneAlert } from './public-tracking';
 import { COUPLED_PLACEMENT_STATUSES } from './internal/rules';
 import {
@@ -278,6 +280,7 @@ async function applyRemainCoupledAction(
  * Remain Coupled → Return Empty / FCL to Port: Merge → Port on the job's own truck, driver and chassis.
  * The L1 closes, the L2 is created and assigned to the same truck, and starts at Container Picked because
  * the container is already on the chassis (no separate pickup at the ramp).
+ * An L1 reopened after its L2 was created continues on that same L2 (see resolveReopenedReturn).
  */
 export async function returnCoupledJobToPort(
   db: DrayageDbClient,
@@ -306,7 +309,8 @@ export async function returnCoupledJobToPort(
       status: l1.status ? String(l1.status) : null,
       remainCoupled: Boolean(l1.remain_coupled),
       trailerDetached: Boolean(l1.trailer_detached),
-      l2Activated: Boolean(l1.l2_activated),
+      // A reopened L1 keeps l2_activated: whether it can go is decided on its L2, below
+      l2Activated: false,
     })
   ) {
     throw new Error(
@@ -320,6 +324,23 @@ export async function returnCoupledJobToPort(
   }
   const actor = args.actor || 'Driver App';
 
+  // Reopened L1: its L2 already exists. Decided before anything is written.
+  let existingL2: Record<string, unknown> | null = null;
+  if (l1.l2_activated) {
+    existingL2 = await findExistingL2ForL1(db, { tenantId: args.tenantId, l1JobId: args.l1JobId, l1JobCode: l1Code });
+    const decision = resolveReopenedReturn(l1, existingL2);
+    if (decision.action === 'REFUSE') throw new Error(decision.reason);
+    if (decision.action === 'CLOSE_L1_ONLY' && existingL2) {
+      return closeReopenedL1OntoRunningL2(db, { tenantId: args.tenantId, l1, l2: existingL2, actor });
+    }
+  }
+  // Keep what dispatch already did on that L2: its booked port token and the next job chained behind it
+  const existingL2Token =
+    String(existingL2?.pcs_token_status || '').toUpperCase() === 'BOOKED'
+      ? String(existingL2?.pcs_token_number || existingL2?.token_number || '').trim()
+      : '';
+  const existingL2HasNextJob = Boolean(existingL2?.street_turn_job_id);
+
   // Phase 2: re-check the planned next L1 now (still pending and unassigned, DO valid, chassis fits). If it
   // still fits it is chained on this truck after the drop; otherwise it is released for normal dispatch.
   let plannedNextL1Id: string | null = null;
@@ -331,6 +352,9 @@ export async function returnCoupledJobToPort(
       reason: `dispatch sent ${l1Code} to the port with ${args.nextJobChosenByDispatch} as its next job`,
       actor,
     });
+  } else if (l1.planned_next_l1_id && existingL2HasNextJob) {
+    plannedNextReleasedReason = `${String(existingL2?.job_code || 'the L2')} already has a next job`;
+    await releasePlannedNextJob(db, { tenantId: args.tenantId, sourceJob: l1, reason: plannedNextReleasedReason, actor });
   } else if (l1.planned_next_l1_id) {
     const check = await recheckPlannedNextL1(db, { tenantId: args.tenantId, sourceJob: l1 });
     await releasePlannedNextJob(db, {
@@ -351,7 +375,7 @@ export async function returnCoupledJobToPort(
   let autoChained = false;
   let autoChainSkippedReason: string | undefined;
   let offHoursWindow = '';
-  if (!plannedNextL1Id && !args.nextJobChosenByDispatch) {
+  if (!plannedNextL1Id && !args.nextJobChosenByDispatch && !existingL2HasNextJob) {
     const cfg = await getTenantAutomationConfig(db, args.tenantId);
     offHoursWindow = `${cfg.dispatcherHoursStart}–${cfg.dispatcherHoursEnd}`;
     if (cfg.autoChainOffHours && !isWithinDispatcherHours(cfg)) {
@@ -378,6 +402,16 @@ export async function returnCoupledJobToPort(
     nextL1OwnToken = String(nextRows[0]?.pcs_token_number || nextRows[0]?.token_number || '').trim();
   }
 
+  // An unassigned L2 flagged "token missing" refuses a truck until dispatch books one. Here the container is
+  // already on the truck, so it is assigned now and waits at Awaiting Token instead (flag set again below).
+  if (existingL2 && !existingL2Token) {
+    await db.$executeRawUnsafe(
+      `UPDATE logistics_drayage_jobs SET pcs_token_status = NULL, updated_at = NOW() WHERE id = $1 AND tenant_id = $2`,
+      String(existingL2.id),
+      args.tenantId,
+    );
+  }
+
   const merged = await mergeReassignIntoL2(db, {
     tenantId: args.tenantId,
     l1JobId: args.l1JobId,
@@ -389,6 +423,8 @@ export async function returnCoupledJobToPort(
     trailerPlate: String(l1.assigned_trailer_plate || ''),
     actor,
     coupledReturn: true,
+    reopenedL2Checked: Boolean(existingL2),
+    tokenNumber: existingL2Token || undefined,
     nextL1JobId: plannedNextL1Id,
     nextL1PreChecked: Boolean(plannedNextL1Id),
     nextL1TokenNumber: nextL1OwnToken || undefined,
@@ -397,12 +433,14 @@ export async function returnCoupledJobToPort(
   });
 
   // Nobody typed a port token: flag the new L2 (and a chained L1 without its own token) for dispatch to book
-  await db.$executeRawUnsafe(
-    `UPDATE logistics_drayage_jobs SET pcs_token_status = $3, updated_at = NOW() WHERE id = $1 AND tenant_id = $2`,
-    merged.l2JobId,
-    args.tenantId,
-    DRAYAGE_TOKEN_MISSING,
-  );
+  if (!existingL2Token) {
+    await db.$executeRawUnsafe(
+      `UPDATE logistics_drayage_jobs SET pcs_token_status = $3, updated_at = NOW() WHERE id = $1 AND tenant_id = $2`,
+      merged.l2JobId,
+      args.tenantId,
+      DRAYAGE_TOKEN_MISSING,
+    );
+  }
   if (plannedNextL1Id && merged.nextL1JobCode && !nextL1OwnToken) {
     await db.$executeRawUnsafe(
       `UPDATE logistics_drayage_jobs SET pcs_token_status = $3, updated_at = NOW() WHERE id = $1 AND tenant_id = $2`,
@@ -459,9 +497,20 @@ export async function returnCoupledJobToPort(
     jobId: merged.l2JobId,
     jobCode: merged.l2JobCode,
     status: DRAYAGE_AWAITING_TOKEN,
-    notes: `${label} from ${l1Code} (Remain Coupled): container already on the truck. Waiting for dispatch to book the port token`,
+    notes: `${label} from ${l1Code} (Remain Coupled): container already on the truck. ${
+      existingL2Token ? 'The port token is already booked' : 'Waiting for dispatch to book the port token'
+    }`,
     actor,
   });
+  // The reopened L1's L2 already had its token: nothing to wait for, so it moves on to Container Picked
+  if (existingL2Token) {
+    await releaseDrayageAwaitingTokenGate(db, {
+      tenantId: args.tenantId,
+      jobId: merged.l2JobId,
+      tokenNumber: existingL2Token,
+      actor,
+    });
+  }
   return {
     ok: true as const,
     l1JobCode: l1Code,
@@ -470,6 +519,49 @@ export async function returnCoupledJobToPort(
     nextL1JobCode: merged.nextL1JobCode,
     plannedNextReleasedReason,
     autoChained,
+  };
+}
+
+/** Return to Port on a reopened L1 whose L2 is already running on the same truck: close the L1, leave the L2 as it is. */
+async function closeReopenedL1OntoRunningL2(
+  db: DrayageDbClient,
+  args: { tenantId: string; l1: Record<string, unknown>; l2: Record<string, unknown>; actor: string },
+) {
+  const l1Code = String(args.l1.job_code || '');
+  const l2Code = String(args.l2.job_code || '');
+  let plannedNextReleasedReason: string | undefined;
+  if (args.l1.planned_next_l1_id) {
+    plannedNextReleasedReason = `${l2Code} is already under way`;
+    await releasePlannedNextJob(db, {
+      tenantId: args.tenantId,
+      sourceJob: args.l1,
+      reason: plannedNextReleasedReason,
+      actor: args.actor,
+    });
+  }
+  await db.$executeRawUnsafe(
+    `UPDATE logistics_drayage_jobs
+        SET status = 'COMPLETED', trailer_detached = TRUE, remain_coupled = FALSE, updated_at = NOW()
+      WHERE id = $1 AND tenant_id = $2`,
+    String(args.l1.id),
+    args.tenantId,
+  );
+  await logDrayageStatus(db, {
+    tenantId: args.tenantId,
+    jobId: String(args.l1.id),
+    jobCode: l1Code,
+    status: 'COMPLETED',
+    notes: `Reopened job closed again: its return to the port continues as ${l2Code}, already under way on the same truck`,
+    actor: args.actor,
+  });
+  return {
+    ok: true as const,
+    l1JobCode: l1Code,
+    l2JobId: String(args.l2.id),
+    l2JobCode: l2Code,
+    nextL1JobCode: undefined,
+    plannedNextReleasedReason,
+    autoChained: false,
   };
 }
 
