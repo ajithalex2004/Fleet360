@@ -12,6 +12,7 @@ import { approvalInProgress, withApprovalStart } from '@/lib/workflow/approvals'
 import { hasTenantWorkflow } from '@/lib/workflow-db';
 import { runAsTenant } from '@/lib/rls-scope';
 import { userName } from '@/lib/maintenance/user-name';
+import { syncVehicleWithRepair } from '@/lib/maintenance/vehicle-status';
 import { requireAuthorizedTenant } from '@/lib/tenant-context';
 import {
   publishMaintenanceApproved,
@@ -91,7 +92,7 @@ export async function PATCH(request: NextRequest, props: { params: Promise<{ id:
 
             const row = await tx.maintenanceRequest.findFirst({
                 where: { tenantId, id: params.id, deletedAt: null },
-                select: { status: true, estimatedCost: true },
+                select: { status: true, estimatedCost: true, vehicleId: true },
             });
             if (!row) {
                 return NextResponse.json({ error: 'Request not found' }, { status: 404 });
@@ -176,6 +177,9 @@ export async function PATCH(request: NextRequest, props: { params: Promise<{ id:
                     histories: true,
                 },
             });
+
+            // The vehicle is off the road while it is in the workshop.
+            await syncVehicleWithRepair(tx, tenantId, before, updated);
 
             // ── Status-history audit trail ─────────────────────────────────────
             // The frontend sends a `history` snapshot array with each status
@@ -403,10 +407,11 @@ export async function DELETE(request: NextRequest, props: { params: Promise<{ id
 
   return withTenantRls(prisma, tenantId, async (tx) => {
     try {
-            await tx.maintenanceRequest.update({
+            const deleted = await tx.maintenanceRequest.update({
                 where: { id: params.id },
                 data: { deletedAt: new Date() },
             });
+            await syncVehicleWithRepair(tx, tenantId, deleted, null);
             return NextResponse.json({ success: true });
             } catch (e) {
             console.error('Failed to delete maintenance request:', e);

@@ -25,6 +25,8 @@ export interface GroundingBlock {
   /** Ticket / maintenance-request id; the vehicle id for DOCUMENTS. */
   id: string;
   reason: string;
+  /** The maintenance request's status, for MAINTENANCE blocks. */
+  status?: string | null;
 }
 
 /** Service-ticket statuses that no longer hold a vehicle. */
@@ -40,9 +42,13 @@ const MAINTENANCE_RELEASED = [
   'MAINTENANCECOMPLETED', 'COMPLETED', 'PENDINGINVOICE', 'INVOICESUBMITTED', 'CLOSED',
 ];
 /** Maintenance statuses in which the vehicle is physically in the workshop. */
-const MAINTENANCE_IN_WORKSHOP = [
+export const MAINTENANCE_IN_WORKSHOP = [
   'UNDERMAINTENANCE', 'REPAIRCOMPLETED', 'QUALITYINSPECTION', 'INSPECTIONFAILED',
 ];
+
+/** Whether a maintenance request in this status has the vehicle in the workshop. */
+export const isInWorkshop = (status: string | null | undefined): boolean =>
+  MAINTENANCE_IN_WORKSHOP.includes((status ?? '').replace(/[^A-Za-z]/g, '').toUpperCase());
 
 /** True when a ticket priority string means "critical", whatever its case. */
 export function isCriticalPriority(priority: string | null | undefined): boolean {
@@ -124,6 +130,7 @@ export async function findGroundingBlocks(
       source: 'MAINTENANCE',
       id: r.id,
       reason: `Open maintenance request ${r.id} (${r.status ?? 'unknown status'})`,
+      status: r.status,
     });
   }
 
