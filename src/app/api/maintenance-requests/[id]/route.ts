@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
 import { prisma }       from '@/lib/prisma';
 import {
-    approvesEstimate, autoApproveRule, checkApprover, statusKey, ESTIMATION_APPROVED, PENDING_ESTIMATION_APPROVAL,
+    approvesEstimate, autoApproveRule, checkApprover, requestStatus, statusKey, withRequestStatus, ESTIMATION_APPROVED, PENDING_ESTIMATION_APPROVAL,
 } from '@/lib/maintenance/approval-rules';
 import { callerRoleCodes, loadApprovalRules } from '@/lib/maintenance/approval-rules-db';
 import { approvalAmount } from '@/lib/maintenance/estimate-decision';
@@ -55,7 +55,7 @@ export async function GET(request: NextRequest, props: { params: Promise<{ id: s
                 return NextResponse.json({ error: 'Request not found' }, { status: 404 });
             }
 
-            return NextResponse.json(JSON.parse(JSON.stringify(req)));
+            return NextResponse.json(JSON.parse(JSON.stringify(withRequestStatus(req))));
         } catch (e) {
             console.error('Failed to fetch maintenance request:', e);
             return NextResponse.json({ error: 'Failed to fetch request' }, { status: 500 });
@@ -89,13 +89,14 @@ export async function PATCH(request: NextRequest, props: { params: Promise<{ id:
   const response = await withTenantRls(prisma, tenantId, async (tx) => {
     try {
 
-            const before = await tx.maintenanceRequest.findFirst({
+            const row = await tx.maintenanceRequest.findFirst({
                 where: { tenantId, id: params.id, deletedAt: null },
                 select: { status: true, estimatedCost: true },
             });
-            if (!before) {
+            if (!row) {
                 return NextResponse.json({ error: 'Request not found' }, { status: 404 });
             }
+            const before = withRequestStatus(row);
 
             const data: Record<string, unknown> = {};
             if (body.vehicleId !== undefined) data.vehicleId = body.vehicleId;
@@ -103,7 +104,7 @@ export async function PATCH(request: NextRequest, props: { params: Promise<{ id:
             if (body.driverId !== undefined) data.driverId = body.driverId;
             if (body.driver_id !== undefined) data.driverId = body.driver_id;
             if (body.description !== undefined) data.description = body.description;
-            if (body.status !== undefined) data.status = body.status;
+            if (body.status) data.status = requestStatus(body.status);
             if (body.priority !== undefined) data.priority = body.priority;
             if (body.maintenanceType !== undefined) data.maintenanceType = body.maintenanceType;
             if (body.maintenance_type !== undefined) data.maintenanceType = body.maintenance_type;
@@ -379,7 +380,7 @@ export async function PATCH(request: NextRequest, props: { params: Promise<{ id:
                 }
             }
 
-            return NextResponse.json(JSON.parse(JSON.stringify(updated)));
+            return NextResponse.json(JSON.parse(JSON.stringify(withRequestStatus(updated))));
         } catch (e) {
             console.error('Failed to update maintenance request:', e);
             return NextResponse.json({ error: 'Internal Server Error', details: String(e) }, { status: 500 });
