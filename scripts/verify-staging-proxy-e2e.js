@@ -130,44 +130,33 @@ async function seedStagingRecords() {
       LOGIN_USER_ID,
     );
 
-    // Link User to Tenant A via UserTenant model
-    const roleAId = crypto.randomUUID();
-    await tx.role.create({
-      data: {
-        id: roleAId,
-        tenantId: TENANT_A_ID,
-        name: 'Tenant Admin A',
-        code: 'TENANT_ADMIN',
-      },
+    // Link the user to both tenants with the platform TENANT_ADMIN role, as
+    // sign-up does. A tenant-owned role grants only its own role_permissions,
+    // so one created here without any would be refused everywhere.
+    const adminRole = await tx.role.findFirst({
+      where: { code: 'TENANT_ADMIN', tenantId: null },
+      select: { id: true },
     });
+    if (!adminRole) {
+      throw new Error('Platform TENANT_ADMIN role is missing in staging; run POST /api/admin/seed there.');
+    }
 
     await tx.userTenant.create({
       data: {
         id: crypto.randomUUID(),
         userId: LOGIN_USER_ID,
         tenantId: TENANT_A_ID,
-        roleId: roleAId,
+        roleId: adminRole.id,
         isActive: true,
       },
     });
 
-    // Link User to Tenant B via UserTenant model
-    const roleBId = crypto.randomUUID();
-    await tx.role.create({
-      data: {
-        id: roleBId,
-        tenantId: TENANT_B_ID,
-        name: 'Tenant Admin B',
-        code: 'TENANT_ADMIN',
-      },
-    });
-
     await tx.userTenant.create({
       data: {
         id: crypto.randomUUID(),
         userId: LOGIN_USER_ID,
         tenantId: TENANT_B_ID,
-        roleId: roleBId,
+        roleId: adminRole.id,
         isActive: true,
       },
     });

@@ -403,6 +403,23 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      // The new admin holds the platform TENANT_ADMIN role, whose permissions
+      // come from the code catalogue at every login. A role owned by the new
+      // company would grant only its own role_permissions: created empty, it
+      // left the admin with no access from their second sign-in on. Looked up
+      // before any write, so a missing role leaves nothing behind.
+      const adminRole = await tx.role.findFirst({
+        where: { code: 'TENANT_ADMIN', tenantId: null },
+        select: { id: true },
+      });
+      if (!adminRole) {
+        console.error('[provision] platform TENANT_ADMIN role is missing — run POST /api/admin/seed');
+        return NextResponse.json(
+          { error: 'Service Unavailable', message: 'Sign-up is temporarily unavailable. Please try again later.' },
+          { status: 503 },
+        );
+      }
+
       // ── Check pre-verification (if provided) ─────────────────────────────────
       let domainPreVerified = false;
       if (data.preVerificationId) {
@@ -502,34 +519,18 @@ export async function POST(request: NextRequest) {
           user.id,
         );
 
-        // 5. Find or create TENANT_ADMIN role (scoped to this tenant)
-        let role = await tx.role.findFirst({ where: { code: 'TENANT_ADMIN', tenantId: tenant.id } });
-
-        if (!role) {
-          role = await tx.role.create({
-            data: {
-              id:          crypto.randomUUID(),
-              name:        'Tenant Admin',
-              code:        'TENANT_ADMIN',
-              tenantId:    tenant.id,
-              isSystem:    false,
-              description: 'Full administrative access within this organisation',
-            },
-          });
-        }
-
-        // 6. Create UserTenant
+        // 5. Create UserTenant
         await tx.userTenant.create({
           data: {
             id:       crypto.randomUUID(),
             userId:   user.id,
             tenantId: tenant.id,
-            roleId:   role.id,
+            roleId:   adminRole.id,
             isActive: true,
           },
         });
 
-        // 7. Store domain verification token
+        // 6. Store domain verification token
         if (domainVerifColumnsExist) {
           if (domainPreVerified) {
             await tx.$executeRawUnsafe(
