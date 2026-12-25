@@ -1,7 +1,7 @@
 /**
  * Messages the Incident and Ambulance modules send:
- *  - "Incident Reported", "Incident Closed" and "Ambulance Dispatched" to the
- *    tenant's operations staff, on the channels switched on in Admin →
+ *  - "Incident Reported", "Incident Closed" and the ambulance steps (dispatched,
+ *    en route, patient picked up, arrived at hospital) to the tenant's operations staff, on the channels switched on in Admin →
  *    Settings → Notifications
  *  - a push alert to the driver whose vehicle is dispatched
  *
@@ -154,10 +154,17 @@ export async function notifyDispatchedDriver(tenantId: string, dispatchId: strin
   }
 }
 
-/** "Ambulance Dispatched": operations staff, and the ambulance's driver by push. */
-export async function notifyAmbulanceDispatched(tenantId: string, callId: string): Promise<void> {
+const AMBULANCE_SUBJECT: Partial<Record<IncidentNotificationEvent, string>> = {
+  'incident.dispatched': 'Ambulance dispatched',
+  'incident.enroute': 'Ambulance en route',
+  'incident.patient_pickup': 'Patient picked up',
+  'incident.hospital': 'Ambulance arrived at hospital',
+};
+
+/** An ambulance step to operations staff; on dispatch also to the ambulance's driver by push. */
+export async function notifyAmbulanceStep(tenantId: string, callId: string, event: IncidentNotificationEvent): Promise<void> {
   try {
-    const channels = await eventChannels('incident.dispatched');
+    const channels = await eventChannels(event);
     const [c] = await withTenantRls(prisma, tenantId, (tx) => tx.$queryRawUnsafe<Array<{
       call_no: string; priority: string | null; pickup_location: string | null; destination: string | null;
       chief_complaint: string | null; driver_id: string | null; vehicle: string | null;
@@ -178,17 +185,17 @@ export async function notifyAmbulanceDispatched(tenantId: string, callId: string
       ...(c.destination ? [`Destination: ${c.destination}`] : []),
     ];
     await Promise.allSettled([
-      channels.push && c.driver_id
+      event === 'incident.dispatched' && channels.push && c.driver_id
         ? sendPushToDriver(c.driver_id, {
           title: `Ambulance call ${c.call_no}`, body: lines.slice(1).join(' · '), url: '/driver-app/today',
           tag: `ambulance-call-${callId}`, sound: 'default', data: { type: 'AMBULANCE_DISPATCH', callId, urgent: true },
         }, { tenantId, module: 'dispatch' })
         : null,
       notifyStaff(tenantId, channels, {
-        subject: `Ambulance dispatched: ${c.call_no}`, lines, reason: `incident.dispatched:${callId}`, url: '/ambulance',
+        subject: `${AMBULANCE_SUBJECT[event] ?? 'Ambulance update'}: ${c.call_no}`, lines, reason: `${event}:${callId}`, url: '/ambulance',
       }),
     ]);
   } catch (err) {
-    console.error('[incident-notify] ambulance dispatched failed:', err);
+    console.error(`[incident-notify] ${event} failed:`, err);
   }
 }

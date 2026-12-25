@@ -120,6 +120,11 @@ export function hasAmbulancePickupCoordinateColumns(db: RawQueryable): Promise<b
   return hasColumns(db, AMBULANCE_PICKUP_COORDINATE_COLUMNS);
 }
 
+/** ambulance_calls.incident_id — migration 20261229090000_ambulance_call_incident_link. */
+export function hasAmbulanceIncidentColumn(db: RawQueryable): Promise<boolean> {
+  return hasColumns(db, { schema: 'public', table: 'ambulance_calls', columns: ['incident_id'] });
+}
+
 export function _resetIncidentCoordinateColumnsCacheForTests(): void {
   cache.clear();
 }

@@ -8,11 +8,11 @@ import { OutsourceEngine } from '@/lib/exchange/outsource-engine';
 import { MarketplaceService } from '@/lib/exchange/marketplace-service';
 import { toTriageView, jsonStringField, type TriageDbRow } from '@/lib/incidents/triage-view';
 import {
-  addIncidentNote, dispatchAvailable, dispatchJson, listDispatches, moveDispatch, syncIncidentStatus, vehicleLabel,
+  addIncidentNote, dispatchAvailable, dispatchJson, listAmbulanceCalls, listAmbulanceStages, listDispatches, moveDispatch, syncIncidentStatus, vehicleLabel,
 } from '@/lib/incidents/dispatch-db';
 import { afterIncidentClosed } from '@/lib/incidents/follow-up';
 import {
-  canCancelIncident, incidentActions, isOpenDispatch, normalizeIncidentStatus,
+  ambulanceCallStage, canCancelIncident, incidentActions, isOpenDispatch, normalizeIncidentStatus,
 } from '@/lib/incidents/dispatch-lifecycle';
 
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
@@ -157,7 +157,9 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
 
         const withDispatch = await dispatchAvailable(tx);
         const dispatches = withDispatch ? await listDispatches(tx, tenantId, params.id) : [];
-        if (!canCancelIncident(current ?? '', dispatches.map((d) => d.status))) {
+        const calls = await listAmbulanceCalls(tx, tenantId, params.id);
+        const ambulances = calls.map((c) => ambulanceCallStage(c.status)).filter((s) => s !== null);
+        if (!canCancelIncident(current ?? '', [...dispatches.map((d) => d.status), ...ambulances])) {
           return NextResponse.json({
             error: 'Only an incident no vehicle has reached yet can be cancelled',
           }, { status: 409 });
@@ -180,6 +182,14 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
           content: `Incident cancelled: ${fullReason}${dispatches.some((d) => isOpenDispatch(d.status))
             ? ` (dispatch cancelled for ${dispatches.filter((d) => isOpenDispatch(d.status)).map(vehicleLabel).join(', ')})` : ''}`,
         });
+        // Cancelling the incident does not stop an ambulance: its desk decides.
+        const openCalls = calls.filter((c) => c.status !== 'CLEARED').map((c) => c.call_no);
+        if (openCalls.length > 0) {
+          await addIncidentNote(tx, {
+            tenantId, incidentId: params.id, author: 'System',
+            content: `Ambulance call ${openCalls.join(', ')} is still open. Clear it in Ambulance Management if it is not needed.`,
+          });
+        }
         closed = true;
         return NextResponse.json({ success: true, id: params.id, status: 'CANCELLED' });
       }
@@ -278,6 +288,7 @@ export async function GET(_: NextRequest, props: { params: Promise<{ id: string 
 
       const withDispatch = await dispatchAvailable(tx);
       const dispatches = withDispatch ? await listDispatches(tx, tenantId, params.id) : [];
+      const ambulances = await listAmbulanceStages(tx, tenantId, params.id);
 
       return NextResponse.json({
         ...incident,
@@ -288,7 +299,7 @@ export async function GET(_: NextRequest, props: { params: Promise<{ id: string 
         status: normalizeIncidentStatus(incident.status as string | null),
         dispatch_available: withDispatch,
         dispatches: dispatches.map(dispatchJson),
-        actions: incidentActions(String(incident.status ?? ''), dispatches.map((d) => d.status)),
+        actions: incidentActions(String(incident.status ?? ''), dispatches.map((d) => d.status), ambulances),
         triage: triage ? toTriageView(triage) : null,
         pending_escalation: pendingEscalation ? {
           id: pendingEscalation.id,

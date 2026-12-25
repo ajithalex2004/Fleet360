@@ -8,6 +8,7 @@
  */
 import { after } from 'next/server';
 import { runOutsideRlsScope, runWithTenantContext } from '@/lib/rls-scope';
+import { CALL_STATUS_EVENT, type CallStatus } from '@/lib/ambulance/call-lifecycle';
 import { tenantHasModule } from '@/lib/module-policies';
 
 function runAfterResponse(tenantId: string, label: string, work: () => Promise<unknown>): void {
@@ -65,10 +66,12 @@ export function afterVehicleDispatched(tenantId: string, dispatchId: string): vo
   });
 }
 
-/** An ambulance was assigned to an emergency call. */
-export function afterAmbulanceDispatched(tenantId: string, callId: string): void {
-  runAfterResponse(tenantId, 'ambulance dispatched', async () => {
-    const { notifyAmbulanceDispatched } = await import('@/lib/incidents/notify');
-    await notifyAmbulanceDispatched(tenantId, callId);
+/** An emergency call reached `status`. */
+export function afterAmbulanceStep(tenantId: string, callId: string, status: CallStatus): void {
+  const event = CALL_STATUS_EVENT[status];
+  if (!event) return;
+  runAfterResponse(tenantId, `ambulance ${status}`, async () => {
+    const { notifyAmbulanceStep } = await import('@/lib/incidents/notify');
+    await notifyAmbulanceStep(tenantId, callId, event);
   });
 }

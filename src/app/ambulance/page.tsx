@@ -1,11 +1,11 @@
 'use client';
 import React, { useState, useEffect, useCallback } from 'react';
-import { Phone, Ambulance, MapPin, Navigation, Building2, CheckCircle2, Clock } from 'lucide-react';
+import { Phone, Ambulance, MapPin, Navigation, Building2, Route, CheckCircle2, Clock } from 'lucide-react';
 import IncidentLocationField, { formatPoint, mapsUrl, type IncidentPoint } from '@/components/incidents/IncidentLocationField';
 import { KpiCard, StatGrid } from '@/components/ui/page-theme';
+import type { CallStatus } from '@/lib/ambulance/call-lifecycle';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
-type CallStatus = 'CALL_RECEIVED' | 'DISPATCHED' | 'ON_SCENE' | 'TRANSPORTING' | 'AT_HOSPITAL' | 'CLEARED';
 type Priority   = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
 
 interface AmbCall {
@@ -23,7 +23,7 @@ interface AmbCall {
   pickupLat?: number | null; pickupLng?: number | null;
   pickupAccuracyM?: number | null; pickupLocationSource?: 'GPS' | 'MAP' | null;
 }
-interface AmbStats { callReceived: number; dispatched: number; onScene: number; transporting: number; atHospital: number; cleared: number; avgResponseMin: number }
+interface AmbStats { callReceived: number; dispatched: number; enRoute: number; onScene: number; transporting: number; atHospital: number; cleared: number; avgResponseMin: number }
 interface Vehicle  { id: string; plate_number: string; model: string; status: string }
 interface Driver   { id: string; first_name: string; last_name: string }
 
@@ -31,6 +31,7 @@ interface Driver   { id: string; first_name: string; last_name: string }
 const STAGE_CFG: Record<CallStatus, { label: string; icon: string; color: string; bg: string; border: string; next: string }> = {
   CALL_RECEIVED: { label: 'Call Received', icon: '📞', color: 'text-sky-300',     bg: 'bg-sky-500/10',     border: 'border-sky-500/30',     next: 'Dispatch'     },
   DISPATCHED:    { label: 'Dispatched',    icon: '🚑', color: 'text-amber-300',   bg: 'bg-amber-500/10',   border: 'border-amber-500/30',   next: 'On Scene'     },
+  EN_ROUTE:      { label: 'En Route',      icon: '🛣️', color: 'text-yellow-300',  bg: 'bg-yellow-500/10',  border: 'border-yellow-500/30',  next: 'On Scene'     },
   ON_SCENE:      { label: 'On Scene',      icon: '🏥', color: 'text-orange-300',  bg: 'bg-orange-500/10',  border: 'border-orange-500/30',  next: 'Transporting' },
   TRANSPORTING:  { label: 'Transporting',  icon: '🏎️', color: 'text-purple-300',  bg: 'bg-purple-500/10',  border: 'border-purple-500/30',  next: 'At Hospital'  },
   AT_HOSPITAL:   { label: 'At Hospital',   icon: '🏨', color: 'text-blue-300',    bg: 'bg-blue-500/10',    border: 'border-blue-500/30',    next: 'Clear'        },
@@ -233,7 +234,7 @@ function NewCallModal({ vehicles, drivers, onClose, onCreated }: {
 }
 
 // ── Call Card ─────────────────────────────────────────────────────────────────
-function CallCard({ call, onAdvance, onSelect }: { call: AmbCall; onAdvance: (id: string) => void; onSelect: (c: AmbCall) => void }) {
+function CallCard({ call, onAdvance, onSelect }: { call: AmbCall; onAdvance: (id: string, to?: CallStatus) => void; onSelect: (c: AmbCall) => void }) {
   const stage = STAGE_CFG[call.status];
   const prio  = PRIORITY_CFG[call.priority];
   const isCritical = call.priority === 'CRITICAL' || call.priority === 'HIGH';
@@ -288,10 +289,18 @@ function CallCard({ call, onAdvance, onSelect }: { call: AmbCall; onAdvance: (id
           ⏱ <ElapsedTimer from={call.callReceivedAt} />
         </span>
         {call.status !== 'CLEARED' && (
-          <button onClick={e => { e.stopPropagation(); onAdvance(call.id); }}
-            className="text-xs font-semibold bg-[var(--bg-surface-hover)] hover:bg-[var(--bg-surface-hover)] text-[var(--text-main)] px-3 py-1.5 rounded-lg transition-colors border border-[var(--border-subtle)]">
-            → {stage.next}
-          </button>
+          <div className="flex gap-1.5">
+            {call.status === 'DISPATCHED' && (
+              <button onClick={e => { e.stopPropagation(); onAdvance(call.id, 'EN_ROUTE'); }} title="Optional: the ambulance is on its way"
+                className="text-xs text-yellow-300 px-2 py-1.5 rounded-lg border border-yellow-500/30">
+                En route
+              </button>
+            )}
+            <button onClick={e => { e.stopPropagation(); onAdvance(call.id); }}
+              className="text-xs font-semibold bg-[var(--bg-surface-hover)] hover:bg-[var(--bg-surface-hover)] text-[var(--text-main)] px-3 py-1.5 rounded-lg transition-colors border border-[var(--border-subtle)]">
+              → {stage.next}
+            </button>
+          </div>
         )}
       </div>
     </div>
@@ -301,11 +310,13 @@ function CallCard({ call, onAdvance, onSelect }: { call: AmbCall; onAdvance: (id
 // ── Main Page ─────────────────────────────────────────────────────────────────
 export default function AmbulancePage() {
   const [calls,    setCalls]    = useState<AmbCall[]>([]);
-  const [stats,    setStats]    = useState<AmbStats>({ callReceived: 0, dispatched: 0, onScene: 0, transporting: 0, atHospital: 0, cleared: 0, avgResponseMin: 0 });
+  const [stats,    setStats]    = useState<AmbStats>({ callReceived: 0, dispatched: 0, enRoute: 0, onScene: 0, transporting: 0, atHospital: 0, cleared: 0, avgResponseMin: 0 });
   const [vehicles, setVehicles] = useState<Vehicle[]>([]);
   const [drivers,  setDrivers]  = useState<Driver[]>([]);
   const [loading,  setLoading]  = useState(true);
   const [advancing, setAdvancing] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState(false);
   const [showNew,  setShowNew]  = useState(false);
   const [selected, setSelected] = useState<AmbCall | null>(null);
   const [filter,   setFilter]   = useState<CallStatus | 'ALL'>('ALL');
@@ -318,8 +329,9 @@ export default function AmbulancePage() {
         const d = await res.json();
         setCalls(d.calls ?? []);
         setStats(d.stats ?? stats);
-      }
-    } catch { /* silent */ }
+        setLoadError(false);
+      } else setLoadError(true);
+    } catch { setLoadError(true); }
     finally { setLoading(false); }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -339,15 +351,17 @@ export default function AmbulancePage() {
     }).catch(() => {});
   }, []);
 
-  async function advance(id: string) {
+  async function advance(id: string, to?: CallStatus) {
     setAdvancing(id);
+    setError(null);
     try {
       const res = await fetch(`/api/ambulance/calls/${id}`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'advance' }),
+        body: JSON.stringify({ action: 'advance', to }),
       });
       if (res.ok) { const d = await res.json(); setCalls(cs => cs.map(c => c.id === id ? { ...c, status: d.newStatus } : c)); }
-    } catch { /* silent */ }
+      else setError((await res.json().catch(() => null))?.error ?? 'The call could not be updated.');
+    } catch { setError('The call could not be updated. Check your connection and try again.'); }
     finally { setAdvancing(null); load(); }
   }
 
@@ -357,7 +371,7 @@ export default function AmbulancePage() {
   const byStage = Object.keys(STAGE_CFG) as CallStatus[];
 
   // Kanban: group active calls by stage (excluding CLEARED)
-  const kanbanStages: CallStatus[] = ['CALL_RECEIVED', 'DISPATCHED', 'ON_SCENE', 'TRANSPORTING', 'AT_HOSPITAL'];
+  const kanbanStages: CallStatus[] = ['CALL_RECEIVED', 'DISPATCHED', 'EN_ROUTE', 'ON_SCENE', 'TRANSPORTING', 'AT_HOSPITAL'];
 
   return (
     <div className="space-y-6">
@@ -381,10 +395,17 @@ export default function AmbulancePage() {
         </div>
       </div>
 
+      {(error || loadError) && (
+        <p role="alert" className="text-red-400 text-sm bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2">
+          {error ?? 'Emergency calls could not be loaded. The list below may be out of date.'}
+        </p>
+      )}
+
       {/* KPI Strip */}
       <StatGrid cols={4}>
         <KpiCard label="Calls" value={stats.callReceived} icon={Phone} accent="cyan" />
         <KpiCard label="Dispatched" value={stats.dispatched} icon={Ambulance} accent="amber" />
+        <KpiCard label="En Route" value={stats.enRoute} icon={Route} accent="amber" />
         <KpiCard label="On Scene" value={stats.onScene} icon={MapPin} accent="amber" />
         <KpiCard label="Transport" value={stats.transporting} icon={Navigation} accent="violet" />
         <KpiCard label="Hospital" value={stats.atHospital} icon={Building2} accent="blue" />
@@ -401,7 +422,7 @@ export default function AmbulancePage() {
       {active.length > 0 && (
         <div>
           <p className="text-xs text-[var(--text-faint)] uppercase tracking-wider font-medium mb-3">Active Calls ({active.length})</p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
             {kanbanStages.map(stage => {
               const stageCalls = calls.filter(c => c.status === stage);
               const cfg = STAGE_CFG[stage];
@@ -415,7 +436,7 @@ export default function AmbulancePage() {
                   {stageCalls.length === 0
                     ? <div className="border border-dashed border-[var(--border-subtle)] rounded-xl p-4 text-center text-xs text-[var(--text-faint)]">No calls</div>
                     : stageCalls.map(c => (
-                        <CallCard key={c.id} call={c} onAdvance={id => { setAdvancing(id); advance(id); }} onSelect={setSelected} />
+                        <CallCard key={c.id} call={c} onAdvance={(id, to) => { void advance(id, to); }} onSelect={setSelected} />
                       ))
                   }
                 </div>
@@ -575,6 +596,8 @@ export default function AmbulancePage() {
                 ['Paramedic',     selected.paramedicName],
                 ['Caller',        selected.callerName ? `${selected.callerName} · ${selected.callerPhone}` : selected.callerPhone],
                 ['Response Time', selected.responseTimeMin != null ? `${selected.responseTimeMin} min` : null],
+                ['Scene Time',    selected.sceneTimeMin != null ? `${selected.sceneTimeMin} min` : null],
+                ['Transport Time', selected.transportTimeMin != null ? `${selected.transportTimeMin} min` : null],
                 ['Notes',         selected.notes],
               ].map(([label, val]) => val ? (
                 <div key={label as string} className="flex justify-between py-1 border-b border-[var(--border-subtle)]">
@@ -584,7 +607,13 @@ export default function AmbulancePage() {
               ) : null)}
             </div>
             {selected.status !== 'CLEARED' && (
-              <div className="px-5 pb-6">
+              <div className="px-5 pb-6 space-y-2">
+                {selected.status === 'DISPATCHED' && (
+                  <button onClick={() => { advance(selected.id, 'EN_ROUTE'); setSelected(null); }}
+                    className="w-full text-sm font-semibold text-yellow-300 border border-yellow-500/30 py-2.5 rounded-xl">
+                    Mark en route (optional)
+                  </button>
+                )}
                 <button onClick={() => { advance(selected.id); setSelected(null); }}
                   className="w-full font-bold bg-red-600 hover:bg-red-500 text-white py-3 rounded-xl transition-colors">
                   → Advance to {STAGE_CFG[selected.status].next}

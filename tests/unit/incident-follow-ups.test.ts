@@ -64,7 +64,7 @@ vi.mock('@/lib/driver-app-actor', () => ({
 
 import { NextRequest } from 'next/server';
 import { channelsFor } from '@/lib/incidents/notification-events';
-import { notifyAmbulanceDispatched, notifyDispatchedDriver, notifyIncident } from '@/lib/incidents/notify';
+import { notifyAmbulanceStep, notifyDispatchedDriver, notifyIncident } from '@/lib/incidents/notify';
 import { afterIncidentReported } from '@/lib/incidents/follow-up';
 
 const INCIDENT = {
@@ -119,10 +119,27 @@ describe('notification settings', () => {
 
   it('Ambulance Dispatched goes to staff and the ambulance driver', async () => {
     m.rows = [[/FROM ambulance_calls/, [{ call_no: 'AMB-1', priority: 'HIGH', pickup_location: 'Mall', destination: null, driver_id: 'drv-7', vehicle: 'A-1' }]]];
-    await notifyAmbulanceDispatched('tenant-a', 'call-1');
+    await notifyAmbulanceStep('tenant-a', 'call-1', 'incident.dispatched');
     expect(m.pushDriver.mock.calls[0][0]).toBe('drv-7');
     expect(sent()).toContain('SMS:user-dispatch');
     expect(sent().some((s) => s.startsWith('EMAIL'))).toBe(false);
+  });
+});
+
+describe('ambulance step messages', () => {
+  const CALL = { call_no: 'AMB-1', priority: 'HIGH', pickup_location: 'Mall', destination: null, driver_id: 'drv-7', vehicle: 'A-1' };
+
+  it.each([
+    ['incident.enroute', 'Ambulance en route: AMB-1'],
+    ['incident.patient_pickup', 'Patient picked up: AMB-1'],
+    ['incident.hospital', 'Ambulance arrived at hospital: AMB-1'],
+  ] as const)('%s goes to staff on its own switches, not to the driver', async (event, subject) => {
+    m.rows = [[/FROM ambulance_calls/, [CALL]]];
+    m.prefs = JSON.stringify({ [event]: { email: true, sms: false, push: false, whatsapp: false } });
+    await notifyAmbulanceStep('tenant-a', 'call-1', event);
+    expect(sent()).toEqual(['EMAIL:user-admin', 'EMAIL:user-dispatch']);
+    expect(m.deliver.mock.calls[0][0].subject).toBe(subject);
+    expect(m.pushDriver).not.toHaveBeenCalled();
   });
 });
 

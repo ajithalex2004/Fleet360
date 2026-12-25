@@ -16,8 +16,7 @@ export const INCIDENT_EVENT_DEFAULTS = {
   'incident.hospital':       { email: false, sms: true,  push: true,  whatsapp: false },
 } as const satisfies Record<string, EventChannels>;
 
-/** Settings that send something. */
-export type IncidentNotificationEvent = 'incident.reported' | 'incident.closed' | 'incident.dispatched';
+export type IncidentNotificationEvent = keyof typeof INCIDENT_EVENT_DEFAULTS;
 
 /** Channels for one event from the saved preferences JSON; anything missing or malformed keeps its default. */
 export function channelsFor(event: IncidentNotificationEvent, savedJson: string | null | undefined): EventChannels {

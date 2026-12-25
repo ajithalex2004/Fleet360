@@ -12,7 +12,7 @@ import { prisma } from '@/lib/prisma';
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 import {
   DISPATCH_UNAVAILABLE, DispatchError, addIncidentNote, createDispatch, dispatchAvailable, dispatchJson,
-  getIncidentState, listDispatches, syncIncidentStatus, vehicleLabel,
+  getIncidentState, listAmbulanceStages, listDispatches, syncIncidentStatus, vehicleLabel,
 } from '@/lib/incidents/dispatch-db';
 import { afterVehicleDispatched } from '@/lib/incidents/follow-up';
 import { incidentActions, isOpenDispatch, normalizeIncidentStatus } from '@/lib/incidents/dispatch-lifecycle';
@@ -38,7 +38,7 @@ export async function GET(req: NextRequest, props: { params: Promise<{ id: strin
       return NextResponse.json({
         available: true,
         status: normalizeIncidentStatus(inc.status),
-        actions: incidentActions(inc.status ?? '', rows.map((r) => r.status)),
+        actions: incidentActions(inc.status ?? '', rows.map((r) => r.status), await listAmbulanceStages(tx, tenantId, id)),
         dispatches: rows.map(dispatchJson),
       });
     } catch (err) {
