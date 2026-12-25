@@ -267,6 +267,32 @@ describe('driver SOS', () => {
     expect(general.dedupeKey).not.toContain('MEDICAL');
   });
 
+  it('is not confirmed when the alert cannot be saved, but the incident is kept', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    m.rows = [created];
+    m.raise.mockRejectedValueOnce(new Error('outbox down'));
+    const r = await sos({ lat: 24.4, lng: 54.4, emergencyType: 'MEDICAL_EMERGENCY' });
+    expect(m.raise.mock.calls[0][0]).toMatchObject({ throwOnError: true });
+    expect(r.status).toBe(503);
+    expect(r.body.ok).toBe(false);
+    // The failed write is undone on its own, so the rest of the transaction still commits.
+    expect(m.executes.some((e) => /^ROLLBACK TO SAVEPOINT/.test(e.sql))).toBe(true);
+    expect(inserts(/operations\.incidents/)).toHaveLength(1);
+    expect(inserts(/ambulance_calls/)).toHaveLength(1);
+    expect(m.startRun).toHaveBeenCalled();
+  });
+
+  it('is not confirmed when the alert fails and the company has no Incidents module', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    m.modules.delete('incidents');
+    try {
+      m.raise.mockRejectedValueOnce(new Error('outbox down'));
+      expect(await sos({ lat: 24.4, lng: 54.4 })).toMatchObject({ status: 503, body: { ok: false } });
+    } finally {
+      m.modules.add('incidents');
+    }
+  });
+
   it('still succeeds when the incident cannot be saved, or the position is unusable', async () => {
     m.rows = [created];
     expect((await sos({ lat: 'x', lng: null })).status).toBe(200);

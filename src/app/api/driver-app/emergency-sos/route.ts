@@ -28,6 +28,10 @@ export const runtime = 'nodejs';
  * a CRITICAL incident (one per emergency), and an ambulance call when the
  * emergency is medical. Identifiers in the body are ignored rather than
  * rejected, so an SOS is never blocked by a stale client value.
+ *
+ * `ok: true` means the alert was saved: the driver app shows "SOS sent" only
+ * then. If it was not, the answer is 503 and the app offers a retry and the
+ * emergency numbers. The incident is still opened, and a retry joins it.
  */
 export async function POST(req: NextRequest) {
   const authz = requireAuthorizedTenant({ headers: req.headers, nextUrl: req.nextUrl });
@@ -77,8 +81,11 @@ export async function POST(req: NextRequest) {
         ? `Coords: (${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}). Speed: ${(Number(speedKmh) || 0).toFixed(0)} km/h.`
         : 'Location: not available.';
 
-      // 1. Raise CRITICAL Alert into Outbox
-      await raiseAlert({
+      // 1. Raise CRITICAL Alert into Outbox. The outbox row is written on this
+      // transaction, so a failure needs the savepoint: without it the incident
+      // below would be lost with the alert.
+      const alert = await bestEffortInTx(tx, 'emergency-sos.alert', () => raiseAlert({
+        throwOnError: true,
         tenantId,
         code: 'SOS_PANIC_TRIGGERED',
         sourceModule: 'driver-app',
@@ -103,7 +110,7 @@ export async function POST(req: NextRequest) {
           notes,
           timestamp: now.toISOString(),
         },
-      });
+      }));
 
       // 2. Open the incident. Best-effort: the alert above stands even if this fails.
       let incidentNo: string | null = null;
@@ -136,8 +143,13 @@ export async function POST(req: NextRequest) {
         action: 'DRIVER_SOS_TRIGGERED',
         userId,
         userName: driverName,
-        details: `Driver ${driverName} triggered emergency panic switch (${emergencyType}). ${where} Vehicle: ${vehiclePlate || 'unknown'}.`,
+        details: `Driver ${driverName} triggered emergency panic switch (${emergencyType}). ${where} Vehicle: ${vehiclePlate || 'unknown'}.${alert ? '' : ' The control room alert could NOT be saved.'}`,
       });
+
+      // Returned, not thrown: the incident above must be kept.
+      if (!alert) {
+        return NextResponse.json({ ok: false, error: 'The SOS alert could not be saved', incidentNo }, { status: 503 });
+      }
 
       return NextResponse.json({
         ok: true,
