@@ -76,6 +76,7 @@ describe('work order statuses', () => {
     for (const s of [M.SUBMITTED, M.PENDING_ESTIMATION_APPROVAL, M.REJECTED, M.CLOSED, M.INVOICE_SUBMITTED]) expect(nextStatuses(s)).toEqual([]);
     expect(nextStatuses(M.ESTIMATION_APPROVED)).toEqual([W.IN_PROGRESS]);
     expect(nextStatuses(M.READY_FOR_SERVICE)).toContain(W.COMPLETED);
+    for (const x of [M.UNDER_MAINTENANCE, M.REPAIR_COMPLETED, M.QUALITY_INSPECTION, M.INSPECTION_FAILED]) expect(nextStatuses(x)).not.toContain(W.COMPLETED); // not inspected
     expect(nextStatuses(M.PENDING_INVOICE)).toEqual([W.SUBMIT_INVOICE]);
   });
 });

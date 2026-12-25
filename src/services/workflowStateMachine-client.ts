@@ -7,7 +7,8 @@ import { MaintenanceStatus } from '@/types/maintenance';
 
 // Define valid status transitions
 // Kept in sync with the authoritative server-side map in workflowStateMachine.ts
-// (this file is the client-safe subset — no event bus / side effects).
+// (this file is the client-safe subset — no event bus / side effects), except
+// that it leaves out what a user cannot pick from a menu.
 const STATUS_TRANSITIONS: Record<MaintenanceStatus, MaintenanceStatus[]> = {
     [MaintenanceStatus.SUBMITTED]: [
         MaintenanceStatus.REQUESTED,
@@ -45,7 +46,8 @@ const STATUS_TRANSITIONS: Record<MaintenanceStatus, MaintenanceStatus[]> = {
     [MaintenanceStatus.UNDER_MAINTENANCE]: [MaintenanceStatus.REPAIR_COMPLETED],
     [MaintenanceStatus.REPAIR_COMPLETED]: [MaintenanceStatus.QUALITY_INSPECTION],
     [MaintenanceStatus.QUALITY_INSPECTION]: [
-        MaintenanceStatus.READY_FOR_SERVICE,   // QC passed
+        // Ready For Service is set by recording a passed inspection on the
+        // work order, never picked from a menu (lib/maintenance/quality-gate.ts).
         MaintenanceStatus.INSPECTION_FAILED    // QC failed — return to garage
     ],
     [MaintenanceStatus.INSPECTION_FAILED]: [

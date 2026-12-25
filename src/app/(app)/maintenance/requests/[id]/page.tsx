@@ -17,7 +17,7 @@ import {
     PartItem,
     LaborItem
 } from '@/types/maintenance';
-import { getMaintenanceRequestById, getVehicles, getGarages, updateMaintenanceRequest, createQuotation, updateQuotation, uploadFile } from '@/services/maintenance-api';
+import { apiErrorMessage, getMaintenanceRequestById, getVehicles, getGarages, updateMaintenanceRequest, createQuotation, updateQuotation, uploadFile } from '@/services/maintenance-api';
 import { sendNotification } from '@/utils/notifications';
 import StatusBadge from '@/components/ui/StatusBadge';
 import { getNextStatuses } from '@/services/workflowStateMachine-client';
@@ -287,7 +287,7 @@ export default function RequestDetailsPage() {
             addToast(`Status updated to ${newStatus}`, 'success');
         } catch (error) {
             console.error('Failed to update status', error);
-            addToast('Failed to update status', 'error');
+            addToast(apiErrorMessage(error, 'Failed to update status'), 'error');
         }
     };
 
@@ -906,7 +906,14 @@ export default function RequestDetailsPage() {
                         <p className="text-[var(--text-faint)] ml-8">Created on {new Date(request.requestDate).toLocaleDateString()}</p>
                     </div>
                     <div className="flex items-center gap-3">
-                        {/* View Mode Toggle Removed */}
+                        {request.status === MaintenanceStatus.QUALITY_INSPECTION && (
+                            <Link
+                                href={`/maintenance/work-orders/${request.id}`}
+                                className="rounded-lg bg-purple-600 px-4 py-2 text-sm font-medium text-white hover:bg-purple-700"
+                            >
+                                Record Inspection
+                            </Link>
+                        )}
 
                         <select
                             className="rounded-lg border border-[var(--border-subtle)] px-3 py-2 shadow-sm focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 bg-[var(--bg-surface)] text-[var(--text-main)]"

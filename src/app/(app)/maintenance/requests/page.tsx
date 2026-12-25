@@ -6,6 +6,7 @@ import { MaintenanceRequest, Vehicle, MaintenanceStatus } from '@/types/maintena
 import {
     getMaintenanceRequests,
     getVehicles,
+    apiErrorMessage,
     updateMaintenanceRequest,
 } from '@/services/maintenance-api';
 import StatusBadge from '@/components/ui/StatusBadge';
@@ -73,6 +74,11 @@ function StatusUpdateModal({
                             </option>
                         ))}
                     </select>
+                    {currentStatus === MaintenanceStatus.QUALITY_INSPECTION && (
+                        <p className="mt-2 text-xs text-[var(--text-faint)]">
+                            To pass it, record the quality inspection on the work order.
+                        </p>
+                    )}
                 </div>
                 <div className="mt-6 flex justify-end gap-3">
                     <button
@@ -235,7 +241,7 @@ export default function MaintenanceRequestsPage() {
             }
         } catch (error) {
             console.error('Failed to update status:', error);
-            alert('Failed to update status. Please try again.');
+            alert(apiErrorMessage(error, 'Failed to update status. Please try again.'));
         }
     };
 

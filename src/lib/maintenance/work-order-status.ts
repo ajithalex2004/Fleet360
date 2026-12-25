@@ -6,6 +6,7 @@
  */
 import { MaintenanceStatus as M, WorkOrderStatus as W } from '@/types/maintenance';
 import { statusKey } from './approval-rules';
+import { isCleared } from './quality-gate';
 
 const SHOWN_AS = new Map<string, W>([
   [M.UNDER_MAINTENANCE, W.IN_PROGRESS],
@@ -43,8 +44,9 @@ export function nextStatuses(status: unknown): W[] {
   if (key === statusKey(M.CLOSED)) return []; // invoiced and paid: resubmitting would bill it again
   switch (toWorkOrderStatus(status)) {
     case W.NOT_STARTED: return CAN_START.has(key) ? [W.IN_PROGRESS] : [];
-    case W.IN_PROGRESS: return [W.QUALITY_CHECK, W.COMPLETED];
-    case W.QUALITY_CHECK: return [W.IN_PROGRESS, W.COMPLETED];
+    // Completing needs a passed inspection, which sets Ready For Service.
+    case W.IN_PROGRESS: return [W.QUALITY_CHECK];
+    case W.QUALITY_CHECK: return isCleared(status) ? [W.IN_PROGRESS, W.COMPLETED] : [W.IN_PROGRESS];
     case W.COMPLETED: return [W.SUBMIT_INVOICE];
     default: return [];
   }

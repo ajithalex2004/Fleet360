@@ -1,12 +1,15 @@
 'use client';
 
 import { useEffect, useState, use } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { MaintenanceRequest, Vehicle, MaintenanceStatus, Garage, AttachmentType, Driver } from '@/types/maintenance';
 import { getMaintenanceRequests, getVehicleById, updateMaintenanceRequest, getGarages, getDriverById } from '@/services/maintenance-api';
 import WorkflowStepper from '@/components/ui/WorkflowStepper';
 import StatusBadge from '@/components/ui/StatusBadge';
 import { BACK_BUTTON } from '@/lib/ui/toggle';
+import { isFinished } from '@/lib/maintenance/quality-gate';
+import { isWorkOrder } from '@/lib/maintenance/work-order-status';
 
 export default function RequestDetailsPage({ params }: { params: Promise<{ id: string }> }) {
     const router = useRouter();
@@ -308,13 +311,13 @@ export default function RequestDetailsPage({ params }: { params: Promise<{ id: s
                                         Start Maintenance
                                     </button>
                                 )}
-                                {request.status === MaintenanceStatus.UNDER_MAINTENANCE && (
-                                    <button
-                                        onClick={() => handleStatusUpdate(MaintenanceStatus.MAINTENANCE_COMPLETED)}
-                                        className="rounded-lg bg-[var(--bg-surface)] px-4 py-2 text-sm font-medium text-[var(--text-main)] hover:bg-[var(--bg-surface)]"
+                                {isWorkOrder(request.status) && !isFinished(request.status) && (
+                                    <Link
+                                        href={`/maintenance/work-orders/${request.id}`}
+                                        className="rounded-lg bg-purple-600 px-4 py-2 text-sm font-medium text-white hover:bg-purple-700"
                                     >
-                                        Complete Job
-                                    </button>
+                                        {request.status === MaintenanceStatus.READY_FOR_SERVICE ? 'Complete Job' : 'Inspect and Complete Job'}
+                                    </Link>
                                 )}
                                 {request.status === MaintenanceStatus.MAINTENANCE_COMPLETED && (
                                     <button
@@ -358,7 +361,7 @@ export default function RequestDetailsPage({ params }: { params: Promise<{ id: s
                                 </div>
                                 <div>
                                     <p className="text-sm text-[var(--text-faint)]">Mileage</p>
-                                    <p className="font-medium text-[var(--text-main)]">{vehicle.currentMileage.toLocaleString()} km</p>
+                                    <p className="font-medium text-[var(--text-main)]">{vehicle.currentMileage != null ? `${Number(vehicle.currentMileage).toLocaleString()} km` : 'Not recorded'}</p>
                                 </div>
                                 <div>
                                     <p className="text-sm text-[var(--text-faint)]">VIN</p>

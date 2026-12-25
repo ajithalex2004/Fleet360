@@ -12,6 +12,7 @@ import { approvalInProgress, withApprovalStart } from '@/lib/workflow/approvals'
 import { hasTenantWorkflow } from '@/lib/workflow-db';
 import { runAsTenant } from '@/lib/rls-scope';
 import { userName } from '@/lib/maintenance/user-name';
+import { completionDateFor, INSPECTION_REQUIRED, isFinished, skipsInspection } from '@/lib/maintenance/quality-gate';
 import { syncVehicleWithRepair } from '@/lib/maintenance/vehicle-status';
 import { requireAuthorizedTenant } from '@/lib/tenant-context';
 import {
@@ -92,7 +93,7 @@ export async function PATCH(request: NextRequest, props: { params: Promise<{ id:
 
             const row = await tx.maintenanceRequest.findFirst({
                 where: { tenantId, id: params.id, deletedAt: null },
-                select: { status: true, estimatedCost: true, vehicleId: true },
+                select: { status: true, estimatedCost: true, vehicleId: true, completionDate: true, odometer: true },
             });
             if (!row) {
                 return NextResponse.json({ error: 'Request not found' }, { status: 404 });
@@ -160,6 +161,20 @@ export async function PATCH(request: NextRequest, props: { params: Promise<{ id:
                         data.status = ESTIMATION_APPROVED;
                         ruleNote = `Auto-approved under rule "${auto.name}"`;
                     }
+                }
+
+                // Only a passed inspection clears a vehicle (quality-gate.ts).
+                if (skipsInspection(before.status, data.status)) {
+                    return NextResponse.json({ error: INSPECTION_REQUIRED, code: 'INSPECTION_REQUIRED' }, { status: 409 });
+                }
+                const completionDate = completionDateFor(before, data.status, data.completionDate as Date | null | undefined);
+                if (completionDate !== undefined) data.completionDate = completionDate;
+                // The reading the next service is counted from, when none was entered.
+                const vehicleId = (data.vehicleId ?? before.vehicleId) as string | null;
+                if (isFinished(data.status) && !isFinished(before.status) && before.odometer == null && data.odometer == null && vehicleId) {
+                    const v = await tx.vehicle.findFirst({ where: { id: vehicleId, tenantId }, select: { odometerReading: true, currentMileage: true } });
+                    const reading = v?.odometerReading ?? v?.currentMileage;
+                    if (reading != null) data.odometer = reading;
                 }
             }
 
