@@ -97,12 +97,16 @@ const SAME_SOS_HOURS = 4;
 /**
  * The incident for an SOS. While an SOS incident for the same vehicle (or
  * driver, when there is no vehicle) is still being worked, another press
- * adds a line to its timeline, at most one every five minutes.
+ * adds a line to its timeline, at most one every five minutes. A medical press
+ * on an incident that was not medical makes it MEDICAL (`becameMedical`), so
+ * the caller can request the ambulance the first press did not ask for.
  */
 export async function createSosIncident(tx: Tx, a: {
   tenantId: string; vehicleId: string | null; driverId: string | null; medical: boolean;
   detail: string; point: IncidentCoordinates | null; occurredAt?: Date;
-}): Promise<{ id: string; incidentNo: string | null; created: boolean; incidentType: string; location: string | null }> {
+}): Promise<{
+  id: string; incidentNo: string | null; created: boolean; becameMedical: boolean; incidentType: string; location: string | null;
+}> {
   const subject = a.vehicleId ?? a.driverId;
   // Two presses at once must not both find "no open incident".
   await tx.$executeRawUnsafe(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, `incident-sos:${a.tenantId}:${subject}`);
@@ -117,6 +121,22 @@ export async function createSosIncident(tx: Tx, a: {
       ORDER BY created_at DESC LIMIT 1`,
     a.tenantId, subject, [...ACTIVE_STATUS_VALUES],
   );
+  if (open && a.medical && open.incident_type !== MEDICAL_INCIDENT) {
+    await tx.$executeRawUnsafe(
+      `UPDATE operations.incidents SET incident_type = '${MEDICAL_INCIDENT}', updated_at = NOW()
+        WHERE id::text = $1 AND tenant_id::text = $2`,
+      open.id, a.tenantId,
+    );
+    await addIncidentNote(tx, {
+      tenantId: a.tenantId, incidentId: open.id, author: 'System',
+      content: `SOS pressed again as a medical emergency${a.point ? ` at ${pointText(a.point)}` : ''}. ${a.detail}`,
+    });
+    return {
+      id: open.id, incidentNo: open.incident_no, created: false, becameMedical: true, incidentType: MEDICAL_INCIDENT,
+      // Where the driver is now, for the ambulance.
+      location: a.point ? pointText(a.point) : open.location,
+    };
+  }
   if (open) {
     const [recent] = await tx.$queryRawUnsafe<Array<{ n: bigint | number }>>(
       `SELECT COUNT(*) AS n FROM incident_notes
@@ -129,7 +149,7 @@ export async function createSosIncident(tx: Tx, a: {
         content: `SOS pressed again${a.point ? ` at ${pointText(a.point)}` : ''}. ${a.detail}`,
       });
     }
-    return { id: open.id, incidentNo: open.incident_no, created: false, incidentType: open.incident_type, location: open.location };
+    return { id: open.id, incidentNo: open.incident_no, created: false, becameMedical: false, incidentType: open.incident_type, location: open.location };
   }
 
   const incidentType = a.medical ? MEDICAL_INCIDENT : 'OTHER';
@@ -137,7 +157,7 @@ export async function createSosIncident(tx: Tx, a: {
     tenantId: a.tenantId, incidentType, severity: 'CRITICAL', description: `${SOS_PREFIX}. ${a.detail}`,
     point: a.point, vehicleId: a.vehicleId, driverId: a.driverId, incidentDate: a.occurredAt, source: 'DRIVER',
   });
-  return { id: inc.id, incidentNo: inc.incidentNo, created: true, incidentType, location: inc.location };
+  return { id: inc.id, incidentNo: inc.incidentNo, created: true, becameMedical: false, incidentType, location: inc.location };
 }
 
 /**

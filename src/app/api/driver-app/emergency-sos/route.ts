@@ -69,6 +69,14 @@ export async function POST(req: NextRequest) {
       const subjectType = vehicle ? 'Vehicle' : 'Driver';
       const subjectId = vehicle?.id ?? actor.driverId;
 
+      const medical = /MEDICAL/i.test(String(emergencyType));
+      const coords = parseIncidentCoordinates({ latitude: lat, longitude: lng, locationSource: 'GPS' });
+      const point = coords.ok ? coords.value : null;
+      // The phone may have no position; the control room must not see "NaN".
+      const where = point
+        ? `Coords: (${point.latitude.toFixed(5)}, ${point.longitude.toFixed(5)}). Speed: ${(Number(speedKmh) || 0).toFixed(0)} km/h.`
+        : 'Location: not available.';
+
       // 1. Raise CRITICAL Alert into Outbox
       await raiseAlert({
         tenantId,
@@ -77,9 +85,10 @@ export async function POST(req: NextRequest) {
         subjectType,
         subjectId,
         title: `🚨 DRIVER EMERGENCY SOS — ${vehiclePlate || 'Vehicle'}`,
-        description: `Driver ${driverName} triggered emergency panic switch. Coords: (${Number(lat).toFixed(5)}, ${Number(lng).toFixed(5)}). Speed: ${Number(speedKmh).toFixed(0)} km/h. Type: ${emergencyType}. Notes: ${notes || 'Immediate assistance requested'}.`,
+        description: `Driver ${driverName} triggered emergency panic switch. ${where} Type: ${emergencyType}. Notes: ${notes || 'Immediate assistance requested'}.`,
         severity: 'CRITICAL',
-        dedupeKey: `SOS_PANIC:${subjectId}:${Math.floor(now.getTime() / 60000)}`,
+        // A medical SOS is never swallowed by a general one sent in the same minute.
+        dedupeKey: `SOS_PANIC:${medical ? 'MEDICAL:' : ''}${subjectId}:${Math.floor(now.getTime() / 60000)}`,
         actor: userId,
         context: {
           lat,
@@ -99,23 +108,19 @@ export async function POST(req: NextRequest) {
       // 2. Open the incident. Best-effort: the alert above stands even if this fails.
       let incidentNo: string | null = null;
       if (hasIncidents) {
-        const coords = parseIncidentCoordinates({ latitude: lat, longitude: lng, locationSource: 'GPS' });
-        const point = coords.ok ? coords.value : null;
         const detail = `${driverName} pressed SOS${vehiclePlate ? ` in ${vehiclePlate}` : ''} (${String(emergencyType)}).${notes ? ` ${String(notes)}` : ''}`;
         const sos = await bestEffortInTx(tx, 'emergency-sos.incident', () => createSosIncident(tx, {
           tenantId, vehicleId: vehicle?.id ?? null, driverId: actor.driverId,
-          medical: /MEDICAL/i.test(String(emergencyType)), detail, point,
+          medical, detail, point,
         }));
         if (sos) {
           incidentNo = sos.incidentNo;
-          if (sos.created) {
-            reported = sos.id;
-            if (hasAmbulance && sos.incidentType === MEDICAL_INCIDENT) {
-              await bestEffortInTx(tx, 'emergency-sos.ambulance-call', () => createAmbulanceCallForIncident(tx, {
-                tenantId, incidentId: sos.id, incidentNo, severity: 'CRITICAL', description: detail,
-                location: sos.location, point,
-              }));
-            }
+          if (sos.created) reported = sos.id;
+          if (hasAmbulance && sos.incidentType === MEDICAL_INCIDENT && (sos.created || sos.becameMedical)) {
+            await bestEffortInTx(tx, 'emergency-sos.ambulance-call', () => createAmbulanceCallForIncident(tx, {
+              tenantId, incidentId: sos.id, incidentNo, severity: 'CRITICAL', description: detail,
+              location: sos.location, point,
+            }));
           }
         }
       }
@@ -131,7 +136,7 @@ export async function POST(req: NextRequest) {
         action: 'DRIVER_SOS_TRIGGERED',
         userId,
         userName: driverName,
-        details: `Driver ${driverName} triggered emergency panic switch (${emergencyType}). Coords: (${lat}, ${lng}). Speed: ${speedKmh} km/h. Vehicle: ${vehiclePlate || 'unknown'}.`,
+        details: `Driver ${driverName} triggered emergency panic switch (${emergencyType}). ${where} Vehicle: ${vehiclePlate || 'unknown'}.`,
       });
 
       return NextResponse.json({

@@ -237,6 +237,36 @@ describe('driver SOS', () => {
     expect(m.startRun).not.toHaveBeenCalled();
   });
 
+  it('a medical press on an open general SOS makes it MEDICAL and opens one ambulance call', async () => {
+    const open = (type: string): [RegExp, unknown[]] =>
+      [/description LIKE 'Driver SOS%'/, [{ id: 'inc-5', incident_no: 'INC-5', incident_type: type, location: 'old place' }]];
+    // A repeat was noted seconds ago: the medical press must still get through.
+    m.rows = [open('OTHER'), [/SOS pressed again/, [{ n: 1 }]]];
+    const r = await sos({ lat: 24.4, lng: 54.4, emergencyType: 'MEDICAL_EMERGENCY' });
+    expect(r.body.incidentNo).toBe('INC-5');
+    expect(inserts(/operations\.incidents/)).toHaveLength(0);
+    expect(m.executes.filter((e) => /UPDATE operations\.incidents SET incident_type = 'MEDICAL'/.test(e.sql))).toHaveLength(1);
+    expect(notes()[0]).toContain('medical emergency');
+    expect(inserts(/ambulance_calls/)).toHaveLength(1);
+    expect(inserts(/ambulance_calls/)[0].args).toContain('24.40000, 54.40000');
+
+    m.executes.length = 0;
+    m.rows = [open('MEDICAL')];
+    await sos({ emergencyType: 'MEDICAL_EMERGENCY' });
+    expect(inserts(/ambulance_calls/)).toHaveLength(0);
+  });
+
+  it('the alert says so when there is no position, and a medical one is not a duplicate of a general one', async () => {
+    m.rows = [created];
+    await sos({ notes: 'help' });
+    await sos({ emergencyType: 'MEDICAL_EMERGENCY' });
+    const [general, medical] = m.raise.mock.calls.map(([a]) => a as { description: string; dedupeKey: string });
+    expect(general.description).toContain('Location: not available.');
+    expect(general.description).not.toContain('NaN');
+    expect(medical.dedupeKey).toMatch(/^SOS_PANIC:MEDICAL:/);
+    expect(general.dedupeKey).not.toContain('MEDICAL');
+  });
+
   it('still succeeds when the incident cannot be saved, or the position is unusable', async () => {
     m.rows = [created];
     expect((await sos({ lat: 'x', lng: null })).status).toBe(200);
