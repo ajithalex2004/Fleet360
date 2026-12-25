@@ -30,6 +30,14 @@ export function incidentSourceColumnsExist(tx: Tx): Promise<boolean> {
   return hasColumns(tx, INCIDENT_SOURCE_COLUMNS);
 }
 
+/** A phone number without spaces or punctuation; null when none was given. */
+export function parsePhone(v: unknown, field: string): { ok: true; value: string | null } | { ok: false; error: string } {
+  if (typeof v !== 'string' || !v.trim()) return { ok: true, value: null };
+  const m = v.trim().replace(/[\s()-]/g, '');
+  if (!/^\+?\d{7,15}$/.test(m)) return { ok: false, error: `${field} must be a phone number (7 to 15 digits, optional +)` };
+  return { ok: true, value: m };
+}
+
 /**
  * Reads { incidentSource, callerMobile } from a request body. Both optional;
  * an unknown source or a malformed number is rejected.
@@ -45,11 +53,7 @@ export function parseSourceAndCaller(body: Record<string, unknown>):
     }
     source = s as IncidentSource;
   }
-  let callerMobile: string | null = null;
-  if (typeof body.callerMobile === 'string' && body.callerMobile.trim()) {
-    const m = body.callerMobile.trim().replace(/[\s()-]/g, '');
-    if (!/^\+?\d{7,15}$/.test(m)) return { ok: false, error: 'callerMobile must be a phone number (7 to 15 digits, optional +)' };
-    callerMobile = m;
-  }
-  return { ok: true, source, callerMobile };
+  const mobile = parsePhone(body.callerMobile, 'callerMobile');
+  if (!mobile.ok) return mobile;
+  return { ok: true, source, callerMobile: mobile.value };
 }

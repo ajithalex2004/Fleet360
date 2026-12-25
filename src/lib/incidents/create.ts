@@ -10,7 +10,8 @@
 import {
   hasAmbulanceIncidentColumn, hasAmbulancePickupCoordinateColumns, hasIncidentCoordinateColumns, type IncidentCoordinates,
 } from '@/lib/incidents/coordinates';
-import { findIncidentZone, incidentZoneColumnsExist } from '@/lib/incidents/zone';
+import { incidentZoneColumnsExist, resolveIncidentZone } from '@/lib/incidents/zone';
+import { incidentContactColumnsExist, type IncidentContact } from '@/lib/incidents/contact';
 import { incidentSourceColumnsExist, type IncidentSource } from '@/lib/incidents/source';
 import { addIncidentNote } from '@/lib/incidents/dispatch-db';
 import { ACTIVE_STATUS_VALUES } from '@/lib/incidents/dispatch-lifecycle';
@@ -37,10 +38,16 @@ export interface NewIncident {
   description?: string | null; location?: string | null; point?: IncidentCoordinates | null;
   vehicleId?: string | null; driverId?: string | null; incidentDate?: Date;
   source?: IncidentSource | null; callerMobile?: string | null;
+  contact?: IncidentContact | null;
+  /** The operator's zone choice (resolveIncidentZone); worked out from the point when not given. */
+  zone?: string | null;
 }
 
+/** A value in the request that cannot be used. */
+export class IncidentInputError extends Error {}
+
 export async function insertIncident(tx: Tx, a: NewIncident): Promise<{
-  id: string; incidentNo: string; location: string | null; coordinatesSaved: boolean;
+  id: string; incidentNo: string; location: string | null; coordinatesSaved: boolean; contactSaved: boolean;
 }> {
   const point = a.point ?? null;
   // Stored only once migration 20261222090000_incident_coordinates has run;
@@ -60,17 +67,24 @@ export async function insertIncident(tx: Tx, a: NewIncident): Promise<{
   if (storePoint && point) {
     columns.push('latitude', 'longitude', 'location_accuracy_m', 'location_source');
     values.push(point.latitude, point.longitude, point.accuracyM, point.source);
-    // Inside / outside an Operational Zone, for the response KPI (IMS guide 6.6).
-    if (await incidentZoneColumnsExist(tx)) {
-      const zone = await findIncidentZone(tx, a.tenantId, { lat: point.latitude, lng: point.longitude });
-      columns.push('in_zone', 'zone_place_id');
-      values.push(zone.inZone, zone.placeId);
-    }
+  }
+  // Inside / outside an Operational Zone, for the response KPI (IMS guide 6.6).
+  if ((storePoint || a.zone) && await incidentZoneColumnsExist(tx)) {
+    const zone = await resolveIncidentZone(tx, a.tenantId, a.zone, storePoint ? point : null);
+    if (!zone) throw new IncidentInputError('The chosen zone was not found among the active Operational Zones');
+    columns.push('in_zone', 'zone_place_id');
+    values.push(zone.inZone, zone.placeId);
   }
   // Who reported it and the requester's mobile (migration 20261225090000_incident_source_caller).
   if ((a.source || a.callerMobile) && await incidentSourceColumnsExist(tx)) {
     columns.push('incident_source', 'caller_mobile');
     values.push(a.source ?? null, a.callerMobile ?? null);
+  }
+  const contact = a.contact && Object.values(a.contact).some(Boolean) ? a.contact : null;
+  const contactSaved = !contact || await incidentContactColumnsExist(tx);
+  if (contact && contactSaved) {
+    columns.push('contact_name', 'contact_number', 'remarks', 'requested_vehicle_type_id');
+    values.push(contact.contactName, contact.contactNumber, contact.remarks, contact.vehicleTypeId);
   }
 
   // incidents.tenant_id is a UUID column, and Postgres refuses a text
@@ -86,7 +100,7 @@ export async function insertIncident(tx: Tx, a: NewIncident): Promise<{
      RETURNING id::text AS id`,
     ...values,
   );
-  return { id: inserted[0]?.id, incidentNo, location, coordinatesSaved: storePoint };
+  return { id: inserted[0]?.id, incidentNo, location, coordinatesSaved: storePoint, contactSaved };
 }
 
 /** SOS incidents are recognised by how their description starts. */

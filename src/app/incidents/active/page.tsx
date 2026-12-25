@@ -4,13 +4,15 @@ import { AlertCircle, Siren, Search, CheckCircle2, AlertTriangle } from 'lucide-
 import Link from 'next/link';
 import { KpiCard, StatGrid } from '@/components/ui/page-theme';
 import { Pager } from '../pager';
-import IncidentLocationField, { formatPoint, mapsUrl, pointSourceLabel, type IncidentPoint } from '@/components/incidents/IncidentLocationField';
-import { DispatchPanel, StatusBadge, VehiclePicker, type DispatchView, type IncidentActions } from '../dispatch-ui';
-import { ACTIVE_INCIDENT_STATUSES, normalizeIncidentStatus } from '@/lib/incidents/dispatch-lifecycle';
+import { formatPoint, mapsUrl, pointSourceLabel, type IncidentPoint } from '@/components/incidents/IncidentLocationField';
+import { DispatchPanel, StatusBadge, VehiclePicker, statusStyle, type DispatchView, type IncidentActions } from '../dispatch-ui';
+import { IncidentFields, SEVERITIES, TYPE_ICON, newIncidentValues, toRequest } from '../incident-form';
+import { useResponseVehicles } from '../use-response-vehicles';
+import { ACTIVE_INCIDENT_STATUSES, INCIDENT_STATUSES, normalizeIncidentStatus, type IncidentStatus } from '@/lib/incidents/dispatch-lifecycle';
 import { useIncidentTypes } from '../use-incident-types';
 import { useIncidentPrefs } from '../prefs';
 import { AttachmentPicker, AttachmentsPanel, uploadAttachments } from '../attachments-ui';
-import { INCIDENT_SOURCES, sourceLabel } from '@/lib/incidents/source';
+import { sourceLabel } from '@/lib/incidents/source';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 /** Stored status: a dispatch-lifecycle status, or a legacy / Bus Ops value (normalizeIncidentStatus reads both). */
@@ -32,9 +34,14 @@ interface Incident {
   notes?: Note[];
   // Present once migration 20261222090000_incident_coordinates has run.
   latitude?: number | null; longitude?: number | null;
-  location_accuracy_m?: number | null; location_source?: 'GPS' | 'MAP' | 'GEOFENCE' | null;
+  location_accuracy_m?: number | null; location_source?: IncidentPoint['source'] | null;
   // Present once migration 20261225090000_incident_source_caller has run.
   incident_source?: string | null; caller_mobile?: string | null;
+  // Present once migration 20261230090000_incident_contact_details has run.
+  contact_name?: string | null; contact_number?: string | null; remarks?: string | null; requested_vehicle_type_id?: string | null;
+  in_zone?: boolean | null; zone_place_id?: string | null;
+  // Names for the two ids above (detail call only).
+  zone_name?: string | null; requested_vehicle_type?: string | null;
   // List rows carry the triage headline; the detail call carries the full assessment.
   triage_ai_severity?: IncSeverity | null;
   triage_severity_changed?: boolean | null;
@@ -65,43 +72,30 @@ const SEVERITY_CFG: Record<IncSeverity, { label: string; color: string; bg: stri
   LOW:      { label: 'Low',      icon: '🟢', color: 'text-[var(--text-muted)]',  bg: 'bg-slate-500/20',  border: 'border-slate-500/30'  },
 };
 
-const TYPE_ICON: Record<string, string> = {
-  ACCIDENT: '💥', BREAKDOWN: '🔧', DELAY: '⏱️', MEDICAL: '🚑', PASSENGER_COMPLAINT: '📢', OTHER: '⚠️',
-};
-const SEVERITIES: IncSeverity[] = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'];
-
 // ── Report Modal ──────────────────────────────────────────────────────────────
 function ReportModal({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState('');
-  const [form, setForm] = useState({
-    incidentType: 'ACCIDENT' as IncType, severity: 'MEDIUM' as IncSeverity,
-    description: '', location: '',
-    incidentDate: new Date().toISOString().slice(0, 10),
-    incidentSource: 'CONTROL_ROOM', callerMobile: '',
-  });
-  const [point, setPoint] = useState<IncidentPoint | null>(null);
-  const incidentTypes = useIncidentTypes();
-  // Optional: dispatch a free response vehicle as the incident is created (IMS guide 1.1).
+  const { effectiveTimeZone } = useIncidentPrefs();
+  const [values, setValues] = useState(newIncidentValues);
+  // Optional: dispatch free response vehicles as the incident is created (IMS guide 1.1).
+  const responseVehicles = useResponseVehicles();
   const [pickVehicle, setPickVehicle] = useState(false);
-  const [dispatchVehicleId, setDispatchVehicleId] = useState<string | null>(null);
+  const [dispatchIds, setDispatchIds] = useState<string[]>([]);
   const [files, setFiles] = useState<File[]>([]);
-  const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) =>
-    setForm(f => ({ ...f, [k]: e.target.value }));
+  const chosen = responseVehicles.vehicles.filter(v => dispatchIds.includes(v.id));
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
+    const request = toRequest(values, effectiveTimeZone);
+    if (!request.ok) { setErr(request.error); return; }
     setSaving(true); setErr('');
     try {
       const res = await fetch('/api/incidents', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ...form,
-          ...(point ? {
-            latitude: point.latitude, longitude: point.longitude,
-            locationAccuracyM: point.accuracyM, locationSource: point.source,
-          } : {}),
-          ...(dispatchVehicleId ? { dispatchVehicleId } : {}),
+          ...request.body,
+          ...(dispatchIds.length ? { dispatchVehicleIds: dispatchIds } : {}),
         }),
       });
       const d = await res.json().catch(() => ({}));
@@ -121,78 +115,28 @@ function ReportModal({ onClose, onCreated }: { onClose: () => void; onCreated: (
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" onClick={onClose}>
-      <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl w-full max-w-lg" onClick={e => e.stopPropagation()}>
+      <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl w-full max-w-2xl max-h-[calc(100vh-2rem)] flex flex-col" onClick={e => e.stopPropagation()}>
         <div className="px-6 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
           <h2 className="text-[var(--text-main)] font-semibold">🚨 Report Incident</h2>
           <button onClick={onClose} className="text-[var(--text-faint)] hover:text-[var(--text-main)] text-xl">✕</button>
         </div>
-        <form onSubmit={save} className="px-6 py-5 space-y-4">
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <label className="text-xs text-[var(--text-muted)]">Type</label>
-              <select value={form.incidentType} onChange={set('incidentType')}
-                className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-sm text-[var(--text-main)] focus:outline-none focus:border-red-500/40">
-                {incidentTypes.map(t => <option key={t.code} value={t.code}>{TYPE_ICON[t.code] ?? '⚠️'} {t.name}</option>)}
-              </select>
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs text-[var(--text-muted)]">Severity</label>
-              <select value={form.severity} onChange={set('severity')}
-                className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-sm text-[var(--text-main)] focus:outline-none">
-                {SEVERITIES.map(s => <option key={s} value={s}>{SEVERITY_CFG[s].icon} {s}</option>)}
-              </select>
-            </div>
-          </div>
+        <form onSubmit={save} className="px-6 py-5 space-y-4 overflow-y-auto">
+          <IncidentFields values={values} onChange={patch => setValues(v => ({ ...v, ...patch }))} vehicleTypes={responseVehicles.types} />
           <div className="space-y-1">
-            <label className="text-xs text-[var(--text-muted)]">Location</label>
-            <IncidentLocationField
-              text={form.location}
-              point={point}
-              onTextChange={v => setForm(f => ({ ...f, location: v }))}
-              onPointChange={setPoint}
-              allowGeofence
-              inputClassName="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-sm text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none focus:border-red-500/40" />
-          </div>
-          <div className="space-y-1">
-            <label className="text-xs text-[var(--text-muted)]">Description *</label>
-            <textarea value={form.description} onChange={set('description')} required rows={3}
-              placeholder="Describe the incident in detail…"
-              className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-sm text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none focus:border-red-500/40 resize-none" />
-          </div>
-          <div className="space-y-1">
-            <label className="text-xs text-[var(--text-muted)]">Incident Date</label>
-            <input type="date" value={form.incidentDate} onChange={set('incidentDate')}
-              className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-sm text-[var(--text-main)] focus:outline-none" />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <label className="text-xs text-[var(--text-muted)]">Incident source</label>
-              <select value={form.incidentSource} onChange={set('incidentSource')}
-                className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-sm text-[var(--text-main)] focus:outline-none">
-                {INCIDENT_SOURCES.map(s => <option key={s.code} value={s.code}>{s.label}</option>)}
-              </select>
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs text-[var(--text-muted)]">Caller mobile</label>
-              <input type="tel" inputMode="tel" value={form.callerMobile} onChange={set('callerMobile')} placeholder="+971 50 123 4567"
-                className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-sm text-[var(--text-main)] placeholder-[var(--text-faint)] focus:outline-none" />
-            </div>
-          </div>
-          <div className="space-y-1">
-            {dispatchVehicleId ? (
-              <div className="flex items-center gap-2 text-xs rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-3 py-1.5 text-indigo-200">
-                📡 A response vehicle will be dispatched when you submit.
-                <button type="button" onClick={() => setDispatchVehicleId(null)} className="ml-auto text-indigo-300 hover:text-white">Remove</button>
-              </div>
-            ) : (
-              <button type="button" onClick={() => setPickVehicle(v => !v)}
-                className="text-xs text-indigo-300 hover:text-indigo-200">
-                {pickVehicle ? 'Hide vehicles' : '📡 Dispatch a vehicle now (optional)'}
-              </button>
+            <button type="button" onClick={() => setPickVehicle(v => !v)} aria-expanded={pickVehicle}
+              className="text-xs text-indigo-300 hover:text-indigo-200">
+              {pickVehicle ? 'Hide vehicles' : '📡 Dispatch vehicles now (optional)'}
+            </button>
+            {pickVehicle && (
+              <VehiclePicker title="Tick the free response vehicles to dispatch" data={responseVehicles} point={values.point}
+                initialTypeId={values.vehicleTypeId} selected={dispatchIds}
+                onToggle={id => setDispatchIds(ids => (ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id]))} />
             )}
-            {pickVehicle && !dispatchVehicleId && (
-              <VehiclePicker title="Choose a free response vehicle" onPick={(id) => { setDispatchVehicleId(id); setPickVehicle(false); }}
-                onClose={() => setPickVehicle(false)} />
+            {chosen.length > 0 && (
+              <div className="flex items-center gap-2 text-xs rounded-lg border border-indigo-500/30 bg-indigo-500/10 px-3 py-1.5 text-indigo-200">
+                <span>📡 Will be dispatched when you submit: {chosen.map(v => v.vehicle_code || v.plate_number || 'Vehicle').join(', ')}</span>
+                <button type="button" onClick={() => setDispatchIds([])} className="ml-auto shrink-0 text-indigo-300 hover:text-white">Remove</button>
+              </div>
             )}
           </div>
           <AttachmentPicker files={files} onChange={setFiles} />
@@ -458,6 +402,10 @@ function IncidentDrawer({ incident, onClose, onUpdated }: { incident: Incident; 
               ['👤 Driver',    (inc as unknown as Record<string, unknown>).driver_name as string | null],
               ['📞 Source',    inc.incident_source ? sourceLabel(inc.incident_source) : null],
               ['📱 Caller',    inc.caller_mobile ?? null],
+              ['🙋 Contact',   [inc.contact_name, inc.contact_number].filter(Boolean).join(' · ') || null],
+              ['🗺️ Zone',      inc.zone_name ?? (inc.in_zone === false ? 'Outside all zones' : null)],
+              ['🚚 Needs',     inc.requested_vehicle_type ?? null],
+              ['📝 Remarks',   inc.remarks ?? null],
               ['🧑 Assigned',  inc.assigned_to],
             ].map(([label, val]) => val ? (
               <div key={label as string} className="flex gap-3 text-xs">
@@ -486,7 +434,7 @@ function IncidentDrawer({ incident, onClose, onUpdated }: { incident: Incident; 
               available={!!detail.dispatch_available}
               dispatches={detail.dispatches ?? []}
               actions={detail.actions ?? null}
-              details={{ severity: inc.severity, description: inc.description, location: inc.location }}
+              details={detail}
               onChanged={() => { void load(); onUpdated(); }}
             />
           )}
@@ -606,7 +554,7 @@ export default function ActiveIncidentsPage() {
   const [loading,   setLoading]   = useState(true);
   const [search,    setSearch]    = useState('');
   const [typeFilter, setTypeFilter] = useState<IncType | 'ALL'>('ALL');
-  const [statusFilter, setStatusFilter] = useState<'ACTIVE' | 'ALL' | 'COMPLETED' | 'CANCELLED'>('ACTIVE');
+  const [statusFilter, setStatusFilter] = useState<'ACTIVE' | 'ALL' | IncidentStatus>('ACTIVE');
   const [sevFilter, setSevFilter]   = useState<IncSeverity | 'ALL'>('ALL');
   const [showNew,   setShowNew]   = useState(false);
   const [selected,  setSelected]  = useState<Incident | null>(null);
@@ -615,6 +563,7 @@ export default function ActiveIncidentsPage() {
   const [total,     setTotal]     = useState(0);
   const [pageCount, setPageCount] = useState(1);
   const [statCounts, setStatCounts] = useState<StatCounts>(EMPTY_COUNTS);
+  const [byStatus,  setByStatus]  = useState<{ counts: Partial<Record<IncidentStatus, number>>; total: number }>({ counts: {}, total: 0 });
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestSeq  = useRef(0);
 
@@ -637,6 +586,7 @@ export default function ActiveIncidentsPage() {
       setTotal(d.total ?? 0);
       setPageCount(d.pageCount ?? 1);
       setStatCounts(d.counts ?? EMPTY_COUNTS);
+      setByStatus({ counts: d.statusCounts ?? {}, total: d.totalIncidents ?? 0 });
       if (typeof d.page === 'number' && d.page !== page) setPage(d.page);
     } catch { /* silent */ }
     finally { if (seq === requestSeq.current) setLoading(false); }
@@ -667,7 +617,7 @@ export default function ActiveIncidentsPage() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold text-[var(--text-main)]">Incident Management</h1>
-          <p className="text-[var(--text-muted)] text-xs mt-0.5">Full workflow: Report → Investigate → Outsource Recovery / Escalate → Resolve → Close</p>
+          <p className="text-[var(--text-muted)] text-xs mt-0.5">Workflow: New → Dispatched → Job received → Accepted → Moving → Reached location → Completed</p>
         </div>
         <div className="flex gap-2">
           <button onClick={load} className="text-xs text-[var(--text-muted)] border border-[var(--border-subtle)] px-3 py-2 rounded-xl hover:border-[var(--border-strong)] hover:text-[var(--text-main)] transition-colors">↺</button>
@@ -686,6 +636,23 @@ export default function ActiveIncidentsPage() {
         <KpiCard label="On scene" value={statCounts.onScene} icon={CheckCircle2} accent="emerald" />
         <KpiCard label="Critical" value={statCounts.critical} icon={AlertTriangle} accent="rose" />
       </StatGrid>
+
+      {/* Every status and its count (the guide's incident status panel); click one to list it */}
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Incidents by status">
+        {([...INCIDENT_STATUSES, 'ALL'] as const).map(s => {
+          const st = s === 'ALL' ? null : statusStyle(s);
+          const on = statusFilter === s;
+          return (
+            <button key={s} type="button" aria-pressed={on} onClick={() => { setStatusFilter(on ? 'ACTIVE' : s); setPage(1); }}
+              className={`inline-flex items-center gap-2 text-xs px-3 py-1.5 rounded-xl border transition-colors ${
+                st ? `${st.bg} ${st.color}` : 'bg-[var(--bg-surface)]/60 text-[var(--text-main)]'} ${
+                on ? 'border-current outline outline-2 outline-offset-2 outline-red-500' : st ? st.border : 'border-[var(--border-subtle)]'}`}>
+              {st ? `${st.icon} ${st.label}` : 'Total incidents'}
+              <span className="font-bold tabular-nums">{s === 'ALL' ? byStatus.total : byStatus.counts[s] ?? 0}</span>
+            </button>
+          );
+        })}
+      </div>
 
       {/* Critical / Escalated alert banner */}
       {(statCounts.critical > 0 || statCounts.awaiting > 0) && (
@@ -781,7 +748,7 @@ export default function ActiveIncidentsPage() {
                       </td>
                       <td className="px-3 py-3 text-[var(--text-muted)] text-xs max-w-[160px] truncate">{inc.location ?? '—'}</td>
                       <td className="px-3 py-3 text-[var(--text-muted)] text-xs">
-                        {fmt(inc.incident_date, { day: '2-digit', month: 'short' })}
+                        {fmt(inc.incident_date, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
                       </td>
                       <td className="px-3 py-3 text-xs" onClick={e => e.stopPropagation()}>
                         <button onClick={() => setSelected(inc)}
