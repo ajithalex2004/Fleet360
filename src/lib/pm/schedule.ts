@@ -2,15 +2,18 @@
  * The tenant-wide PM schedule: for every active plan and every vehicle it
  * applies to, when the next service is due.
  *
- * The baseline for each plan/vehicle pair is, in order:
- *   1. its pm_schedule_items row, when one exists;
- *   2. the vehicle's latest completed maintenance request for that plan
- *      (requests made from the schedule carry the plan name as their job);
- *   3. nothing: the pair is listed as "no service on record" rather than
- *      being given an invented date or odometer.
+ * The baseline for each plan/vehicle pair is the later of:
+ *   - the service saved on its pm_schedule_items row;
+ *   - the vehicle's latest completed maintenance request for that plan
+ *     (requests made from the schedule carry the plan name as their job),
+ * so completing a service starts the next interval. With neither, the pair
+ * is listed as "no service on record" rather than being given an invented
+ * date or odometer.
  * Pure: the API route loads the rows.
  */
 import { calculateDue } from '@/lib/pm/due-calculator';
+import { statusKey } from '@/lib/maintenance/approval-rules';
+import { isFinished } from '@/lib/maintenance/quality-gate';
 import { PMItemStatus, PMTriggerType, type MaintenancePlan, type PMTrigger } from '@/types/maintenance';
 
 export const NO_HISTORY = 'NO_HISTORY' as const;
@@ -52,6 +55,8 @@ export interface ScheduleItemRow {
   nextDueDateCalc: Date | null;
   nextDueOdometerKm: number | null;
   status: string;
+  /** The last request generated from this row. */
+  generatedRequestId?: string | null;
 }
 
 export interface ScheduleEntry {
@@ -68,14 +73,20 @@ export interface ScheduleEntry {
   urgencyScore: number;
   lastServiceDate?: string;
   lastOdometerKm?: number;
+  /** The vehicle's reading now. */
+  odometerKm?: number;
   /** An open request already raised for this plan and vehicle. */
   openRequestId?: string;
 }
 
-/** Statuses after which a request no longer counts as open. */
-const FINISHED = new Set(['MAINTENANCE COMPLETED', 'COMPLETED', 'CLOSED', 'READY FOR SERVICE', 'PENDING INVOICE',
-  'INVOICE SUBMITTED', 'REJECTED', 'REJECTED BY MAINTENANCE', 'CANCELLED']);
-const isOpen = (r: ScheduleRequest) => !r.completionDate && !FINISHED.has((r.status ?? '').replace(/_/g, ' ').toUpperCase());
+const DROPPED = new Set(['Rejected', 'Rejected By Maintenance', 'Cancelled'].map(statusKey));
+const isDropped = (r: ScheduleRequest) => DROPPED.has(statusKey(r.status));
+/** When the service was done: requests finished before completion dates were kept fall back to their request date. */
+const doneAt = (r: ScheduleRequest): Date | null =>
+  isDropped(r) ? null : r.completionDate ?? (isFinished(r.status) ? r.requestDate ?? r.createdAt : null);
+// A repair that has passed inspection but is not completed is still open:
+// otherwise the service would show as due again until it is.
+const isOpen = (r: ScheduleRequest) => !r.completionDate && !isDropped(r) && !isFinished(r.status);
 
 /** Whether a plan covers a vehicle (all vehicles, listed ids, or listed types). */
 export function planApplies(applicability: unknown, v: ScheduleVehicle): boolean {
@@ -104,7 +115,7 @@ export function buildPmSchedule(args: {
 
   for (const plan of args.plans) {
     const job = planJob(plan.name).toLowerCase();
-    const forPlan = args.requests.filter((r) => r.maintenanceJobs.some((j) => j.trim().toLowerCase() === job));
+    const forPlan = new Set(args.requests.filter((r) => r.maintenanceJobs.some((j) => j.trim().toLowerCase() === job)).map((r) => r.id));
     const typedPlan: MaintenancePlan = {
       id: plan.id,
       tenantId: '',
@@ -123,15 +134,16 @@ export function buildPmSchedule(args: {
 
     for (const v of args.vehicles) {
       if (!planApplies(plan.applicability, v)) continue;
-      const mine = forPlan.filter((r) => r.vehicleId === v.id);
+      const row = itemByPair.get(`${plan.id}:${v.id}`);
+      const mine = args.requests.filter((r) => r.vehicleId === v.id && (forPlan.has(r.id) || r.id === row?.generatedRequestId));
       const open = mine.find(isOpen);
       const lastDone = mine
-        .filter((r) => r.completionDate)
-        .sort((a, b) => b.completionDate!.getTime() - a.completionDate!.getTime())[0];
-      const row = itemByPair.get(`${plan.id}:${v.id}`);
+        .flatMap((r) => { const at = doneAt(r); return at ? [{ at, odometer: r.odometer }] : []; })
+        .sort((a, b) => b.at.getTime() - a.at.getTime())[0];
 
-      const lastServiceDate = row?.lastServiceDate ?? lastDone?.completionDate ?? null;
-      const lastOdometerKm = row?.lastOdometerKm ?? lastDone?.odometer ?? null;
+      const newer = !!lastDone && (!row?.lastServiceDate || lastDone.at > row.lastServiceDate);
+      const lastServiceDate = newer ? lastDone.at : row?.lastServiceDate ?? null;
+      const lastOdometerKm = (newer ? lastDone.odometer : null) ?? row?.lastOdometerKm ?? lastDone?.odometer ?? null;
       const base = {
         id: `${plan.id}:${v.id}`,
         planId: plan.id,
@@ -139,6 +151,7 @@ export function buildPmSchedule(args: {
         vehicleId: v.id,
         vehiclePlate: v.licensePlate || v.id,
         vehicleModel: [v.make, v.model].filter(Boolean).join(' '),
+        ...(v.odometerKm != null ? { odometerKm: v.odometerKm } : {}),
         ...(open ? { openRequestId: open.id } : {}),
       };
 
@@ -178,7 +191,7 @@ export function buildPmSchedule(args: {
 }
 
 /** The maintenance-request body for servicing a vehicle under a plan. */
-export function pmRequestBody(entry: Pick<ScheduleEntry, 'vehicleId' | 'planName' | 'status' | 'daysUntilDue' | 'kmUntilDue'>) {
+export function pmRequestBody(entry: Pick<ScheduleEntry, 'vehicleId' | 'planName' | 'status' | 'daysUntilDue' | 'kmUntilDue' | 'odometerKm'>) {
   const reason =
     entry.status === PMItemStatus.OVERDUE ? 'overdue'
     : entry.status === PMItemStatus.DUE ? 'due soon'
@@ -191,5 +204,7 @@ export function pmRequestBody(entry: Pick<ScheduleEntry, 'vehicleId' | 'planName
     priority: entry.status === PMItemStatus.OVERDUE ? 'HIGH' : 'MEDIUM',
     status: 'Requested',
     maintenanceJobs: [planJob(entry.planName)],
+    // The reading the next odometer interval is counted from.
+    ...(entry.odometerKm != null ? { odometer: entry.odometerKm } : {}),
   };
 }

@@ -48,6 +48,14 @@ async function move(id: string, to: string) {
   const res = await patch(call('PATCH', { status: to }), at(id));
   expect(res.status).toBe(200);
 }
+const qc = (id: string, overallResult: string) => inspect(call('POST', {
+  overallResult, inspectorName: 'QA', checklist: [{ id: 'c1', item: 'Brakes', result: overallResult }],
+}), at(id));
+/** Passes the inspection, then completes the repair. */
+async function finish(id: string) {
+  expect((await qc(id, 'PASS')).status).toBe(201);
+  await move(id, 'Maintenance Completed');
+}
 
 describe.skipIf(!hasDb)('vehicle status through a repair (Postgres)', () => {
   beforeAll(() => withPlatformAdmin(prisma, async (tx) => {
@@ -72,7 +80,7 @@ describe.skipIf(!hasDb)('vehicle status through a repair (Postgres)', () => {
     expect(await status(v)).toBe('MAINTENANCE');
     await move(r, 'Quality Inspection');
     expect(await status(v)).toBe('MAINTENANCE');
-    await move(r, 'Maintenance Completed');
+    await finish(r);
     expect(await read(v)).toEqual({ status: 'AVAILABLE', isActive: true });
   });
 
@@ -80,14 +88,16 @@ describe.skipIf(!hasDb)('vehicle status through a repair (Postgres)', () => {
     const v = await vehicle('IN_USE');
     const r = await request(v);
     await move(r, 'Under Maintenance');
-    const qc = (overallResult: string) => inspect(call('POST', {
-      overallResult, inspectorName: 'QA',
-      checklist: [{ id: 'c1', item: 'Brakes', result: overallResult }],
-    }), at(r));
-    expect((await qc('FAIL')).status).toBe(201);
+    expect((await qc(r, 'FAIL')).status).toBe(201);
     expect(await status(v)).toBe('MAINTENANCE');
-    expect((await qc('PASS')).status).toBe(201);
+    expect((await qc(r, 'PASS')).status).toBe(201);
     expect(await status(v)).toBe('AVAILABLE');
+    // Sent back after the pass: it needs a new inspection.
+    await move(r, 'Under Maintenance');
+    for (const to of ['Ready For Service', 'MAINTENANCE_COMPLETED', 'Invoice Submitted', 'Closed']) {
+      expect((await patch(call('PATCH', { status: to }), at(r))).status).toBe(409);
+    }
+    expect(await status(v)).toBe('MAINTENANCE');
   });
 
   it('stays held until the last of two repairs is finished', async () => {
@@ -95,13 +105,13 @@ describe.skipIf(!hasDb)('vehicle status through a repair (Postgres)', () => {
     const [a, b] = [await request(v), await request(v)];
     await move(a, 'Under Maintenance');
     await move(b, 'Under Maintenance');
-    await move(a, 'Maintenance Completed');
+    await finish(a);
     expect(await status(v)).toBe('MAINTENANCE');
     // The first job's invoice must not release it either.
     const consumer = new FleetMaintenanceConsumer() as unknown as { handle(e: unknown): Promise<void> };
     await runAsTenant(tenant, () => consumer.handle({ data: { vehicleId: v, requestId: a } }));
     expect(await status(v)).toBe('MAINTENANCE');
-    await move(b, 'Maintenance Completed');
+    await finish(b);
     expect(await status(v)).toBe('AVAILABLE');
   });
 
@@ -110,7 +120,7 @@ describe.skipIf(!hasDb)('vehicle status through a repair (Postgres)', () => {
     const [a, b] = [await request(v), await request(v)];
     await move(a, 'Under Maintenance');
     await move(b, 'Under Maintenance');
-    await Promise.all([move(a, 'Maintenance Completed'), move(b, 'Maintenance Completed')]);
+    await Promise.all([finish(a), finish(b)]);
     expect(await status(v)).toBe('AVAILABLE');
   });
 
@@ -126,7 +136,7 @@ describe.skipIf(!hasDb)('vehicle status through a repair (Postgres)', () => {
     const r = await request(v);
     await move(r, 'Under Maintenance');
     expect(await status(v)).toBe(s);
-    await move(r, 'Maintenance Completed');
+    await finish(r);
     expect(await status(v)).toBe(s);
   });
 
@@ -136,7 +146,7 @@ describe.skipIf(!hasDb)('vehicle status through a repair (Postgres)', () => {
     await move(r, 'Under Maintenance');
     await withPlatformAdmin(prisma, (tx) => tx.$executeRawUnsafe(
       `INSERT INTO service_tickets (tenant_id, vehicle_id, title, status, priority, ticket_type, requestor_id) VALUES ($1, $2, 'Brake defect', 'Pending', 'Critical', 'MAINTENANCE', 'it-user')`, tenant, v));
-    await move(r, 'Maintenance Completed');
+    await finish(r);
     expect(await read(v)).toEqual({ status: 'GROUNDED', isActive: false });
   });
 

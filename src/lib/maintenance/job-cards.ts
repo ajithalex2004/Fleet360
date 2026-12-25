@@ -94,6 +94,10 @@ export function parseInspection(body: unknown): Result<InspectionInput> {
       ...(notes ? { notes } : {}), ...(photoUrl ? { photoUrl } : {}),
     });
   }
+  // A pass clears the vehicle for the road, so something must have been checked.
+  if (overall === 'PASS' && !checklist.some((c) => c.result !== 'NA')) {
+    return { ok: false, error: 'A passed inspection needs at least one checked item' };
+  }
   return {
     ok: true,
     data: {

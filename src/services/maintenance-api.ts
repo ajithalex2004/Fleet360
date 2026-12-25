@@ -21,6 +21,10 @@ import type {
   WorkOrder,
 } from '@/types/maintenance';
 
+/** What the server said went wrong, for showing to the user; `fallback` when it did not say. */
+export const apiErrorMessage = (e: unknown, fallback: string): string =>
+  (e instanceof Error && (e as Error & { userMessage?: string }).userMessage) || fallback;
+
 async function requestJson<T>(endpoint: string, init?: RequestInit): Promise<T> {
   const clean = endpoint.replace(/^\/+/, '');
   const res = await fetch(`/api/${clean}`, {
@@ -30,14 +34,18 @@ async function requestJson<T>(endpoint: string, init?: RequestInit): Promise<T> 
 
   if (!res.ok) {
     let details = `Status: ${res.status}`;
+    let userMessage: string | undefined;
     try {
       const text = await res.text();
       if (text) details += `, Details: ${text}`;
+      // 4xx messages are written for the user; a 500's is not.
+      const said = res.status < 500 ? (JSON.parse(text) as { error?: unknown }).error : undefined;
+      if (typeof said === 'string') userMessage = said;
     } catch {
       // Ignore secondary body-read errors
     }
     const method = init?.method ?? 'GET';
-    throw new Error(`Failed to ${method} ${clean} (${details})`);
+    throw Object.assign(new Error(`Failed to ${method} ${clean} (${details})`), { userMessage });
   }
 
   return (await res.json()) as T;

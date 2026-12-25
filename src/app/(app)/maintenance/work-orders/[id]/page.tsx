@@ -36,6 +36,7 @@ import { useToast } from '@/contexts/ToastContext';
 import { ACTIVE_TOGGLE } from '@/lib/ui/toggle';
 import { displayCode } from '@/lib/ui/display-id';
 import { toJobCard } from '@/lib/maintenance/job-cards';
+import { INSPECTION_REQUIRED, skipsInspection } from '@/lib/maintenance/quality-gate';
 import { nextStatuses, SAVED_AS, toWorkOrderStatus } from '@/lib/maintenance/work-order-status';
 import { DEFAULT_CHECKLIST, type WorkProgress } from '@/lib/maintenance/work-progress';
 
@@ -107,7 +108,6 @@ export default function WorkOrderPage() {
     // TRIPEXL: Completion Form
     const [completionForm, setCompletionForm] = useState({
         completionNotes: '',
-        qualityCheckPassed: true,
         customerNotified: false,
         customerEmail: ''
     });
@@ -147,20 +147,22 @@ export default function WorkOrderPage() {
     const [jobCardForm, setJobCardForm] = useState(DEFAULT_JOB_CARD_FORM);
 
     // Phase C: Quality Inspection
-    const DEFAULT_QC_CHECKLIST: QCChecklistItem[] = [
-        { id: 'qc-1', item: 'Brake system',       result: 'PASS' },
-        { id: 'qc-2', item: 'Tyre condition',      result: 'PASS' },
-        { id: 'qc-3', item: 'Fluid levels',        result: 'PASS' },
-        { id: 'qc-4', item: 'Lights & signals',    result: 'PASS' },
-        { id: 'qc-5', item: 'Engine operation',    result: 'PASS' },
-        { id: 'qc-6', item: 'Body & exterior',     result: 'PASS' },
+    // Results start empty: the inspector answers each one.
+    type QCFormItem = Omit<QCChecklistItem, 'result'> & { result: QCItemResult | null };
+    const DEFAULT_QC_CHECKLIST: QCFormItem[] = [
+        { id: 'qc-1', item: 'Brake system',       result: null },
+        { id: 'qc-2', item: 'Tyre condition',      result: null },
+        { id: 'qc-3', item: 'Fluid levels',        result: null },
+        { id: 'qc-4', item: 'Lights & signals',    result: null },
+        { id: 'qc-5', item: 'Engine operation',    result: null },
+        { id: 'qc-6', item: 'Body & exterior',     result: null },
     ];
     const [showQCModal, setShowQCModal] = useState(false);
     const [qcResult, setQCResult] = useState<QualityInspectionRecord | null>(null);
     const [qcForm, setQCForm] = useState<{
         inspectorName: string;
         notes: string;
-        checklist: QCChecklistItem[];
+        checklist: QCFormItem[];
     }>({
         inspectorName: '',
         notes: '',
@@ -460,6 +462,11 @@ export default function WorkOrderPage() {
             addToast('You do not have permission to complete work orders', 'error');
             return;
         }
+        // The email can be sent again after completion; completing needs the inspection.
+        if (workOrder.status !== WorkOrderStatus.COMPLETED && skipsInspection(request?.status, MaintenanceStatus.MAINTENANCE_COMPLETED)) {
+            addToast(INSPECTION_REQUIRED, 'error');
+            return;
+        }
         if (!workOrder.checklistItems.every(item => item.completed)) {
             addToast('Please complete all checklist items before closing the work order', 'error');
             return;
@@ -488,11 +495,10 @@ export default function WorkOrderPage() {
 
         // Already completed when only the email is being sent again.
         if (workOrder.status !== WorkOrderStatus.COMPLETED) {
-            const historyNote = [completionForm.qualityCheckPassed ? '' : 'Quality check not passed.', notes].filter(Boolean).join(' ');
             const ok = await save(() => saveRequest({
                 status: SAVED_AS[WorkOrderStatus.COMPLETED],
                 completionDate: new Date().toISOString(),
-                ...(historyNote ? { historyNote } : {})
+                ...(notes ? { historyNote: notes } : {})
             }));
             if (!ok) return;
             addToast('Work order completed successfully! Request status updated to Maintenance Completed.', 'success');
@@ -743,6 +749,14 @@ export default function WorkOrderPage() {
 
     // Phase C: QC handler
     const handleSubmitQC = async () => {
+        if (!qcForm.inspectorName.trim()) {
+            addToast("Please enter the inspector's name", 'error');
+            return;
+        }
+        if (qcForm.checklist.some(i => !i.result)) {
+            addToast('Please mark every checklist item PASS, FAIL or NA', 'error');
+            return;
+        }
         const overallResult = qcForm.checklist.some(i => i.result === 'FAIL') ? 'FAIL' : 'PASS';
         const ok = await save(async () => {
             const record = await send(`/api/maintenance/${encodeURIComponent(requestId)}/quality-inspection`, 'POST', {
@@ -1039,7 +1053,7 @@ export default function WorkOrderPage() {
                         </div>
                         <div>
                             <label className="block text-xs text-[var(--text-faint)]">Current Mileage</label>
-                            <p className="text-sm font-medium text-[var(--text-main)]">{vehicle?.currentMileage.toLocaleString()} km</p>
+                            <p className="text-sm font-medium text-[var(--text-main)]">{vehicle?.currentMileage != null ? `${Number(vehicle.currentMileage).toLocaleString()} km` : 'Not recorded'}</p>
                         </div>
                         <div>
                             <label className="block text-xs text-[var(--text-faint)]">Estimation Approved By</label>
@@ -1805,6 +1819,9 @@ export default function WorkOrderPage() {
                                 <h4 className="text-sm font-bold text-amber-300 mb-2">Summary</h4>
                                 <ul className="text-xs text-yellow-700 space-y-1">
                                     <li>• All checklist items completed</li>
+                                    {qcResult?.overallResult === 'PASS' && (
+                                        <li>• Quality inspection passed{qcResult.inspectorName ? ` (${qcResult.inspectorName})` : ''}</li>
+                                    )}
                                     <li>• Actual costs recorded: {formatCurrency(workOrder.actualCosts?.total || 0)}</li>
                                     <li>• Total Labor Hours: {workOrder.totalLaborHours}h</li>
                                 </ul>
@@ -1822,15 +1839,6 @@ export default function WorkOrderPage() {
                             </div>
 
                             <div className="space-y-2">
-                                <label className="flex items-center gap-2">
-                                    <input
-                                        type="checkbox"
-                                        checked={completionForm.qualityCheckPassed}
-                                        onChange={(e) => setCompletionForm({ ...completionForm, qualityCheckPassed: e.target.checked })}
-                                        className="h-4 w-4 rounded border-[var(--border-subtle)] text-blue-600 focus:ring-blue-500"
-                                    />
-                                    <span className="text-sm text-[var(--text-muted)]">Quality check passed</span>
-                                </label>
                                 <label className="flex items-center gap-2">
                                     <input
                                         type="checkbox"

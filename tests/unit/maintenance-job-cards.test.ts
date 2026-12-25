@@ -187,9 +187,10 @@ describe('quality inspection', () => {
   });
 
   it('refuses one before the repair is approved, on another tenant, or with a bad checklist', async () => {
-    expect((await inspect({ overallResult: 'PASS', checklist: [] }, 'mr-2')).status).toBe(409);
-    expect((await inspect({ overallResult: 'PASS', checklist: [] }, 'mr-b')).status).toBe(404);
+    expect((await inspect({ overallResult: 'PASS', checklist: [item('PASS')] }, 'mr-2')).status).toBe(409);
+    expect((await inspect({ overallResult: 'PASS', checklist: [item('PASS')] }, 'mr-b')).status).toBe(404);
     expect((await inspect({ overallResult: 'PASS', checklist: [item('OK')] })).status).toBe(400);
+    for (const checklist of [[], [item('NA')]]) expect((await inspect({ overallResult: 'PASS', checklist })).status).toBe(400); // nothing was checked
     expect(db.inspections).toHaveLength(0);
     expect(db.requests.map((r) => r.status)).toEqual(['Under Maintenance', 'Submitted', 'Under Maintenance']);
   });
