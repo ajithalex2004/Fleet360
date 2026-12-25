@@ -7,7 +7,9 @@ import { prisma } from '@/lib/prisma';
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 import { parseIncidentCoordinates } from '@/lib/incidents/coordinates';
 import { parseSourceAndCaller } from '@/lib/incidents/source';
-import { MEDICAL_INCIDENT, createAmbulanceCallForIncident, insertIncident } from '@/lib/incidents/create';
+import { contactNote, parseContact, vehicleTypeName } from '@/lib/incidents/contact';
+import { parseIncidentDate } from '@/lib/incidents/incident-date';
+import { IncidentInputError, MEDICAL_INCIDENT, createAmbulanceCallForIncident, insertIncident } from '@/lib/incidents/create';
 import { afterIncidentReported, afterVehicleDispatched } from '@/lib/incidents/follow-up';
 import { bestEffortInTx } from '@/lib/db/best-effort';
 import { tenantHasModule } from '@/lib/module-policies';
@@ -17,6 +19,10 @@ import {
 import {
   ACTIVE_STATUS_VALUES, COMPLETED_STATUS_VALUES, INCIDENT_STATUSES, type IncidentStatus, storedStatusesFor,
 } from '@/lib/incidents/dispatch-lifecycle';
+
+/** The most vehicles one report may send. */
+const MAX_DISPATCH_AT_CREATION = 10;
+
 const zero = () => Promise.resolve([{ count: BigInt(0) }]);
 
 // ── POST — create a new incident ─────────────────────────────────────────────
@@ -31,7 +37,7 @@ export async function POST(req: NextRequest) {
 
   // DispatchError (dispatching at creation) is thrown out of the transaction
   // so the incident is not kept without the dispatch the operator asked for.
-  let created: { id: string; dispatchId: string | null } | null = null;
+  let created: { id: string; dispatchIds: string[] } | null = null;
   try {
     const res = await withTenantRls(prisma, tenantId, async (tx) => {
         const bodyRaw = await req.json();
@@ -40,9 +46,14 @@ export async function POST(req: NextRequest) {
           incidentType, severity = 'MEDIUM', description, location,
           vehicleId, driverId, incidentDate,
         } = body;
-        // Optional: a free response vehicle to dispatch straight away (IMS guide 1.1).
-        const dispatchVehicleId = typeof body.dispatchVehicleId === 'string' && body.dispatchVehicleId.trim()
-          ? body.dispatchVehicleId.trim() : null;
+        // Optional: free response vehicles to dispatch straight away (IMS guide 1.1).
+        const dispatchVehicleIds: string[] = [...new Set<string>(
+          [...(Array.isArray(body.dispatchVehicleIds) ? body.dispatchVehicleIds : []), body.dispatchVehicleId]
+            .filter((v: unknown): v is string => typeof v === 'string' && v.trim() !== '').map((v: string) => v.trim()),
+        )];
+        if (dispatchVehicleIds.length > MAX_DISPATCH_AT_CREATION) {
+          return NextResponse.json({ error: `At most ${MAX_DISPATCH_AT_CREATION} vehicles can be dispatched at once` }, { status: 400 });
+        }
 
         if (!incidentType) {
           return NextResponse.json({ error: 'incidentType is required' }, { status: 400 });
@@ -58,27 +69,43 @@ export async function POST(req: NextRequest) {
         if (!reporter.ok) {
           return NextResponse.json({ error: reporter.error }, { status: 400 });
         }
+        const contact = parseContact(body);
+        if (!contact.ok) return NextResponse.json({ error: contact.error }, { status: 400 });
+        const when = parseIncidentDate(incidentDate);
+        if (!when.ok) return NextResponse.json({ error: when.error }, { status: 400 });
+        const typeId = contact.value.vehicleTypeId;
+        const typeName = typeId ? await vehicleTypeName(tx, typeId) : null;
+        if (typeId && !typeName) return NextResponse.json({ error: 'Vehicle type not found' }, { status: 400 });
+
         const inc = await insertIncident(tx, {
           tenantId, incidentType, severity, description, point, vehicleId, driverId,
           location: typeof location === 'string' ? location : null,
-          incidentDate: incidentDate ? new Date(incidentDate) : undefined,
+          incidentDate: when.value,
           source: reporter.source, callerMobile: reporter.callerMobile,
+          contact: contact.value, zone: typeof body.zone === 'string' ? body.zone : null,
         });
         const { id, incidentNo } = inc;
+        const by = req.headers.get('x-user-name') || req.headers.get('x-user-id') || 'Dispatcher';
+        const kept = inc.contactSaved ? null : contactNote(contact.value, typeName);
+        if (id && kept) await addIncidentNote(tx, { tenantId, incidentId: id, author: by, content: kept });
 
         let status: string = 'NEW';
-        let dispatchId: string | null = null;
-        if (dispatchVehicleId && id) {
+        const dispatchIds: string[] = [];
+        if (dispatchVehicleIds.length > 0 && id) {
           if (!(await dispatchAvailable(tx))) {
             throw new DispatchError('Incident dispatch needs migration 20261223090000_incident_dispatches to be applied', 503);
           }
-          const by = req.headers.get('x-user-name') || req.headers.get('x-user-id') || 'Dispatcher';
-          dispatchId = await createDispatch(tx, { tenantId, incidentId: id, vehicleId: dispatchVehicleId, by });
+          for (const vehicleId of dispatchVehicleIds) {
+            dispatchIds.push(await createDispatch(tx, {
+              tenantId, incidentId: id, vehicleId, by, additional: dispatchIds.length > 0,
+            }));
+          }
           status = await syncIncidentStatus(tx, tenantId, id);
-          const [d] = await listDispatches(tx, tenantId, id);
+          const sent = await listDispatches(tx, tenantId, id);
           await addIncidentNote(tx, {
             tenantId, incidentId: id, author: by,
-            content: `Vehicle dispatched: ${d ? vehicleLabel(d) : dispatchVehicleId}${d?.driver_name ? ` (driver ${d.driver_name})` : ''}`,
+            content: `${sent.length > 1 ? 'Vehicles' : 'Vehicle'} dispatched: ${
+              sent.map((d) => `${vehicleLabel(d)}${d.driver_name ? ` (driver ${d.driver_name})` : ''}`).join(', ') || dispatchVehicleIds.join(', ')}`,
           });
         }
 
@@ -92,19 +119,20 @@ export async function POST(req: NextRequest) {
           })) ?? null;
         }
 
-        if (id) created = { id, dispatchId };
+        if (id) created = { id, dispatchIds };
         return NextResponse.json({
           success: true, id, incidentNo, status, coordinatesSaved: inc.coordinatesSaved, ambulanceCallNo,
         }, { status: 201 });
     });
     // Saved: tell staff, start the triage and alert the driver.
-    const saved = created as { id: string; dispatchId: string | null } | null;
+    const saved = created as { id: string; dispatchIds: string[] } | null;
     if (saved) {
       afterIncidentReported(tenantId, saved.id);
-      if (saved.dispatchId) afterVehicleDispatched(tenantId, saved.dispatchId);
+      for (const dispatchId of saved.dispatchIds) afterVehicleDispatched(tenantId, dispatchId);
     }
     return res;
   } catch (err) {
+    if (err instanceof IncidentInputError) return NextResponse.json({ error: err.message }, { status: 400 });
     if (err instanceof DispatchError) return NextResponse.json({ error: err.message }, { status: err.status });
     console.error('[incidents POST]', err);
     return NextResponse.json({ error: 'Failed to create incident' }, { status: 500 });
@@ -173,7 +201,7 @@ async function listIncidents(req: NextRequest, tenantId: string) {
   const whereSql = where.join(' AND ');
 
   return withTenantRls(prisma, tenantId, async (tx) => {
-    const [totalRows, countRows, typeRows] = await Promise.all([
+    const [totalRows, countRows, statusRows, typeRows] = await Promise.all([
       tx.$queryRawUnsafe<Array<{ count: bigint }>>(
         `SELECT COUNT(*) AS count FROM operations.incidents i WHERE ${whereSql}`,
         ...values,
@@ -186,6 +214,10 @@ async function listIncidents(req: NextRequest, tenantId: string) {
                 COUNT(*) FILTER (WHERE severity = 'CRITICAL' AND status = ANY($2::text[])) AS critical
            FROM operations.incidents WHERE tenant_id::text = $1`,
         tenantId, ACTIVE_STATUSES, storedStatusesFor('NEW'), EN_ROUTE, ON_SCENE,
+      ),
+      tx.$queryRawUnsafe<Array<{ status: string | null; n: bigint }>>(
+        `SELECT status, COUNT(*) AS n FROM operations.incidents WHERE tenant_id::text = $1 GROUP BY status`,
+        tenantId,
       ),
       tx.$queryRawUnsafe<Array<{ incident_type: string }>>(
         `SELECT DISTINCT incident_type FROM operations.incidents
@@ -214,6 +246,10 @@ async function listIncidents(req: NextRequest, tenantId: string) {
     );
 
     const c = countRows[0];
+    // Per status, with the same legacy values a filter on that status matches.
+    const statusCounts = Object.fromEntries(INCIDENT_STATUSES.map((s) => [
+      s, statusRows.filter((r) => storedStatusesFor(s).includes(r.status ?? '')).reduce((n, r) => n + Number(r.n ?? 0), 0),
+    ]));
     return NextResponse.json({
       incidents: rows.map(i => ({
         ...i,
@@ -231,6 +267,8 @@ async function listIncidents(req: NextRequest, tenantId: string) {
         onScene:  Number(c?.on_scene ?? 0),
         critical: Number(c?.critical ?? 0),
       },
+      statusCounts,
+      totalIncidents: statusRows.reduce((n, r) => n + Number(r.n ?? 0), 0),
       types: typeRows.map(r => r.incident_type),
     });
   });

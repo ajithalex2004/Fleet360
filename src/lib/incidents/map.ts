@@ -11,6 +11,7 @@
 import { hasColumns, hasIncidentCoordinateColumns } from '@/lib/incidents/coordinates';
 import { ACTIVE_STATUS_VALUES, RESPONSE_VEHICLE_USAGE, normalizeIncidentStatus } from '@/lib/incidents/dispatch-lifecycle';
 import { isVehicleFree, listResponseVehicles } from '@/lib/incidents/dispatch-db';
+import { haversineMeters } from '@/lib/planning/zone';
 
 type Tx = {
   $queryRawUnsafe: <T = unknown>(sql: string, ...values: unknown[]) => Promise<T>;
@@ -143,9 +144,11 @@ export function pickPosition(row: PositionRow | undefined, now: number): Pick<Ma
   return { position: null, speedKmh: null, headingDeg: null, lastSeenAt: null, online: false };
 }
 
-export async function listMapVehicles(tx: Tx, tenantId: string, now = Date.now()): Promise<MapVehicle[]> {
-  const vehicles = await listResponseVehicles(tx, tenantId);
-  if (vehicles.length === 0) return [];
+export type VehiclePosition = ReturnType<typeof pickPosition>;
+
+/** The last known position of each vehicle, by vehicle id. */
+export async function readVehiclePositions(tx: Tx, tenantId: string, vehicleIds: readonly string[], now = Date.now()): Promise<Map<string, VehiclePosition>> {
+  if (vehicleIds.length === 0) return new Map();
   const withStored = await hasColumns(tx, VEHICLE_POSITION_COLUMNS);
   const rows = await tx.$queryRawUnsafe<PositionRow[]>(
     `SELECT v.id::text AS vehicle_id,
@@ -160,15 +163,20 @@ export async function listMapVehicles(tx: Tx, tenantId: string, now = Date.now()
           LIMIT 1
        ) p ON TRUE
       WHERE v.tenant_id::text = $1 AND v.id::text = ANY($2::text[])`,
-    tenantId, vehicles.map((v) => v.id),
+    tenantId, [...vehicleIds],
   );
-  const byId = new Map(rows.map((r) => [r.vehicle_id, r]));
+  return new Map(rows.map((r) => [r.vehicle_id, pickPosition(r, now)]));
+}
+
+export async function listMapVehicles(tx: Tx, tenantId: string, now = Date.now()): Promise<MapVehicle[]> {
+  const vehicles = await listResponseVehicles(tx, tenantId);
+  const positions = await readVehiclePositions(tx, tenantId, vehicles.map((v) => v.id), now);
   return vehicles.map((v) => ({
     id: v.id, plate: v.plate_number, code: v.vehicle_code, vehicleType: v.vehicle_type,
     driverName: v.driver_name, status: v.status,
     state: isVehicleFree(v) ? 'FREE' : v.busy_incident_id ? 'BUSY' : 'UNAVAILABLE',
     busyIncidentId: v.busy_incident_id, busyIncidentNo: v.busy_incident_no, busyStatus: v.busy_status,
-    ...pickPosition(byId.get(v.id), now),
+    ...(positions.get(v.id) ?? pickPosition(undefined, now)),
   }));
 }
 
@@ -222,10 +230,7 @@ export function parseTrackWindow(from: string | null, to: string | null, now = D
 }
 
 function haversineKm(a: LatLng, b: LatLng): number {
-  const R = 6371, rad = Math.PI / 180;
-  const dLat = (b.lat - a.lat) * rad, dLng = (b.lng - a.lng) * rad;
-  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) ** 2;
-  return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h));
+  return haversineMeters(a.lat, a.lng, b.lat, b.lng) / 1000;
 }
 
 /** Same figures as the Telematics history: distance skips GPS jitter (<5 m) and jumps (>50 km). Pure. */

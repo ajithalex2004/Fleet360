@@ -3,13 +3,13 @@
  * Location input for incident and emergency forms: free text, plus a point
  * from the reporter's device GPS ("Use current location") or a pin on Google
  * Maps ("Pick on map") or, where the form allows it, one of the tenant's saved
- * geofences ("Pick geofence"). The point is optional; typing a place is still enough.
+ * geofences ("Pick geofence") or typed coordinates. The point is optional; typing a place is still enough.
  * Used by the Report Incident form, the bus-ops driver incident form and the
  * Emergency Calls new-call form.
  */
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Crosshair, Hexagon, MapPin, X } from 'lucide-react';
+import { Crosshair, Hexagon, Keyboard, MapPin, X } from 'lucide-react';
 import GoogleMapPickerModal, { type PickedLocation } from '@/components/logistics/GoogleMapPickerModal';
 import { loadGoogleMaps } from '@/lib/google-maps-loader';
 
@@ -17,7 +17,7 @@ export interface IncidentPoint {
   latitude: number;
   longitude: number;
   accuracyM: number | null;
-  source: 'GPS' | 'MAP' | 'GEOFENCE';
+  source: 'GPS' | 'MAP' | 'GEOFENCE' | 'TYPED';
   /** Name of the picked geofence, when source is GEOFENCE. */
   placeName?: string;
 }
@@ -31,6 +31,7 @@ export interface GeofenceOption {
 export function pointSourceLabel(p: { source?: string | null; accuracyM?: number | null; placeName?: string }): string {
   if (p.source === 'GPS') return `GPS${p.accuracyM != null ? ` ±${Math.round(p.accuracyM)} m` : ''}`;
   if (p.source === 'GEOFENCE') return p.placeName ? `Geofence: ${p.placeName}` : 'Geofence';
+  if (p.source === 'TYPED') return 'Typed coordinates';
   return 'Map pin';
 }
 
@@ -46,6 +47,15 @@ export function formatPoint(p: { latitude: number; longitude: number }): string 
 
 export function mapsUrl(p: { latitude: number; longitude: number }): string {
   return `https://www.google.com/maps/search/?api=1&query=${p.latitude},${p.longitude}`;
+}
+
+/** "25.2048, 55.2708", or the two numbers from separate boxes; null when it is not a real point. */
+export function parseTypedPoint(lat: string, lng: string): { latitude: number; longitude: number } | null {
+  const parts = (lng.trim() ? [lat, lng] : lat.split(/[\s,;]+/)).map((p) => p.trim()).filter(Boolean);
+  if (parts.length !== 2) return null;
+  const [a, b] = parts.map(Number);
+  if (!Number.isFinite(a) || !Number.isFinite(b) || Math.abs(a) > 90 || Math.abs(b) > 180 || (a === 0 && b === 0)) return null;
+  return { latitude: a, longitude: b };
 }
 
 function geolocationError(err: GeolocationPositionError | null): string {
@@ -73,7 +83,7 @@ async function reverseGeocode(lat: number, lng: number): Promise<string | null> 
 export default function IncidentLocationField({
   text, point, onTextChange, onPointChange, inputClassName,
   placeholder = 'Where did it occur?', pickerTitle = 'Pick the incident location', required = false,
-  allowGeofence = false,
+  allowGeofence = false, allowCoordinates = false,
 }: {
   text: string;
   point: IncidentPoint | null;
@@ -85,7 +95,12 @@ export default function IncidentLocationField({
   required?: boolean;
   /** Offer "Pick geofence" (reads /api/incidents/map, so only on Incidents forms). */
   allowGeofence?: boolean;
+  /** Offer "Type coordinates". */
+  allowCoordinates?: boolean;
 }) {
+  const [typing, setTyping] = useState(false);
+  const [typedLat, setTypedLat] = useState('');
+  const [typedLng, setTypedLng] = useState('');
   const [geofences, setGeofences] = useState<GeofenceOption[] | null>(null);
   const [choosingFence, setChoosingFence] = useState(false);
   const [locating, setLocating] = useState(false);
@@ -135,6 +150,18 @@ export default function IncidentLocationField({
     onPointChange(p);
     fillText(loc.address || loc.name || formatPoint(p));
   }
+
+  function applyTyped() {
+    const t = parseTypedPoint(typedLat, typedLng);
+    if (!t) { setError('Enter a latitude from -90 to 90 and a longitude from -180 to 180, for example 25.2048 and 55.2708.'); return; }
+    setError('');
+    const p: IncidentPoint = { ...t, accuracyM: null, source: 'TYPED' };
+    onPointChange(p);
+    fillText(formatPoint(p));
+    setTyping(false); setTypedLat(''); setTypedLng('');
+  }
+  // Enter in these boxes sets the point; it must not submit the form around them.
+  const onTypedKey = (e: React.KeyboardEvent) => { if (e.key === 'Enter') { e.preventDefault(); applyTyped(); } };
 
   async function openGeofences() {
     setError('');
@@ -191,7 +218,22 @@ export default function IncidentLocationField({
             <Hexagon className="w-3.5 h-3.5" /> Pick geofence
           </button>
         )}
+        {allowCoordinates && (
+          <button type="button" className={btn} onClick={() => setTyping(t => !t)} aria-expanded={typing}>
+            <Keyboard className="w-3.5 h-3.5" /> Type coordinates
+          </button>
+        )}
       </div>
+
+      {typing && (
+        <div className="flex items-center gap-2">
+          <input value={typedLat} onChange={e => setTypedLat(e.target.value)} onKeyDown={onTypedKey} aria-label="Latitude"
+            placeholder="Latitude" className={inputClassName} />
+          <input value={typedLng} onChange={e => setTypedLng(e.target.value)} onKeyDown={onTypedKey} aria-label="Longitude"
+            placeholder="Longitude" className={inputClassName} />
+          <button type="button" className={btn} onClick={applyTyped}>Set</button>
+        </div>
+      )}
 
       {choosingFence && (
         <div className="flex items-center gap-2">

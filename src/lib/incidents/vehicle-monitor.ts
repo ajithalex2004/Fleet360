@@ -19,6 +19,8 @@
  * of speeding is one alert, and one siren.
  */
 
+import { toCsv } from '@/lib/incidents/csv';
+
 export const VEHICLE_STATES = ['MOVE', 'IDLE', 'STOP', 'NC', 'INACTIVE'] as const;
 export type VehicleState = typeof VEHICLE_STATES[number];
 
@@ -238,13 +240,6 @@ export interface MonitorRow {
   status: VehicleStatus; busyIncidentNo: string | null;
 }
 
-function csvCell(v: unknown): string {
-  const s = v == null ? '' : String(v);
-  // Leading = + - @ would run as a formula in Excel.
-  const safe = /^[=+\-@]/.test(s) ? `'${s}` : s;
-  return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
-}
-
 /** CSV for Excel (BOM so Arabic / accented names open correctly). Pure. */
 export function monitorCsv(rows: readonly MonitorRow[]): string {
   const head = ['Vehicle', 'Plate', 'Type', 'Driver', 'State', 'In state since', 'Speed km/h', 'Ignition', 'Last report', 'Latitude', 'Longitude', 'Incident', 'Alerts'];
@@ -253,6 +248,6 @@ export function monitorCsv(rows: readonly MonitorRow[]): string {
     r.status.speedKmh != null ? Math.round(r.status.speedKmh) : '', r.status.ignition == null ? '' : r.status.ignition ? 'On' : 'Off',
     r.status.lastReportAt, r.status.position?.lat ?? '', r.status.position?.lng ?? '', r.busyIncidentNo,
     r.status.alerts.map((a) => ALERT_LABEL[a.type]).join('; '),
-  ].map(csvCell).join(','));
-  return '\uFEFF' + [head.join(','), ...lines].join('\r\n');
+  ]);
+  return toCsv([head, ...lines]);
 }

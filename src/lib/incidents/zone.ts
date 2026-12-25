@@ -48,11 +48,37 @@ export async function findIncidentZone(tx: Tx, tenantId: string, point: { lat: n
   const zones = await tx.$queryRawUnsafe<ZoneRow[]>(
     `SELECT id::text AS id, shape, center_lat, center_lng, radius_m, polygon
        FROM spatial.places
-      WHERE tenant_id::text = $1 AND type = 'OPERATIONAL_ZONE' AND active = TRUE AND deleted_at IS NULL`,
+      WHERE tenant_id::text = $1 AND type = 'OPERATIONAL_ZONE' AND active = TRUE AND deleted_at IS NULL
+      ORDER BY name, id`,
     tenantId,
   );
   const placeId = zoneContaining(point, zones);
   return { inZone: placeId !== null, placeId };
+}
+
+/** What the operator chose for the zone: worked out from the point, outside every zone, or a named one. */
+export const ZONE_AUTO = 'AUTO';
+export const ZONE_OUTSIDE = 'OUTSIDE';
+
+/**
+ * The zone to store for a request's `zone` (ZONE_AUTO, ZONE_OUTSIDE or an
+ * Operational Zone's id; nothing means AUTO). AUTO without a point is "not
+ * known": both null. `null` when the id is not one of the tenant's active zones.
+ */
+export async function resolveIncidentZone(
+  tx: Tx, tenantId: string, choice: unknown, point: { latitude: number; longitude: number } | null,
+): Promise<{ inZone: boolean | null; placeId: string | null } | null> {
+  const c = typeof choice === 'string' && choice.trim() ? choice.trim() : ZONE_AUTO;
+  if (c === ZONE_OUTSIDE) return { inZone: false, placeId: null };
+  if (c === ZONE_AUTO) {
+    return point ? findIncidentZone(tx, tenantId, { lat: point.latitude, lng: point.longitude }) : { inZone: null, placeId: null };
+  }
+  const rows = await tx.$queryRawUnsafe<Array<{ id: string }>>(
+    `SELECT id::text AS id FROM spatial.places
+      WHERE tenant_id::text = $1 AND id::text = $2 AND type = 'OPERATIONAL_ZONE' AND active = TRUE AND deleted_at IS NULL`,
+    tenantId, c,
+  );
+  return rows.length ? { inZone: true, placeId: rows[0].id } : null;
 }
 
 export async function incidentZoneColumnsExist(tx: Tx): Promise<boolean> {

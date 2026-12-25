@@ -10,6 +10,11 @@ import { toTriageView, jsonStringField, type TriageDbRow } from '@/lib/incidents
 import {
   addIncidentNote, dispatchAvailable, dispatchJson, listAmbulanceCalls, listAmbulanceStages, listDispatches, moveDispatch, syncIncidentStatus, vehicleLabel,
 } from '@/lib/incidents/dispatch-db';
+import { updateIncidentDetails } from '@/lib/incidents/update';
+import { MEDICAL_INCIDENT, createAmbulanceCallForIncident } from '@/lib/incidents/create';
+import { vehicleTypeName } from '@/lib/incidents/contact';
+import { tenantHasModule } from '@/lib/module-policies';
+import { bestEffortInTx } from '@/lib/db/best-effort';
 import { afterIncidentClosed } from '@/lib/incidents/follow-up';
 import {
   ambulanceCallStage, canCancelIncident, incidentActions, isOpenDispatch, normalizeIncidentStatus,
@@ -24,7 +29,7 @@ import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenan
  * live in ./dispatches.
  *
  * PATCH /api/incidents/:id
- *   { action: 'update_details', severity?, description?, location? }  — Modify (NEW incidents only)
+ *   { action: 'update_details', ...fields of the report form }           — Modify (NEW incidents only)
  *   { action: 'cancel', reason, note? }                                  — Cancel (until a vehicle reaches the site)
  *   { action: 'outsource_recovery', recoveryType?, destinationWorkshop? } — external recovery via the Exchange
  * GET   /api/incidents/:id  — detail with notes, triage, dispatches and the actions that apply
@@ -195,25 +200,18 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
       }
 
       if (action === 'update_details') {
-        const current = await loadStatus(tx, params.id, tenantId);
-        if (current === undefined) return NextResponse.json({ error: 'Incident not found' }, { status: 404 });
-        if (normalizeIncidentStatus(current) !== 'NEW') {
-          return NextResponse.json({ error: 'Only a NEW incident can be modified' }, { status: 409 });
-        }
-        const { severity, description, location } = body;
-        const setClauses: string[] = ['updated_at = NOW()'];
-        const values: unknown[] = [params.id];
-        if (severity)    { values.push(severity);    setClauses.push(`severity = $${values.length}`); }
-        if (description) { values.push(description); setClauses.push(`description = $${values.length}`); }
-        if (location)    { values.push(location);    setClauses.push(`location = $${values.length}`); }
-        values.push(tenantId);
-        const updated = await tx.$executeRawUnsafe(
-          `UPDATE operations.incidents SET ${setClauses.join(', ')}
-            WHERE id = $1 AND tenant_id::text = $${values.length}`,
-          ...values,
-        );
-        if (updated === 0) {
-          return NextResponse.json({ error: 'Incident not found' }, { status: 404 });
+        const by = req.headers.get('x-user-name') || req.headers.get('x-user-id') || 'Dispatcher';
+        const r = await updateIncidentDetails(tx, { tenantId, incidentId: params.id, by, body });
+        if (!r.ok) return NextResponse.json({ error: r.error }, { status: r.status });
+        // Now a medical emergency: request the ambulance the report did not.
+        const inc = r.incident;
+        if (inc.incidentType === MEDICAL_INCIDENT && inc.previousType !== MEDICAL_INCIDENT
+          && await tenantHasModule(tenantId, 'ambulance-mgmt')
+          && (await listAmbulanceCalls(tx, tenantId, params.id)).length === 0) {
+          await bestEffortInTx(tx, 'incidents.ambulance-call', () => createAmbulanceCallForIncident(tx, {
+            tenantId, incidentId: params.id, incidentNo: inc.incidentNo, severity: inc.severity, description: inc.description,
+            location: inc.location, point: inc.point, callerMobile: inc.callerMobile,
+          }));
         }
         return NextResponse.json({ success: true });
       }
@@ -243,12 +241,12 @@ export async function GET(_: NextRequest, props: { params: Promise<{ id: string 
       const [incident] = await tx.$queryRawUnsafe<IncidentRow[]>(
         `SELECT i.*,
                 v.plate_number AS vehicle_plate,
-                CONCAT(d.first_name, ' ', d.last_name) AS driver_name
+                NULLIF(TRIM(CONCAT(d.first_name, ' ', d.last_name)), '') AS driver_name
            FROM operations.incidents i
            LEFT JOIN vehicles v ON v.id = i.vehicle_id
            LEFT JOIN drivers d  ON d.id = i.driver_id
-          WHERE i.id = $1 LIMIT 1`,
-        params.id
+          WHERE i.id::text = $1 AND i.tenant_id::text = $2 LIMIT 1`,
+        params.id, tenantId,
       );
       if (!incident) return NextResponse.json({ error: 'Not found' }, { status: 404 });
 
@@ -286,6 +284,16 @@ export async function GET(_: NextRequest, props: { params: Promise<{ id: string 
         params.id,
       );
 
+      // Names for the zone and the vehicle type it needs; ids alone say nothing to an operator.
+      const zoneId = incident.zone_place_id as string | null | undefined;
+      const typeId = incident.requested_vehicle_type_id as string | null | undefined;
+      const names = !zoneId && !typeId ? null : await bestEffortInTx(tx, 'incidents.detail-names', async () => {
+        const zone = zoneId ? await tx.$queryRawUnsafe<Array<{ name: string }>>(
+          `SELECT name FROM spatial.places WHERE id::text = $1 AND tenant_id::text = $2`, zoneId, tenantId,
+        ) : [];
+        return { zone: zone[0]?.name ?? null, type: typeId ? await vehicleTypeName(tx, typeId) : null };
+      });
+
       const withDispatch = await dispatchAvailable(tx);
       const dispatches = withDispatch ? await listDispatches(tx, tenantId, params.id) : [];
       const ambulances = await listAmbulanceStages(tx, tenantId, params.id);
@@ -296,6 +304,8 @@ export async function GET(_: NextRequest, props: { params: Promise<{ id: string 
         created_at:    (incident.created_at    as Date)?.toISOString?.() ?? incident.created_at,
         updated_at:    (incident.updated_at    as Date)?.toISOString?.() ?? incident.updated_at,
         notes,
+        zone_name: names?.zone ?? null,
+        requested_vehicle_type: names?.type ?? null,
         status: normalizeIncidentStatus(incident.status as string | null),
         dispatch_available: withDispatch,
         dispatches: dispatches.map(dispatchJson),
