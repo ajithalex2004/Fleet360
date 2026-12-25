@@ -31,3 +31,14 @@ export async function recordAmbulanceStep(tx: Tx, a: {
   if (!followsLifecycle || status === 'COMPLETED' || status === 'CANCELLED' || !(await dispatchAvailable(tx))) return null;
   return (await syncIncidentStatus(tx, a.tenantId, a.incidentId)) === 'COMPLETED' ? a.incidentId : null;
 }
+
+/** An ambulance named after the call was already under way: a timeline line only, as no step was taken. */
+export async function recordAmbulanceAssigned(tx: Tx, a: {
+  tenantId: string; incidentId: string; callNo: string; vehicle: string; by: string;
+}): Promise<void> {
+  if (!(await getIncidentState(tx, a.tenantId, a.incidentId))) return;
+  await addIncidentNote(tx, {
+    tenantId: a.tenantId, incidentId: a.incidentId, author: a.by,
+    content: `Ambulance ${a.vehicle} assigned (call ${a.callNo})`,
+  });
+}

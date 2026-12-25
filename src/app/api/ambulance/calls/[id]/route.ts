@@ -7,13 +7,14 @@ import { bestEffortInTx } from '@/lib/db/best-effort';
 import {
   CALL_STATUS_TIMESTAMP, type CallStatus, minutesBetween, nextCallStatus,
 } from '@/lib/ambulance/call-lifecycle';
-import { recordAmbulanceStep } from '@/lib/incidents/ambulance-link';
+import { recordAmbulanceAssigned, recordAmbulanceStep } from '@/lib/incidents/ambulance-link';
 import { afterAmbulanceStep, afterIncidentClosed } from '@/lib/incidents/follow-up';
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 /**
  * PATCH /api/ambulance/calls/[id]
  *   { action: 'advance', to? }  — next status; `to: 'EN_ROUTE'` is the optional step after DISPATCHED
- *   { action: 'assign', vehicleId, driverId, paramedicName }  — send an ambulance
+ *   { action: 'assign', vehicleId, driverId?, paramedicName? }  — give a call with no ambulance a free one:
+ *       a waiting call becomes DISPATCHED, one already under way keeps its status
  *   { action: 'update', notes?, destination?, patient…? }
  *
  * A call created from an incident carries each step to that incident
@@ -108,22 +109,58 @@ export async function PATCH(req: NextRequest, props: { params: Promise<{ id: str
         if (driverId && !UUID_RE.test(String(driverId))) {
           return NextResponse.json({ error: 'driverId is not valid' }, { status: 400 });
         }
-        const assigned = await tx.$executeRawUnsafe(
-          `UPDATE ambulance_calls
-              SET vehicle_id = $1, driver_id = $2::uuid, paramedic_name = $3,
-                  status = 'DISPATCHED', dispatched_at = NOW(), updated_at = NOW()
-            WHERE id::text = $4 AND tenant_id = $5`,
-          vehicleId || null, driverId || null, paramedicName || null, params.id, tenantId,
-        );
-        if (assigned === 0) return NextResponse.json({ error: 'Call not found' }, { status: 404 });
-        // Mark vehicle as DISPATCHED
-        if (vehicleId) {
-          await bestEffortInTx(tx, 'ambulance-call.dispatch-vehicle', () => tx.$executeRawUnsafe(
-            `UPDATE vehicles SET status = 'DISPATCHED', updated_at = NOW() WHERE id = $1`, vehicleId,
-          ));
+        if (!vehicleId) return NextResponse.json({ error: 'Choose an ambulance' }, { status: 400 });
+
+        const call = await loadCall();
+        if (!call) return NextResponse.json({ error: 'Call not found' }, { status: 404 });
+        if (call.status === 'CLEARED') return NextResponse.json({ error: 'This call is already cleared' }, { status: 409 });
+        if (call.vehicle_id) {
+          return NextResponse.json({ error: `${call.vehicle ?? 'An ambulance'} is already assigned to this call` }, { status: 409 });
         }
-        await stepDone('DISPATCHED');
-        return NextResponse.json({ ok: true, newStatus: 'DISPATCHED' });
+
+        // Locked, so two calls cannot both take the same ambulance.
+        const [vehicle] = await tx.$queryRawUnsafe<Array<{ status: string | null; name: string | null }>>(
+          `SELECT status, COALESCE(vehicle_code, plate_number, license_plate) AS name FROM vehicles
+            WHERE id::text = $1 AND tenant_id::text = $2 AND deleted_at IS NULL AND vehicle_usage = 'AMBULANCE' FOR UPDATE`,
+          String(vehicleId), tenantId,
+        );
+        if (!vehicle) return NextResponse.json({ error: 'Ambulance not found' }, { status: 404 });
+        const name = vehicle.name ?? 'This ambulance';
+        const [other] = await tx.$queryRawUnsafe<Array<{ call_no: string }>>(
+          `SELECT call_no FROM ambulance_calls WHERE tenant_id = $1 AND vehicle_id = $2 AND status <> 'CLEARED' LIMIT 1`,
+          tenantId, String(vehicleId),
+        );
+        if (other) return NextResponse.json({ error: `${name} is already on call ${other.call_no}` }, { status: 409 });
+        if ((vehicle.status ?? '').toUpperCase() !== 'AVAILABLE') {
+          return NextResponse.json({ error: `${name} is not available` }, { status: 409 });
+        }
+        if (driverId) {
+          const [driver] = await tx.$queryRawUnsafe<Array<{ id: string }>>(
+            `SELECT id::text AS id FROM drivers WHERE id::text = $1 AND tenant_id::text = $2 AND deleted_at IS NULL`,
+            String(driverId), tenantId,
+          );
+          if (!driver) return NextResponse.json({ error: 'Driver not found' }, { status: 404 });
+        }
+
+        const waiting = call.status === 'CALL_RECEIVED';
+        await tx.$executeRawUnsafe(
+          `UPDATE ambulance_calls
+              SET vehicle_id = $1, driver_id = COALESCE($2::uuid, driver_id), paramedic_name = COALESCE($3, paramedic_name),
+                  ${waiting ? "status = 'DISPATCHED', dispatched_at = NOW()," : ''} updated_at = NOW()
+            WHERE id::text = $4 AND tenant_id = $5`,
+          String(vehicleId), driverId || null, paramedicName || null, params.id, tenantId,
+        );
+        await tx.$executeRawUnsafe(
+          `UPDATE vehicles SET status = 'DISPATCHED', updated_at = NOW() WHERE id::text = $1 AND tenant_id::text = $2`,
+          String(vehicleId), tenantId,
+        );
+        if (waiting) await stepDone('DISPATCHED');
+        else if (call.incident_id) {
+          await bestEffortInTx(tx, 'ambulance-call.incident', () => recordAmbulanceAssigned(tx, {
+            tenantId, incidentId: call.incident_id as string, callNo: call.call_no, vehicle: name, by,
+          }));
+        }
+        return NextResponse.json({ ok: true, newStatus: waiting ? 'DISPATCHED' : call.status });
       }
 
       if (action === 'update') {

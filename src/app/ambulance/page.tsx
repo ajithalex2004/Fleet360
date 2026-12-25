@@ -4,6 +4,10 @@ import { Phone, Ambulance, MapPin, Navigation, Building2, Route, CheckCircle2, C
 import IncidentLocationField, { formatPoint, mapsUrl, type IncidentPoint } from '@/components/incidents/IncidentLocationField';
 import { KpiCard, StatGrid } from '@/components/ui/page-theme';
 import type { CallStatus } from '@/lib/ambulance/call-lifecycle';
+import {
+  canAssignAmbulance, freeAmbulances, toAmbulanceOption, toDriverOption, type AmbulanceOption, type DriverOption,
+} from '@/lib/ambulance/assign-options';
+import AssignAmbulanceModal from './AssignAmbulanceModal';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 type Priority   = 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
@@ -24,8 +28,6 @@ interface AmbCall {
   pickupAccuracyM?: number | null; pickupLocationSource?: 'GPS' | 'MAP' | null;
 }
 interface AmbStats { callReceived: number; dispatched: number; enRoute: number; onScene: number; transporting: number; atHospital: number; cleared: number; avgResponseMin: number }
-interface Vehicle  { id: string; plate_number: string; model: string; status: string }
-interface Driver   { id: string; first_name: string; last_name: string }
 
 // ── Config ────────────────────────────────────────────────────────────────────
 const STAGE_CFG: Record<CallStatus, { label: string; icon: string; color: string; bg: string; border: string; next: string }> = {
@@ -63,8 +65,8 @@ function ElapsedTimer({ from }: { from: string }) {
 }
 
 // ── New Call Modal ─────────────────────────────────────────────────────────────
-function NewCallModal({ vehicles, drivers, onClose, onCreated }: {
-  vehicles: Vehicle[]; drivers: Driver[];
+function NewCallModal({ ambulances: avail, drivers, onClose, onCreated }: {
+  ambulances: AmbulanceOption[]; drivers: DriverOption[];
   onClose: () => void; onCreated: () => void;
 }) {
   const [saving, setSaving] = useState(false);
@@ -99,8 +101,6 @@ function NewCallModal({ vehicles, drivers, onClose, onCreated }: {
     } catch { setErr('Network error'); }
     finally { setSaving(false); }
   }
-
-  const avail = vehicles.filter(v => v.status === 'AVAILABLE');
 
   return (
     <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4" onClick={onClose}>
@@ -199,7 +199,7 @@ function NewCallModal({ vehicles, drivers, onClose, onCreated }: {
                 <select value={form.vehicleId} onChange={set('vehicleId')}
                   className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-sm text-[var(--text-main)] focus:outline-none">
                   <option value="">— Assign later —</option>
-                  {avail.map(v => <option key={v.id} value={v.id}>{v.plate_number} · {v.model}</option>)}
+                  {avail.map(v => <option key={v.id} value={v.id}>{v.label}</option>)}
                 </select>
               </div>
               <div className="space-y-1">
@@ -207,7 +207,7 @@ function NewCallModal({ vehicles, drivers, onClose, onCreated }: {
                 <select value={form.driverId} onChange={set('driverId')}
                   className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-sm text-[var(--text-main)] focus:outline-none">
                   <option value="">— Assign later —</option>
-                  {drivers.map(d => <option key={d.id} value={d.id}>{d.first_name} {d.last_name}</option>)}
+                  {drivers.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
                 </select>
               </div>
               <div className="col-span-2 space-y-1">
@@ -234,7 +234,9 @@ function NewCallModal({ vehicles, drivers, onClose, onCreated }: {
 }
 
 // ── Call Card ─────────────────────────────────────────────────────────────────
-function CallCard({ call, onAdvance, onSelect }: { call: AmbCall; onAdvance: (id: string, to?: CallStatus) => void; onSelect: (c: AmbCall) => void }) {
+function CallCard({ call, onAdvance, onAssign, onSelect }: {
+  call: AmbCall; onAdvance: (id: string, to?: CallStatus) => void; onAssign: (c: AmbCall) => void; onSelect: (c: AmbCall) => void;
+}) {
   const stage = STAGE_CFG[call.status];
   const prio  = PRIORITY_CFG[call.priority];
   const isCritical = call.priority === 'CRITICAL' || call.priority === 'HIGH';
@@ -284,6 +286,13 @@ function CallCard({ call, onAdvance, onSelect }: { call: AmbCall; onAdvance: (id
         )}
       </div>
 
+      {canAssignAmbulance(call) && (
+        <button onClick={e => { e.stopPropagation(); onAssign(call); }}
+          className="w-full mb-3 text-xs font-bold bg-red-600 hover:bg-red-500 text-white px-3 py-1.5 rounded-lg transition-colors">
+          Assign ambulance
+        </button>
+      )}
+
       <div className="flex items-center justify-between">
         <span className={`text-xs font-mono ${isCritical && call.status !== 'CLEARED' ? 'text-red-400' : 'text-[var(--text-faint)]'}`}>
           ⏱ <ElapsedTimer from={call.callReceivedAt} />
@@ -311,14 +320,15 @@ function CallCard({ call, onAdvance, onSelect }: { call: AmbCall; onAdvance: (id
 export default function AmbulancePage() {
   const [calls,    setCalls]    = useState<AmbCall[]>([]);
   const [stats,    setStats]    = useState<AmbStats>({ callReceived: 0, dispatched: 0, enRoute: 0, onScene: 0, transporting: 0, atHospital: 0, cleared: 0, avgResponseMin: 0 });
-  const [vehicles, setVehicles] = useState<Vehicle[]>([]);
-  const [drivers,  setDrivers]  = useState<Driver[]>([]);
+  const [vehicles, setVehicles] = useState<AmbulanceOption[]>([]);
+  const [drivers,  setDrivers]  = useState<DriverOption[]>([]);
   const [loading,  setLoading]  = useState(true);
   const [advancing, setAdvancing] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [showNew,  setShowNew]  = useState(false);
   const [selected, setSelected] = useState<AmbCall | null>(null);
+  const [assigning, setAssigning] = useState<AmbCall | null>(null);
   const [filter,   setFilter]   = useState<CallStatus | 'ALL'>('ALL');
 
   const load = useCallback(async () => {
@@ -335,6 +345,17 @@ export default function AmbulancePage() {
     finally { setLoading(false); }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const loadVehicles = useCallback(async () => {
+    try {
+      const res = await fetch('/api/vehicles?usage=AMBULANCE', { cache: 'no-store' });
+      if (res.ok) setVehicles((await res.json()).map(toAmbulanceOption));
+    } catch { /* keeps the last list */ }
+  }, []);
+
+  // Ambulances change status with every call, so the list is read again when one is about to be chosen.
+  const choosing = showNew || assigning !== null;
+  useEffect(() => { void loadVehicles(); }, [loadVehicles, choosing]);
+
   useEffect(() => {
     load();
     const t = setInterval(load, 20000);
@@ -342,13 +363,7 @@ export default function AmbulancePage() {
   }, [load]);
 
   useEffect(() => {
-    Promise.all([
-      fetch('/api/vehicles?usage=AMBULANCE&limit=50').then(r => r.ok ? r.json() : null),
-      fetch('/api/drivers?limit=100').then(r => r.ok ? r.json() : null),
-    ]).then(([vd, dd]) => {
-      if (vd) setVehicles(Array.isArray(vd) ? vd : vd.data ?? []);
-      if (dd) setDrivers(Array.isArray(dd) ? dd : dd.data ?? dd.drivers ?? []);
-    }).catch(() => {});
+    fetch('/api/drivers').then(r => r.ok ? r.json() : []).then(d => setDrivers(d.map(toDriverOption))).catch(() => {});
   }, []);
 
   async function advance(id: string, to?: CallStatus) {
@@ -362,11 +377,12 @@ export default function AmbulancePage() {
       if (res.ok) { const d = await res.json(); setCalls(cs => cs.map(c => c.id === id ? { ...c, status: d.newStatus } : c)); }
       else setError((await res.json().catch(() => null))?.error ?? 'The call could not be updated.');
     } catch { setError('The call could not be updated. Check your connection and try again.'); }
-    finally { setAdvancing(null); load(); }
+    finally { setAdvancing(null); load(); void loadVehicles(); }
   }
 
   const active  = calls.filter(c => c.status !== 'CLEARED');
-  const avail   = vehicles.filter(v => v.status === 'AVAILABLE').length;
+  const free    = freeAmbulances(vehicles, calls);
+  const avail   = free.length;
   const filtered = filter === 'ALL' ? calls : calls.filter(c => c.status === filter);
   const byStage = Object.keys(STAGE_CFG) as CallStatus[];
 
@@ -436,7 +452,7 @@ export default function AmbulancePage() {
                   {stageCalls.length === 0
                     ? <div className="border border-dashed border-[var(--border-subtle)] rounded-xl p-4 text-center text-xs text-[var(--text-faint)]">No calls</div>
                     : stageCalls.map(c => (
-                        <CallCard key={c.id} call={c} onAdvance={(id, to) => { void advance(id, to); }} onSelect={setSelected} />
+                        <CallCard key={c.id} call={c} onAdvance={(id, to) => { void advance(id, to); }} onAssign={setAssigning} onSelect={setSelected} />
                       ))
                   }
                 </div>
@@ -509,7 +525,14 @@ export default function AmbulancePage() {
                         <td className="px-3 py-3 text-xs">
                           {c.vehiclePlate
                             ? <span className="text-amber-300">{c.vehiclePlate}</span>
-                            : <span className="text-[var(--text-faint)]">Unassigned</span>}
+                            : canAssignAmbulance(c)
+                              ? (
+                                <button onClick={e => { e.stopPropagation(); setAssigning(c); }} aria-label={`Assign ambulance to ${c.callNo}`}
+                                  className="font-semibold text-red-400 px-2.5 py-1 rounded-lg border border-red-500/40 hover:bg-red-500/10 transition-colors">
+                                  Assign
+                                </button>
+                              )
+                              : <span className="text-[var(--text-faint)]">Unassigned</span>}
                         </td>
                         <td className="px-3 py-3">
                           <span className={`text-xs font-semibold px-2 py-0.5 rounded-full border ${stg.bg} ${stg.color} ${stg.border}`}>
@@ -608,6 +631,12 @@ export default function AmbulancePage() {
             </div>
             {selected.status !== 'CLEARED' && (
               <div className="px-5 pb-6 space-y-2">
+                {canAssignAmbulance(selected) && (
+                  <button onClick={() => { setAssigning(selected); setSelected(null); }}
+                    className="w-full text-sm font-semibold text-red-400 border border-red-500/40 hover:bg-red-500/10 py-2.5 rounded-xl transition-colors">
+                    Assign ambulance
+                  </button>
+                )}
                 {selected.status === 'DISPATCHED' && (
                   <button onClick={() => { advance(selected.id, 'EN_ROUTE'); setSelected(null); }}
                     className="w-full text-sm font-semibold text-yellow-300 border border-yellow-500/30 py-2.5 rounded-xl">
@@ -626,9 +655,17 @@ export default function AmbulancePage() {
 
       {showNew && (
         <NewCallModal
-          vehicles={vehicles} drivers={drivers}
+          ambulances={free} drivers={drivers}
           onClose={() => setShowNew(false)}
           onCreated={() => { setShowNew(false); load(); }}
+        />
+      )}
+
+      {assigning && (
+        <AssignAmbulanceModal
+          key={assigning.id} call={assigning} ambulances={free} drivers={drivers}
+          onClose={() => setAssigning(null)}
+          onAssigned={() => { setAssigning(null); setError(null); load(); }}
         />
       )}
     </div>
