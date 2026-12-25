@@ -8,7 +8,7 @@
  * All run inside the caller's tenant-scoped transaction.
  */
 import {
-  hasAmbulancePickupCoordinateColumns, hasIncidentCoordinateColumns, type IncidentCoordinates,
+  hasAmbulanceIncidentColumn, hasAmbulancePickupCoordinateColumns, hasIncidentCoordinateColumns, type IncidentCoordinates,
 } from '@/lib/incidents/coordinates';
 import { findIncidentZone, incidentZoneColumnsExist } from '@/lib/incidents/zone';
 import { incidentSourceColumnsExist, type IncidentSource } from '@/lib/incidents/source';
@@ -182,6 +182,10 @@ export async function createAmbulanceCallForIncident(tx: Tx, a: {
   if (a.point && await hasAmbulancePickupCoordinateColumns(tx)) {
     columns.push('pickup_latitude', 'pickup_longitude', 'pickup_accuracy_m', 'pickup_location_source');
     values.push(a.point.latitude, a.point.longitude, a.point.accuracyM, a.point.source);
+  }
+  if (await hasAmbulanceIncidentColumn(tx)) {
+    columns.push('incident_id');
+    values.push(a.incidentId);
   }
   await tx.$executeRawUnsafe(
     `INSERT INTO ambulance_calls (${columns.join(', ')}) VALUES (${values.map((_, i) => `$${i + 1}`).join(', ')})`,

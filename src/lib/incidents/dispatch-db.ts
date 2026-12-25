@@ -4,10 +4,10 @@
  * Rules live in ./dispatch-lifecycle; every function here runs inside the
  * caller's tenant-scoped transaction and also filters by tenant explicitly.
  */
-import { hasColumns, hasIncidentCoordinateColumns } from '@/lib/incidents/coordinates';
+import { hasAmbulanceIncidentColumn, hasColumns, hasIncidentCoordinateColumns } from '@/lib/incidents/coordinates';
 import {
   type DispatchStage, type DispatchStatus, RESPONSE_VEHICLE_USAGE, STAGE_TIMESTAMP,
-  canReassign, canReject, deriveIncidentStatus, dispatchTimes, isOpenDispatch, nextDispatchStages,
+  ambulanceCallStage, canReassign, canReject, deriveIncidentStatus, dispatchTimes, isOpenDispatch, nextDispatchStages,
   normalizeIncidentStatus,
 } from '@/lib/incidents/dispatch-lifecycle';
 
@@ -107,28 +107,46 @@ export async function getDispatch(tx: Tx, tenantId: string, dispatchId: string):
 
 interface IncidentState { id: string; status: string | null; incident_no: string | null }
 
-export async function getIncidentState(tx: Tx, tenantId: string, incidentId: string): Promise<IncidentState | null> {
+/** `lock`: hold the row until the transaction ends, so two vehicles finishing at once are counted one after the other. */
+export async function getIncidentState(
+  tx: Tx, tenantId: string, incidentId: string, opts: { lock?: boolean } = {},
+): Promise<IncidentState | null> {
   const rows = await tx.$queryRawUnsafe<IncidentState[]>(
     `SELECT id::text AS id, status, incident_no FROM operations.incidents
-      WHERE id::text = $1 AND tenant_id::text = $2 LIMIT 1`,
+      WHERE id::text = $1 AND tenant_id::text = $2 LIMIT 1${opts.lock ? ' FOR UPDATE' : ''}`,
     incidentId, tenantId,
   );
   return rows[0] ?? null;
 }
 
+/** Ambulance calls created from the incident; none before migration 20261229090000_ambulance_call_incident_link. */
+export async function listAmbulanceCalls(tx: Tx, tenantId: string, incidentId: string): Promise<Array<{ call_no: string; status: string }>> {
+  if (!(await hasAmbulanceIncidentColumn(tx))) return [];
+  return tx.$queryRawUnsafe<Array<{ call_no: string; status: string }>>(
+    `SELECT call_no, status FROM ambulance_calls WHERE tenant_id = $1 AND incident_id = $2`,
+    tenantId, incidentId,
+  );
+}
+
+/** The dispatch stages those calls count as (ambulanceCallStage). */
+export async function listAmbulanceStages(tx: Tx, tenantId: string, incidentId: string): Promise<DispatchStage[]> {
+  return (await listAmbulanceCalls(tx, tenantId, incidentId))
+    .map((c) => ambulanceCallStage(c.status)).filter((s): s is DispatchStage => s !== null);
+}
+
 /**
- * Writes the status the incident's dispatches imply (unless it is
- * cancelled) and stamps completed_at when it completes. Returns it.
+ * Writes the status the incident's dispatches and ambulance calls imply
+ * (unless it is cancelled) and stamps completed_at when it completes. Returns it.
  */
 export async function syncIncidentStatus(tx: Tx, tenantId: string, incidentId: string): Promise<string> {
-  const inc = await getIncidentState(tx, tenantId, incidentId);
+  const inc = await getIncidentState(tx, tenantId, incidentId, { lock: true });
   if (!inc) throw new DispatchError('Incident not found', 404);
   if (normalizeIncidentStatus(inc.status) === 'CANCELLED') return 'CANCELLED';
   const rows = await tx.$queryRawUnsafe<Array<{ status: string }>>(
     `SELECT status FROM operations.incident_dispatches WHERE tenant_id = $1 AND incident_id = $2`,
     tenantId, incidentId,
   );
-  const next = deriveIncidentStatus(rows.map((r) => r.status));
+  const next = deriveIncidentStatus([...rows.map((r) => r.status), ...await listAmbulanceStages(tx, tenantId, incidentId)]);
   await tx.$executeRawUnsafe(
     `UPDATE operations.incidents
         SET status = $1,

@@ -97,6 +97,23 @@ export const STAGE_TIMESTAMP: Record<DispatchStatus, string> = {
   CANCELLED: 'cancelled_at',
 };
 
+/**
+ * An ambulance call created from the incident (src/lib/ambulance/call-lifecycle.ts)
+ * as the dispatch stage it counts as. A call no ambulance has been sent to
+ * yet counts as nothing, so it does not hold the incident open.
+ */
+export function ambulanceCallStage(callStatus: string): DispatchStage | null {
+  switch (callStatus) {
+    case 'DISPATCHED':   return 'DISPATCHED';
+    case 'EN_ROUTE':     return 'MOVING';
+    case 'ON_SCENE':
+    case 'TRANSPORTING':
+    case 'AT_HOSPITAL':  return 'REACHED_LOCATION';
+    case 'CLEARED':      return 'COMPLETED';
+    default:             return null;
+  }
+}
+
 // ── Incident ────────────────────────────────────────────────────────────────
 
 export const INCIDENT_STATUSES = ['NEW', ...DISPATCH_STAGES, 'CANCELLED'] as const;
@@ -158,8 +175,14 @@ export function canCancelIncident(incidentStatus: string, dispatchStatuses: read
   return !dispatchStatuses.some((d) => isLiveDispatch(d) && STAGE_RANK[d] >= STAGE_RANK.REACHED_LOCATION);
 }
 
-/** Actions the operator console offers for an incident, by status (guide, 1.2.6). */
-export function incidentActions(incidentStatus: string, dispatchStatuses: readonly string[]): {
+/**
+ * Actions the operator console offers for an incident, by status (guide, 1.2.6).
+ * `ambulanceStages`: its ambulance calls (ambulanceCallStage); one that has
+ * arrived rules out cancelling, as a vehicle does.
+ */
+export function incidentActions(
+  incidentStatus: string, dispatchStatuses: readonly string[], ambulanceStages: readonly string[] = [],
+): {
   modify: boolean; dispatch: boolean; additionalDispatch: boolean; cancel: boolean;
 } {
   const s = normalizeIncidentStatus(incidentStatus);
@@ -169,7 +192,7 @@ export function incidentActions(incidentStatus: string, dispatchStatuses: readon
     modify: s === 'NEW',
     dispatch: !closed && !hasOpen,
     additionalDispatch: !closed && hasOpen,
-    cancel: canCancelIncident(incidentStatus, dispatchStatuses),
+    cancel: canCancelIncident(incidentStatus, [...dispatchStatuses, ...ambulanceStages]),
   };
 }
 

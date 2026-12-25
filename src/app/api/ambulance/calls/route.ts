@@ -5,12 +5,13 @@ import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { minutesBetween } from '@/lib/ambulance/call-lifecycle';
 import { hasAmbulancePickupCoordinateColumns, parseIncidentCoordinates } from '@/lib/incidents/coordinates';
 /**
  * Ambulance Dispatch Calls API
  * Auto-creates `ambulance_calls` table.
  *
- * Lifecycle: CALL_RECEIVED → DISPATCHED → ON_SCENE → TRANSPORTING → AT_HOSPITAL → CLEARED
+ * Lifecycle: src/lib/ambulance/call-lifecycle.ts
  *
  * GET  /api/ambulance/calls?status=&date=&vehicleId=
  * POST /api/ambulance/calls  — log new emergency call
@@ -19,6 +20,8 @@ import { hasAmbulancePickupCoordinateColumns, parseIncidentCoordinates } from '@
  * pickupLocationSource, from GPS or a map pin) is stored once migration
  * 20261222090100_ambulance_call_pickup_coordinates has added its columns.
  */
+
+const UUID_RE = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 export async function GET(req: NextRequest) {
 
@@ -42,7 +45,7 @@ export async function GET(req: NextRequest) {
 
         if (status)    { conds.push(`c.status = $${pi++}`);      params.push(status); }
         if (vehicleId) { conds.push(`c.vehicle_id = $${pi++}`);  params.push(vehicleId); }
-        if (date)      { conds.push(`DATE(c.call_received_at) = $${pi++}`); params.push(date); }
+        if (date)      { conds.push(`DATE(c.call_received_at) = $${pi++}::date`); params.push(date); }
 
         const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
 
@@ -66,27 +69,27 @@ export async function GET(req: NextRequest) {
           `SELECT c.*,
                   v.plate_number AS vehicle_plate,
                   v.model AS vehicle_model,
-                  CONCAT(d.first_name, ' ', d.last_name) AS driver_name
+                  NULLIF(TRIM(CONCAT(d.first_name, ' ', d.last_name)), '') AS driver_name
              FROM ambulance_calls c
              LEFT JOIN vehicles v ON v.id = c.vehicle_id
-             LEFT JOIN drivers d  ON d.id = c.driver_id
+             LEFT JOIN drivers d  ON d.id::text = c.driver_id::text
              ${where}
              ORDER BY c.call_received_at DESC
              LIMIT $${pi}`,
           ...params, limit
-        ).catch(() => [] as CallRow[]);
+        );
 
         // Summary stats (all-time / today)
         const today = new Date().toISOString().slice(0, 10);
         type StatRow = { status: string; cnt: bigint };
         const stats = await tx.$queryRawUnsafe<StatRow[]>(
           `SELECT status, COUNT(*) AS cnt FROM ambulance_calls GROUP BY status`
-        ).catch(() => [] as StatRow[]);
+        );
 
         type AvgRow = { avg_response: number | null };
         const avgResponse = await tx.$queryRawUnsafe<AvgRow[]>(
           `SELECT AVG(response_time_min) AS avg_response FROM ambulance_calls WHERE response_time_min IS NOT NULL AND DATE(call_received_at) >= NOW() - INTERVAL '30 days'`
-        ).catch(() => [{ avg_response: null }]);
+        );
 
         const statusMap = Object.fromEntries(stats.map(s => [s.status, Number(s.cnt)]));
 
@@ -101,14 +104,16 @@ export async function GET(req: NextRequest) {
             callReceivedAt: c.call_received_at, dispatchedAt: c.dispatched_at,
             onSceneAt: c.on_scene_at, transportStartAt: c.transport_start_at,
             atHospitalAt: c.at_hospital_at, clearedAt: c.cleared_at,
-            responseTimeMin: c.response_time_min, sceneTimeMin: c.scene_time_min,
-            transportTimeMin: c.transport_time_min, notes: c.notes,
+            responseTimeMin: c.response_time_min, // From the timestamps: scene_time_min was once saved from the time of the call.
+            sceneTimeMin: minutesBetween(c.on_scene_at, c.transport_start_at),
+            transportTimeMin: minutesBetween(c.transport_start_at, c.at_hospital_at), notes: c.notes,
             pickupLat: c.pickup_latitude ?? null, pickupLng: c.pickup_longitude ?? null,
             pickupAccuracyM: c.pickup_accuracy_m ?? null, pickupLocationSource: c.pickup_location_source ?? null,
           })),
           stats: {
             callReceived:  statusMap['CALL_RECEIVED']  ?? 0,
             dispatched:    statusMap['DISPATCHED']      ?? 0,
+            enRoute:       statusMap['EN_ROUTE']        ?? 0,
             onScene:       statusMap['ON_SCENE']        ?? 0,
             transporting:  statusMap['TRANSPORTING']    ?? 0,
             atHospital:    statusMap['AT_HOSPITAL']     ?? 0,
@@ -157,6 +162,9 @@ export async function POST(req: NextRequest) {
         if (!pickupText) {
           return NextResponse.json({ error: 'Pickup location is required' }, { status: 400 });
         }
+        if (driverId && !UUID_RE.test(String(driverId))) {
+          return NextResponse.json({ error: 'driverId is not valid' }, { status: 400 });
+        }
         const storePoint = point !== null && await hasAmbulancePickupCoordinateColumns(tx);
 
         // Generate call number: AMB-YYYYMMDD-XXXX
@@ -183,7 +191,7 @@ export async function POST(req: NextRequest) {
         type NewCall = { id: string; call_no: string };
         const [call] = await tx.$queryRawUnsafe<NewCall[]>(
           `INSERT INTO ambulance_calls (${columns.join(', ')})
-           VALUES (${values.map((_, i) => `$${i + 1}`).join(', ')})
+           VALUES (${values.map((_, i) => (columns[i] === 'driver_id' ? `$${i + 1}::uuid` : `$${i + 1}`)).join(', ')})
            RETURNING id, call_no`,
           ...values,
         );
