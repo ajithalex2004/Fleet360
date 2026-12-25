@@ -20,7 +20,8 @@ function fixture(){return {
  $queryRawUnsafe:vi.fn().mockResolvedValue([]),$queryRaw:vi.fn().mockResolvedValue([]),
  tripSchedule:{findFirst:vi.fn().mockResolvedValue(trip),update:vi.fn().mockResolvedValue(trip)},
  busTripDisruption:{findFirst:vi.fn().mockResolvedValue(disruption),create:vi.fn().mockImplementation(async({data})=>({...data,id:'disruption'})),update:vi.fn().mockImplementation(async({data})=>({...disruption,...data}))},
- tripIncident:{create:vi.fn().mockResolvedValue({id:'incident'}),updateMany:vi.fn().mockResolvedValue({count:1})},
+ $executeRawUnsafe:vi.fn().mockResolvedValue(1),
+ tripIncident:{create:vi.fn().mockResolvedValue({id:'incident',incidentNo:'DIS-1'}),findFirst:vi.fn().mockResolvedValue({status:'INVESTIGATING'}),updateMany:vi.fn().mockResolvedValue({count:1})},
  tripPassenger:{count:vi.fn().mockResolvedValue(12)},
  vehicle:{findFirst:vi.fn().mockResolvedValue({id:'new-bus',licensePlate:'TEST-BUS',seatingCapacity:20})},
  driver:{findFirst:vi.fn().mockResolvedValue({id:'new-driver',name:'Test driver'})},
@@ -42,6 +43,27 @@ describe('guided disruption response',()=>{
   first.requestHash=f.busTripDisruption.create.mock.calls[0][0].data.requestHash;f.busTripDisruption.findFirst.mockResolvedValue(first);f.tripIncident.create.mockClear();mocks.publish.mockClear();
   expect(await reportDisruption(tx(f),'tenant-a','dispatcher','trip',report)).toEqual(first);expect(f.tripIncident.create).not.toHaveBeenCalled();expect(mocks.publish).not.toHaveBeenCalled();
   await expect(reportDisruption(tx(f),'tenant-a','dispatcher','trip',{...report,reason:'Changed breakdown details'})).rejects.toThrow('different details');
+ });
+ it('raises a breakdown alert in the same transaction and hands over the incident once',async()=>{
+  const f=fixture();f.busTripDisruption.findFirst.mockResolvedValue(null);const opened=vi.fn();
+  const first=await reportDisruption(tx(f),'tenant-a','dispatcher','trip',{...report,location:'E11'},opened);
+  const alerts=mocks.publish.mock.calls.filter(([e])=>e.eventType==='alert.condition_detected');
+  expect(alerts).toHaveLength(1);expect(alerts[0][1]).toBe(f);
+  expect(alerts[0][0]).toMatchObject({tenantId:'tenant-a',payload:{code:'VEHICLE_BREAKDOWN',subjectId:'old-bus',severity:'HIGH',dedupeKey:'bus-disruption:disruption',title:'Trip T1 disrupted'}});
+  expect(opened.mock.calls).toEqual([['incident']]);
+  expect(f.tripIncident.create.mock.calls[0][0].data.incidentNo).toMatch(/^DIS-\d{8}-[0-9A-F]{6}$/);
+  first.requestHash=f.busTripDisruption.create.mock.calls[0][0].data.requestHash;f.busTripDisruption.findFirst.mockResolvedValue(first);mocks.publish.mockClear();
+  await reportDisruption(tx(f),'tenant-a','dispatcher','trip',{...report,location:'E11'},opened);
+  expect(opened).toHaveBeenCalledTimes(1);expect(mocks.publish).not.toHaveBeenCalled();
+ });
+ it('fails the report when its alert cannot be stored',async()=>{
+  const f=fixture();f.busTripDisruption.findFirst.mockResolvedValue(null);const opened=vi.fn();
+  mocks.publish.mockImplementation(async(e:{eventType:string})=>{if(e.eventType==='alert.condition_detected')throw new Error('outbox unavailable');return{eventId:'event'};});
+  await expect(reportDisruption(tx(f),'tenant-a','dispatcher','trip',report,opened)).rejects.toThrow('outbox unavailable');expect(opened).not.toHaveBeenCalled();
+ });
+ it.each([['INVESTIGATING',1],['RESOLVED',0],['CANCELLED',0]])('announces the closure of a %s incident %i time(s)',async(status,times)=>{
+  const f=fixture();const closed=vi.fn();f.busTripDisruption.findFirst.mockResolvedValue({...disruption,status:'RECOVERED',version:2});f.tripIncident.findFirst.mockResolvedValue({status});
+  await commandDisruption(tx(f),'tenant-a','dispatcher','trip','disruption',{action:'resolve',expectedVersion:2,notes:'Passengers delivered safely'},closed);expect(closed).toHaveBeenCalledTimes(times as number);
  });
  it('denies foreign trips and serializes on the tenant-owned trip row',async()=>{
   const f=fixture();f.tripSchedule.findFirst.mockResolvedValue(null);

@@ -70,7 +70,7 @@ async function notifyStaff(tenantId: string, channels: EventChannels, msg: {
 
 interface IncidentSummary {
   incident_no: string | null; incident_type: string | null; severity: string | null; status: string | null;
-  location: string | null; description: string | null; vehicle: string | null;
+  location: string | null; description: string | null; vehicle: string | null; trip?: string | null;
 }
 
 /** "Incident Reported" / "Incident Closed" to operations staff. */
@@ -81,9 +81,10 @@ export async function notifyIncident(
     const channels = await eventChannels(event);
     const [i] = await withTenantRls(prisma, tenantId, (tx) => tx.$queryRawUnsafe<IncidentSummary[]>(
       `SELECT i.incident_no, i.incident_type, i.severity, i.status, i.location, i.description,
-              COALESCE(v.vehicle_code, v.plate_number) AS vehicle
+              COALESCE(v.vehicle_code, v.plate_number) AS vehicle, t.trip_number AS trip
          FROM operations.incidents i
          LEFT JOIN vehicles v ON v.id::text = i.vehicle_id::text
+         LEFT JOIN trip_schedules t ON t.id::text = i.schedule_id::text AND t.tenant_id::text = i.tenant_id::text
         WHERE i.id::text = $1 AND i.tenant_id::text = $2 LIMIT 1`,
       incidentId, tenantId,
     ));
@@ -94,6 +95,7 @@ export async function notifyIncident(
       `${words(i.incident_type)} · severity ${words(i.severity) || 'not set'}`,
       i.location ? `Location: ${i.location}` : 'Location: not given',
       ...(i.vehicle ? [`Vehicle: ${i.vehicle}`] : []),
+      ...(i.trip ? [`Trip: ${i.trip}`] : []),
       ...(i.description ? [i.description.slice(0, 300)] : []),
     ];
     await notifyStaff(tenantId, channels, {

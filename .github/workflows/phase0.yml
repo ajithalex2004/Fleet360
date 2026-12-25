@@ -382,11 +382,11 @@ jobs:
           DATABASE_URL: ${{ env.APP_DATABASE_URL }}
         run: node scripts/check-rls-enforcement.mjs
 
-      - name: Leasing lifecycle, return-workflow + repair vehicle-status + PM plan integration suites
+      - name: Leasing lifecycle, return-workflow + repair vehicle-status + PM plan + bus disruption alert integration suites
         env:
           DATABASE_URL: ${{ env.APP_DATABASE_URL }}
           TEST_DATABASE_URL: ${{ env.APP_DATABASE_URL }}
-        run: npx vitest run tests/integration/leasing-lifecycle-postgres.test.ts tests/integration/leasing-return-workflow-postgres.test.ts tests/integration/maintenance-vehicle-status-postgres.test.ts tests/integration/pm-plan-repeats-postgres.test.ts
+        run: npx vitest run tests/integration/leasing-lifecycle-postgres.test.ts tests/integration/leasing-return-workflow-postgres.test.ts tests/integration/maintenance-vehicle-status-postgres.test.ts tests/integration/pm-plan-repeats-postgres.test.ts tests/integration/bus-disruption-alerts-postgres.test.ts
 
       - name: Record the evidence
         if: always()

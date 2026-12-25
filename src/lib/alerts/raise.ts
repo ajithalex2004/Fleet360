@@ -18,6 +18,7 @@
  * for cases where dropping an alert is worse than dropping the action.
  */
 
+import type { Prisma } from '@prisma/client';
 import { getEventBus }                            from '@/events/event-bus';
 import { ALERT_CONDITION_DETECTED }                from '@/events/contracts/alert.events';
 import type { AlertConditionDetectedPayload, AlertSubjectType, AlertSeverityOverride } from '@/events/contracts/alert.events';
@@ -39,6 +40,12 @@ export interface RaiseAlertArgs {
   actor?:       string;
   /** When true, publish errors propagate instead of being swallowed. */
   throwOnError?: boolean;
+  /**
+   * Publish inside this transaction, so the alert and the change commit
+   * together. Errors then always propagate: a failed statement has already
+   * aborted the transaction.
+   */
+  tx?: Prisma.TransactionClient;
 }
 
 export async function raiseAlert(args: RaiseAlertArgs): Promise<{ eventId?: string }> {
@@ -63,10 +70,10 @@ export async function raiseAlert(args: RaiseAlertArgs): Promise<{ eventId?: stri
       correlationId: args.correlationId,
       actor:         args.actor,
       payload,
-    });
+    }, args.tx);
     return { eventId };
   } catch (err) {
-    if (args.throwOnError) throw err;
+    if (args.throwOnError || args.tx) throw err;
     console.warn(`[raiseAlert] publish failed for ${args.code}:${args.subjectId} —`, err);
     return {};
   }

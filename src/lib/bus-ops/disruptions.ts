@@ -4,6 +4,9 @@ import { assessChecklist } from '@/lib/bus-pretrip-checklist';
 import { getEventBus } from '@/events/event-bus';
 import { TRIP_DISRUPTION_UPDATED } from '@/events/contracts/trip.events';
 import { writeRequiredAudit } from '@/lib/audit';
+import { raiseAlert } from '@/lib/alerts/raise';
+import { COMPLETED_STATUS_VALUES } from '@/lib/incidents/dispatch-lifecycle';
+import { incidentSourceColumnsExist } from '@/lib/incidents/source';
 import { withAssignmentLocks } from './assignment-txn';
 import { validateResourceAssignment } from './validate-assignment';
 import type { ReportDisruptionInput, DisruptionCommand } from './disruption-input';
@@ -35,8 +38,14 @@ async function lockedSchedule(tx:Prisma.TransactionClient,tenantId:string,schedu
 async function audit(tx:Prisma.TransactionClient,tenantId:string,actor:string,id:string,details:string){
  await writeRequiredAudit({tenantId,userId:actor,entityType:'BusTripDisruption',entityId:id,action:'UPDATE',details},tx);
 }
-/** All callers own a tenant-RLS transaction; no transports or nested transactions. */
-export async function reportDisruption(tx:Prisma.TransactionClient,tenantId:string,actor:string,scheduleId:string,input:ReportDisruptionInput){
+/** DIS-20261225-3F2B6C: short enough for the text messages it appears in. */
+const disruptionNo=(now:Date)=>`DIS-${now.toISOString().slice(0,10).replace(/-/g,'')}-${randomUUID().slice(0,6).toUpperCase()}`;
+/**
+ * All callers own a tenant-RLS transaction; no transports or nested transactions.
+ * `onIncident` receives the incident a new report opened (not a repeated one), or
+ * the one a resolution closed. Start its follow-ups after the transaction returns.
+ */
+export async function reportDisruption(tx:Prisma.TransactionClient,tenantId:string,actor:string,scheduleId:string,input:ReportDisruptionInput,onIncident?:(incidentId:string)=>void){
  const trip=await lockedSchedule(tx,tenantId,scheduleId);
  const requestHash=createHash('sha256').update(JSON.stringify({scheduleId,...input})).digest('hex');
  const prior=await tx.busTripDisruption.findFirst({where:{tenantId,requestKey:input.requestKey}});
@@ -45,16 +54,24 @@ export async function reportDisruption(tx:Prisma.TransactionClient,tenantId:stri
  if(await tx.busTripDisruption.findFirst({where:{tenantId,scheduleId,status:{not:'RESOLVED'}}})) throw new DisruptionError(409,'This trip already has an open disruption');
  const now=new Date();
  const incident=await tx.tripIncident.create({data:{tenantId,scheduleId,routeId:trip.routeId,vehicleId:trip.vehicleId,driverId:trip.driverId,
-  incidentNo:`DIS-${randomUUID()}`,incidentDate:now,incidentType:'BREAKDOWN',severity:input.severity,location:input.location,description:input.reason,moduleSource:'BUS_OPS',status:'OPEN'}});
+  incidentNo:disruptionNo(now),incidentDate:now,incidentType:'BREAKDOWN',severity:input.severity,location:input.location,description:input.reason,moduleSource:'BUS_OPS',status:'OPEN'}});
+ if(await incidentSourceColumnsExist(tx))await tx.$executeRawUnsafe(`UPDATE operations.incidents SET incident_source='CONTROL_ROOM' WHERE id::text=$1 AND tenant_id::text=$2`,incident.id,tenantId);
  const disruption=await tx.busTripDisruption.create({data:{tenantId,scheduleId,requestKey:input.requestKey,requestHash,incidentId:incident.id,
   reason:input.reason,location:input.location,severity:input.severity,originalVehicleId:trip.vehicleId,originalDriverId:trip.driverId,
   originalArrivalTime:trip.arrivalTime,reportedBy:actor,reportedAt:now}});
  const event=await getEventBus().publish({eventType:TRIP_DISRUPTION_UPDATED,aggregateType:'TripSchedule',aggregateId:scheduleId,tenantId,actor,sourceModule:'bus-ops',
   payload:{scheduleId,tripNumber:trip.tripNumber,disruptionId:disruption.id,stage:'REPORTED',updateText:'Service is disrupted. Operations is arranging a replacement; a revised arrival time will follow.'}},tx);
+ // The same alert an ordinary bus breakdown raises. Its key is this disruption, so an
+ // older alert left open for the same bus does not hide it.
+ await raiseAlert({tenantId,actor,code:'VEHICLE_BREAKDOWN',sourceModule:'bus-ops',subjectType:trip.vehicleId?'Vehicle':'Other',subjectId:trip.vehicleId ?? incident.id,
+  dedupeKey:`bus-disruption:${disruption.id}`,severity:input.severity,title:`Trip ${trip.tripNumber ?? scheduleId} disrupted`,
+  description:[input.reason,input.location?`Location: ${input.location}.`:null,'Assign a replacement on the trip page.'].filter(Boolean).join(' '),
+  context:{incidentId:incident.id,incidentNo:incident.incidentNo,incidentType:'BREAKDOWN',disruptionId:disruption.id,scheduleId,tripNumber:trip.tripNumber,vehicleId:trip.vehicleId,driverId:trip.driverId,location:input.location ?? null},tx});
+ onIncident?.(incident.id);
  await audit(tx,tenantId,actor,disruption.id,JSON.stringify({action:'report',incidentId:incident.id,reason:input.reason,vehicleId:trip.vehicleId,driverId:trip.driverId}));
  return tx.busTripDisruption.update({where:{id:disruption.id},data:{reportEventId:event.eventId}});
 }
-export async function commandDisruption(tx:Prisma.TransactionClient,tenantId:string,actor:string,scheduleId:string,id:string,input:DisruptionCommand){
+export async function commandDisruption(tx:Prisma.TransactionClient,tenantId:string,actor:string,scheduleId:string,id:string,input:DisruptionCommand,onIncident?:(incidentId:string)=>void){
  const trip=await lockedSchedule(tx,tenantId,scheduleId);
  const current=await tx.busTripDisruption.findFirst({where:{id,tenantId,scheduleId}});
  if(!current) throw new DisruptionError(404,'Disruption not found');
@@ -63,8 +80,11 @@ export async function commandDisruption(tx:Prisma.TransactionClient,tenantId:str
  if(input.action==='resolve'){
   if(current.status==='RESOLVED') throw new DisruptionError(409,'Disruption is already resolved');
   if(current.status!=='RECOVERED' && trip.status!=='CANCELLED') throw new DisruptionError(409,'Assign and inspect a substitute before closing the disruption');
+  const before=await tx.tripIncident.findFirst({where:{id:current.incidentId,tenantId,scheduleId},select:{status:true}});
   const incident=await tx.tripIncident.updateMany({where:{id:current.incidentId,tenantId,scheduleId},data:{status:'RESOLVED',resolvedAt:now,resolvedBy:actor,actionTaken:input.notes}});
   if(incident.count!==1)throw new DisruptionError(409,'Linked incident is unavailable; reconcile before closing');
+  // Already closed or cancelled on the Incidents screen: staff have been told.
+  if(![...COMPLETED_STATUS_VALUES,'CANCELLED'].includes(before?.status ?? ''))onIncident?.(current.incidentId);
   const labels=trip.status==='CANCELLED'?null:await resourceLabels(tx,tenantId,current.replacementVehicleId,current.replacementDriverId);
   const event=await getEventBus().publish({eventType:TRIP_DISRUPTION_UPDATED,aggregateType:'TripSchedule',aggregateId:scheduleId,tenantId,actor,sourceModule:'bus-ops',
    payload:{scheduleId,tripNumber:trip.tripNumber,disruptionId:id,stage:'RESOLVED',updateText:!labels?'The disrupted trip has been cancelled. Contact transport operations for assistance.':`Operations has confirmed the disruption response is complete. Replacement bus ${labels.vehicle}, driver ${labels.driver}; destination arrival ${current.revisedEta ? localTime(current.revisedEta) : 'see trip details'}.`}},tx);

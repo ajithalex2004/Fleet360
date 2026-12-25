@@ -6,6 +6,7 @@ import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 import { reportDisruptionSchema } from '@/lib/bus-ops/disruption-input';
 import { reportDisruption,DisruptionError } from '@/lib/bus-ops/disruptions';
+import { afterIncidentReported } from '@/lib/incidents/follow-up';
 import { loadRiderRules } from '@/lib/bus-ops/rider-notifications';
 import { TRIP_DISRUPTION_UPDATED } from '@/events/contracts/trip.events';
 export async function GET(req:NextRequest,props:{params:Promise<{id:string}>}){
@@ -31,7 +32,9 @@ export async function POST(req:NextRequest,props:{params:Promise<{id:string}>}){
  const parsed=reportDisruptionSchema.safeParse(await req.json().catch(()=>null));
  if(!parsed.success)return NextResponse.json({error:'Invalid disruption report',issues:parsed.error.issues},{status:400});
  const {id}=await props.params;
- try{const result=await withTenantRls(prisma,auth.tenantId,tx=>reportDisruption(tx,auth.tenantId,auth.userId!,id,parsed.data));
+ let opened:string|null=null;
+ try{const result=await withTenantRls(prisma,auth.tenantId,tx=>reportDisruption(tx,auth.tenantId,auth.userId!,id,parsed.data,incidentId=>{opened=incidentId;}));
+  if(opened)afterIncidentReported(auth.tenantId,opened);
   return NextResponse.json(result,{status:201});
  }catch(error){if(error && typeof error==='object' && 'code' in error && error.code==='P2002')return NextResponse.json({error:'A conflicting report already exists; refresh the disruption history'},{status:409});
   if(error instanceof DisruptionError)return NextResponse.json({error:error.message},{status:error.status});
