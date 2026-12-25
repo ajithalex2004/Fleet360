@@ -15,6 +15,7 @@ vi.mock('next/server', async () => await import('next/server.js'));
 const m = vi.hoisted(() => ({
   call: null as Record<string, unknown> | null,
   incident: null as Record<string, unknown> | null,
+  vehicle: null as Record<string, unknown> | null, driver: true, otherCall: null as string | null,
   dispatches: [] as string[],
   executes: [] as Array<{ sql: string; args: unknown[] }>,
   queries: [] as string[],
@@ -25,6 +26,9 @@ const tx = {
     m.queries.push(sql);
     if (/information_schema/.test(sql)) return [{ n: (args[2] as string[]).length }];
     if (/SELECT call_no, status FROM ambulance_calls/.test(sql)) return m.call ? [m.call] : [];
+    if (/SELECT call_no FROM ambulance_calls/.test(sql)) return m.otherCall ? [{ call_no: m.otherCall }] : [];
+    if (/^SELECT status, COALESCE\(vehicle_code/.test(sql)) return m.vehicle ? [m.vehicle] : [];
+    if (/FROM drivers/.test(sql)) return m.driver ? [{ id: args[0] }] : [];
     if (/FROM ambulance_calls c/.test(sql)) return m.call ? [m.call] : [];
     if (/FROM operations\.incident_dispatches/.test(sql)) return m.dispatches.map((status) => ({ status }));
     if (/FROM operations\.incidents/.test(sql)) return m.incident ? [m.incident] : [];
@@ -46,6 +50,7 @@ vi.mock('@/lib/incidents/follow-up', () => ({ afterAmbulanceStep: m.step, afterI
 
 import { NextRequest } from 'next/server';
 import { PATCH } from '@/app/api/ambulance/calls/[id]/route';
+import { canAssignAmbulance, freeAmbulances, toAmbulanceOption, toDriverOption } from '@/lib/ambulance/assign-options';
 import { minutesBetween, nextCallStatus } from '@/lib/ambulance/call-lifecycle';
 import { ambulanceCallStage, deriveIncidentStatus, incidentActions } from '@/lib/incidents/dispatch-lifecycle';
 
@@ -65,6 +70,7 @@ const incidentStatus = () => m.executes.filter((e) => /UPDATE operations\.incide
 beforeEach(() => {
   m.call = null; m.incident = { id: 'inc-1', status: 'NEW', incident_no: 'INC-1' }; m.dispatches = [];
   m.executes = []; m.queries = [];
+  m.vehicle = { status: 'AVAILABLE', name: 'A-1' }; m.driver = true; m.otherCall = null;
   m.step.mockClear(); m.closed.mockClear();
 });
 
@@ -101,12 +107,12 @@ describe('moving a call', () => {
   });
 
   it('casts its UUID columns and locks the row', async () => {
-    m.call = call('CALL_RECEIVED');
+    m.call = call('CALL_RECEIVED', { vehicle_id: null });
     await patch({ action: 'assign', vehicleId: 'v1', driverId: '11111111-1111-4111-8111-111111111111' });
-    expect(saved().sql).toContain('driver_id = $2::uuid');
+    expect(saved().sql).toContain('driver_id = COALESCE($2::uuid, driver_id)');
     expect(saved().sql).toContain('id::text = $4');
     expect(m.queries.find((q) => /FROM ambulance_calls c/.test(q))).toContain('FOR UPDATE');
-    expect((await patch({ action: 'assign', driverId: 'x' })).status).toBe(400);
+    expect((await patch({ action: 'assign', vehicleId: 'v1', driverId: 'x' })).status).toBe(400);
   });
 
   it.each([['DISPATCHED', 'EN_ROUTE'], ['ON_SCENE', null], ['TRANSPORTING', null]] as const)('announces the step after %s', async (from, to) => {
@@ -121,6 +127,55 @@ describe('moving a call', () => {
     expect((await patch({ action: 'advance', to: 'CLEARED' })).status).toBe(400);
     expect(m.step).not.toHaveBeenCalled();
     expect(m.executes).toEqual([]);
+  });
+});
+
+describe('assigning an ambulance', () => {
+  const none = { vehicle_id: null, vehicle: null };
+  const assign = (over: Record<string, unknown> = {}) => patch({ action: 'assign', vehicleId: 'v1', ...over });
+
+  it('dispatches a waiting call and marks the ambulance as out', async () => {
+    m.call = call('CALL_RECEIVED', none);
+    expect(await assign()).toEqual({ status: 200, body: { ok: true, newStatus: 'DISPATCHED' } });
+    expect(saved().sql).toContain("status = 'DISPATCHED', dispatched_at = NOW()");
+    expect(m.executes.some((e) => /UPDATE vehicles SET status = 'DISPATCHED'/.test(e.sql) && e.args[0] === 'v1' && e.args[1] === 'tenant-a')).toBe(true);
+    expect(m.step).toHaveBeenCalledWith('tenant-a', 'call-1', 'DISPATCHED');
+  });
+
+  it.each(['DISPATCHED', 'ON_SCENE', 'AT_HOSPITAL'])('keeps the status and times of a call that is %s', async (status) => {
+    m.call = call(status, none);
+    expect((await assign()).body).toEqual({ ok: true, newStatus: status });
+    expect(saved().sql).not.toMatch(/status =|dispatched_at/);
+    expect(notes()).toEqual(['Ambulance A-1 assigned (call AMB-1)']);
+    expect(incidentStatus()).toEqual([]);
+    expect(m.step).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no ambulance chosen', () => {}, { vehicleId: '' }, 400],
+    ['a cleared call', () => { m.call = call('CLEARED', none); }, {}, 409],
+    ['a call that has an ambulance', () => { m.call = call('DISPATCHED'); }, {}, 409],
+    ['a vehicle that is not an ambulance of this tenant', () => { m.vehicle = null; }, {}, 404],
+    ['an ambulance in maintenance', () => { m.vehicle = { status: 'MAINTENANCE', name: 'A-1' }; }, {}, 409],
+    ['an ambulance on another open call', () => { m.otherCall = 'AMB-2'; }, {}, 409],
+    ['an unknown driver', () => { m.driver = false; }, { driverId: '11111111-1111-4111-8111-111111111111' }, 404],
+  ] as const)('refuses %s and saves nothing', async (_name, set, over, status) => {
+    m.call = call('CALL_RECEIVED', none);
+    set();
+    expect((await assign(over)).status).toBe(status);
+    expect(m.executes).toEqual([]);
+    expect(m.step).not.toHaveBeenCalled();
+  });
+
+  it('offers named, available ambulances that no open call holds', () => {
+    const v = (id: string, status: string) => toAmbulanceOption({ id, status, plateNumber: `P-${id}`, model: 'Sprinter' });
+    const free = freeAmbulances([v('1', 'AVAILABLE'), v('2', 'AVAILABLE'), v('3', 'MAINTENANCE'), v('4', 'AVAILABLE')], [
+      { status: 'CALL_RECEIVED', vehicleId: '2' }, { status: 'CLEARED', vehicleId: '4' },
+    ]);
+    expect(free.map((f) => f.label)).toEqual(['P-1 · Sprinter', 'P-4 · Sprinter']);
+    expect(toDriverOption({ id: 'd', firstName: 'Sara', lastName: null, name: 'x' }).name).toBe('Sara');
+    expect(canAssignAmbulance({ status: 'DISPATCHED', vehicleId: null })).toBe(true);
+    expect(canAssignAmbulance({ status: 'CLEARED', vehicleId: null })).toBe(false);
   });
 });
 
