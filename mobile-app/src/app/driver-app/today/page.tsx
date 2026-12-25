@@ -31,6 +31,7 @@ import {
   X,
 } from 'lucide-react';
 import { getApiEndpoint } from '@/lib/api-endpoint';
+import DriverSosButton from '@/components/driver/DriverSosButton';
 import IncidentJobsCard from '@/components/driver/IncidentJobsCard';
 import { MobileSettingsMenu } from '@/components/mobile/MobileSettingsMenu';
 import { useMobileI18n } from '@/contexts/MobileLanguageContext';
@@ -2706,7 +2707,9 @@ export default function DriverTodayPage() {
       sigCurrentStroke.length > 0 ? [...sigStrokes, sigCurrentStroke] : sigStrokes;
 
     return (
-      <div className="min-h-screen bg-slate-100 pb-16 text-slate-900">
+      <div className="min-h-screen bg-slate-100 pb-28 text-slate-900">
+        {/* Same key as on the job list, so an SOS in progress survives switching screens */}
+        <DriverSosButton key="driver-sos" tr={tr} getAuthHeaders={getAuthHeaders} liveCoordsRef={driverCoordsRef} />
         {/* Top Bar */}
         <header className="sticky top-0 z-30 bg-blue-600 text-white px-4 py-3.5 shadow-md flex items-center justify-between">
           <button
@@ -3739,7 +3742,9 @@ export default function DriverTodayPage() {
   const activeBroadcasts = broadcastMessages.filter(isMessageActiveAndUnacknowledged);
 
   return (
-    <div className="min-h-screen bg-slate-100 pb-20 text-slate-900">
+    <div className="min-h-screen bg-slate-100 pb-28 text-slate-900">
+      {/* Same key as on the job detail, so an SOS in progress survives switching screens */}
+      <DriverSosButton key="driver-sos" tr={tr} getAuthHeaders={getAuthHeaders} liveCoordsRef={driverCoordsRef} />
       {/* Blue Header Matching LogiXL-Connect DashboardScreen */}
       <header className="bg-blue-600 text-white px-5 pt-5 pb-4 shadow-md">
         <div className="max-w-lg mx-auto flex items-center justify-between gap-3">

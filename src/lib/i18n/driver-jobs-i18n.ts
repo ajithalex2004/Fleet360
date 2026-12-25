@@ -363,6 +363,43 @@ export const DRIVER_JOBS_TRANSLATIONS: Record<string, Translation> = {
     ar: 'تستمر المهمة كـ L2. تعذّر بدء مهمتك التالية المخططة؛ سيُسند لك قسم الإرسال مهمتك التالية.',
     hi: 'जॉब L2 के रूप में जारी है। आपका योजनाबद्ध अगला जॉब शुरू नहीं हो सका; डिस्पैच आपका अगला जॉब असाइन करेगा।',
   },
+
+  // ── Emergency SOS ──────────────────────────────────────────────────────────
+  'Emergency SOS': { ar: 'نداء استغاثة طارئ', hi: 'आपातकालीन SOS' },
+  'Send an emergency SOS?': { ar: 'هل تريد إرسال نداء استغاثة طارئ؟', hi: 'क्या आपातकालीन SOS भेजें?' },
+  'The control room will be alerted right away with your name, vehicle and location.': {
+    ar: 'سيتم تنبيه غرفة التحكم فورًا باسمك ومركبتك وموقعك.',
+    hi: 'कंट्रोल रूम को आपके नाम, वाहन और स्थान के साथ तुरंत सूचना दी जाएगी।',
+  },
+  'Send SOS': { ar: 'إرسال نداء الاستغاثة', hi: 'SOS भेजें' },
+  'Medical emergency': { ar: 'حالة طبية طارئة', hi: 'मेडिकल इमरजेंसी' },
+  'Someone is injured or ill': { ar: 'يوجد شخص مصاب أو مريض', hi: 'कोई घायल या बीमार है' },
+  'Sending SOS…': { ar: 'جارٍ إرسال نداء الاستغاثة…', hi: 'SOS भेजा जा रहा है…' },
+  'Keep the app open.': { ar: 'أبقِ التطبيق مفتوحًا.', hi: 'ऐप खुला रखें।' },
+  'SOS sent': { ar: 'تم إرسال نداء الاستغاثة', hi: 'SOS भेज दिया गया' },
+  'The control room has been alerted. Stay safe and keep your phone with you.': {
+    ar: 'تم تنبيه غرفة التحكم. ابقَ في مكان آمن واحتفظ بهاتفك معك.',
+    hi: 'कंट्रोल रूम को सूचना दे दी गई है। सुरक्षित रहें और फ़ोन अपने पास रखें।',
+  },
+  'Incident number:': { ar: 'رقم الحادث:', hi: 'घटना संख्या:' },
+  'Your location could not be included. Tell the control room where you are when they call.': {
+    ar: 'تعذّر إرفاق موقعك. أخبر غرفة التحكم بمكانك عندما تتصل بك.',
+    hi: 'आपका स्थान शामिल नहीं हो सका। कंट्रोल रूम का कॉल आने पर बताएँ कि आप कहाँ हैं।',
+  },
+  'SOS not confirmed': { ar: 'لم يتم تأكيد نداء الاستغاثة', hi: 'SOS की पुष्टि नहीं हुई' },
+  'Your session has ended, so the SOS was not sent. Call for help now, then sign in again.': {
+    ar: 'انتهت جلستك، لذلك لم يُرسل نداء الاستغاثة. اتصل لطلب المساعدة الآن، ثم سجّل الدخول من جديد.',
+    hi: 'आपका सत्र समाप्त हो गया है, इसलिए SOS नहीं भेजा गया। अभी मदद के लिए कॉल करें, फिर दोबारा साइन इन करें।',
+  },
+  'We could not confirm that your SOS reached the control room. Try again, or call for help now.': {
+    ar: 'تعذّر التأكد من وصول نداء الاستغاثة إلى غرفة التحكم. حاول مرة أخرى أو اتصل لطلب المساعدة الآن.',
+    hi: 'हम पुष्टि नहीं कर सके कि आपका SOS कंट्रोल रूम तक पहुँचा। दोबारा कोशिश करें या अभी मदद के लिए कॉल करें।',
+  },
+  'Try SOS again': { ar: 'إعادة إرسال نداء الاستغاثة', hi: 'SOS दोबारा भेजें' },
+  'Call police': { ar: 'اتصل بالشرطة', hi: 'पुलिस को कॉल करें' },
+  'Call ambulance': { ar: 'اتصل بالإسعاف', hi: 'एम्बुलेंस को कॉल करें' },
+  Cancel: { ar: 'إلغاء', hi: 'रद्द करें' },
+  Close: { ar: 'إغلاق', hi: 'बंद करें' },
 };
 
 /** Patterns for text that carries a dynamic part ($1, $2…). */
