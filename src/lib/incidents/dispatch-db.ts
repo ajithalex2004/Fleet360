@@ -293,12 +293,16 @@ export async function listDriverDispatches(tx: Tx, tenantId: string, driverId: s
   );
 }
 
+/** Note type of an SOS acknowledgement (src/lib/incidents/sos-feed.ts). */
+export const SOS_ACK_NOTE = 'SOS_ACK';
+
 /** Writes a line to the incident's timeline (incident_notes). */
 export async function addIncidentNote(tx: Tx, args: {
   tenantId: string; incidentId: string; content: string; author: string; type?: string;
 }): Promise<void> {
   await tx.$executeRawUnsafe(
-    `INSERT INTO incident_notes (incident_id, note_type, content, author, tenant_id) VALUES ($1, $2, $3, $4, $5)`,
+    `INSERT INTO incident_notes (incident_id, note_type, content, author, tenant_id, created_at)
+     VALUES ($1, $2, $3, $4, $5, clock_timestamp())`,
     args.incidentId, args.type ?? 'UPDATE', args.content, args.author, args.tenantId,
   );
 }

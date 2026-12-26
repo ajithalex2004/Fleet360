@@ -13,6 +13,7 @@ import { useIncidentTypes } from '../use-incident-types';
 import { useIncidentPrefs } from '../prefs';
 import { AttachmentPicker, AttachmentsPanel, uploadAttachments } from '../attachments-ui';
 import { sourceLabel } from '@/lib/incidents/source';
+import { OPEN_INCIDENT_EVENT } from '@/lib/incidents/sos-alarm';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 /** Stored status: a dispatch-lifecycle status, or a legacy / Bus Ops value (normalizeIncidentStatus reads both). */
@@ -359,7 +360,7 @@ function IncidentDrawer({ incident, onClose, onUpdated }: { incident: Incident; 
     lifecycle !== 'COMPLETED' && lifecycle !== 'CANCELLED';
 
   const NOTE_TYPE_COLORS: Record<string, string> = {
-    INVESTIGATION: 'text-amber-400', ESCALATION: 'text-red-400', UPDATE: 'text-blue-400', RESOLUTION: 'text-emerald-400',
+    INVESTIGATION: 'text-amber-400', ESCALATION: 'text-red-400', UPDATE: 'text-blue-400', RESOLUTION: 'text-emerald-400', SOS_ACK: 'text-emerald-400',
   };
 
   return (
@@ -501,7 +502,7 @@ function IncidentDrawer({ incident, onClose, onUpdated }: { incident: Incident; 
                 ) : detail.notes.map(n => (
                   <div key={n.id} className="bg-[var(--bg-surface)]/60 rounded-xl p-3">
                     <div className="flex items-center gap-2 mb-1">
-                      <span className={`text-[10px] font-semibold uppercase ${NOTE_TYPE_COLORS[n.note_type] ?? 'text-[var(--text-muted)]'}`}>{n.note_type}</span>
+                      <span className={`text-[10px] font-semibold uppercase ${NOTE_TYPE_COLORS[n.note_type] ?? 'text-[var(--text-muted)]'}`}>{n.note_type.replace(/_/g, ' ')}</span>
                       <span className="text-[var(--text-faint)] text-[10px]">{n.author}</span>
                       <span className="text-slate-700 text-[10px] ml-auto">{fmt(n.created_at, { dateStyle: 'short', timeStyle: 'short' })}</span>
                     </div>
@@ -546,6 +547,7 @@ function IncidentDrawer({ incident, onClose, onUpdated }: { incident: Incident; 
 interface StatCounts { active: number; awaiting: number; enRoute: number; onScene: number; critical: number }
 const EMPTY_COUNTS: StatCounts = { active: 0, awaiting: 0, enRoute: 0, onScene: 0, critical: 0 };
 const PAGE_SIZE = 50;
+const REFRESH_MS = 20_000;
 
 export default function ActiveIncidentsPage() {
   const incidentTypes = useIncidentTypes();
@@ -564,14 +566,16 @@ export default function ActiveIncidentsPage() {
   const [pageCount, setPageCount] = useState(1);
   const [statCounts, setStatCounts] = useState<StatCounts>(EMPTY_COUNTS);
   const [byStatus,  setByStatus]  = useState<{ counts: Partial<Record<IncidentStatus, number>>; total: number }>({ counts: {}, total: 0 });
+  const [loadError, setLoadError] = useState(false);
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const requestSeq  = useRef(0);
 
   // Search, filters and paging run in SQL (GET /api/incidents?view=list), so
   // older incidents are reachable and the KPI counts cover every incident.
-  const load = useCallback(async () => {
+  // `quiet` (the automatic refresh) keeps the rows on screen while it loads.
+  const load = useCallback(async (quiet = false) => {
     const seq = ++requestSeq.current;
-    setLoading(true);
+    if (!quiet) setLoading(true);
     try {
       const params = new URLSearchParams({
         view: 'list', status: statusFilter, severity: sevFilter, type: typeFilter,
@@ -579,30 +583,42 @@ export default function ActiveIncidentsPage() {
       });
       if (query) params.set('q', query);
       const res = await fetch(`/api/incidents?${params}`, { cache: 'no-store' });
-      if (!res.ok || seq !== requestSeq.current) return;
+      if (seq !== requestSeq.current) return;
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const d = await res.json();
       if (seq !== requestSeq.current) return;
+      setLoadError(false);
       setIncidents(d.incidents ?? []);
       setTotal(d.total ?? 0);
       setPageCount(d.pageCount ?? 1);
       setStatCounts(d.counts ?? EMPTY_COUNTS);
       setByStatus({ counts: d.statusCounts ?? {}, total: d.totalIncidents ?? 0 });
       if (typeof d.page === 'number' && d.page !== page) setPage(d.page);
-    } catch { /* silent */ }
+    } catch { if (seq === requestSeq.current) setLoadError(true); }
     finally { if (seq === requestSeq.current) setLoading(false); }
   }, [statusFilter, sevFilter, typeFilter, query, page]);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    const refresh = () => { if (document.visibilityState === 'visible') void load(true); };
+    const t = setInterval(refresh, REFRESH_MS);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', refresh); };
+  }, [load]);
   useEffect(() => () => { if (searchTimer.current) clearTimeout(searchTimer.current); }, []);
 
-  // ?incident=<id> (links from the Incident Map) opens that incident's panel.
+  // ?incident=<id> (links from the Incident Map) opens that incident's panel,
+  // and so does the SOS warning when this page is already open.
   useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get('incident');
-    if (!id) return;
-    fetch(`/api/incidents/${encodeURIComponent(id)}`, { cache: 'no-store' })
+    const open = (id: string) => fetch(`/api/incidents/${encodeURIComponent(id)}`, { cache: 'no-store' })
       .then(r => (r.ok ? r.json() : null))
       .then((d: Incident | null) => { if (d?.id) setSelected(d); })
       .catch(() => { /* the list still loads */ });
+    const id = new URLSearchParams(window.location.search).get('incident');
+    if (id) void open(id);
+    const onOpen = (e: Event) => { void open((e as CustomEvent<string>).detail); };
+    window.addEventListener(OPEN_INCIDENT_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_INCIDENT_EVENT, onOpen);
   }, []);
 
   function handleSearch(v: string) {
@@ -620,7 +636,7 @@ export default function ActiveIncidentsPage() {
           <p className="text-[var(--text-muted)] text-xs mt-0.5">Workflow: New → Dispatched → Job received → Accepted → Moving → Reached location → Completed</p>
         </div>
         <div className="flex gap-2">
-          <button onClick={load} className="text-xs text-[var(--text-muted)] border border-[var(--border-subtle)] px-3 py-2 rounded-xl hover:border-[var(--border-strong)] hover:text-[var(--text-main)] transition-colors">↺</button>
+          <button onClick={() => load()} title="Refresh" className="text-xs text-[var(--text-muted)] border border-[var(--border-subtle)] px-3 py-2 rounded-xl hover:border-[var(--border-strong)] hover:text-[var(--text-main)] transition-colors">↺</button>
           <button onClick={() => setShowNew(true)}
             className="text-sm font-semibold bg-red-600 hover:bg-red-500 text-white px-4 py-2 rounded-xl transition-colors">
             🚨 Report Incident
@@ -694,16 +710,27 @@ export default function ActiveIncidentsPage() {
         </select>
       </div>
 
+      {loadError && (
+        <div role="alert" className="bg-amber-500/10 border border-amber-500/40 rounded-2xl px-5 py-3 flex items-center justify-between gap-3">
+          <span className="text-sm font-medium text-[var(--text-main)]">
+            ⚠️ {incidents.length > 0 ? 'The incidents could not be refreshed. This list may be out of date.' : 'The incidents could not be loaded.'}
+          </span>
+          <button onClick={() => load()} className="text-xs font-semibold border border-amber-500/60 px-3 py-1.5 rounded-lg text-[var(--text-main)]">Try again</button>
+        </div>
+      )}
+
       {/* Incident table */}
       <div className="bg-[var(--bg-surface)]/60 border border-[var(--border-subtle)] rounded-2xl overflow-hidden">
         <div className="px-5 py-3 border-b border-[var(--border-subtle)] flex items-center justify-between">
-          <span className="text-sm text-[var(--text-muted)] font-medium">{total} incident{total !== 1 ? 's' : ''}</span>
+          <span className="text-sm text-[var(--text-muted)] font-medium">{loadError && incidents.length === 0 ? 'Not loaded' : `${total} incident${total !== 1 ? 's' : ''}`}</span>
         </div>
 
         {loading ? (
           <div className="animate-pulse p-4 space-y-3">
             {[...Array(5)].map((_, i) => <div key={i} className="h-12 bg-[var(--bg-surface)] rounded-xl" />)}
           </div>
+        ) : incidents.length === 0 && loadError ? (
+          <p className="py-16 text-center text-sm text-[var(--text-muted)]">Incidents are not available right now.</p>
         ) : incidents.length === 0 ? (
           <div className="py-16 text-center">
             <div className="text-5xl mb-3">🚨</div>
@@ -765,7 +792,7 @@ export default function ActiveIncidentsPage() {
       </div>
 
       {showNew && <ReportModal onClose={() => setShowNew(false)} onCreated={() => { setShowNew(false); load(); }} />}
-      {selected && <IncidentDrawer incident={selected} onClose={() => setSelected(null)} onUpdated={load} />}
+      {selected && <IncidentDrawer incident={selected} onClose={() => setSelected(null)} onUpdated={() => load()} />}
     </div>
   );
 }

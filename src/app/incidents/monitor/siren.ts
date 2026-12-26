@@ -1,6 +1,7 @@
 'use client';
 /**
- * The overspeed siren (IMS guide 3: "an over speeding alert triggers an
+ * The siren for overspeed alerts and driver SOS (src/components/SosAlarm.tsx).
+ * For overspeed (IMS guide 3: "an over speeding alert triggers an
  * audible siren"). A two-tone wail made with Web Audio, so there is no
  * sound file to ship. Browsers only allow audio after the user has
  * interacted with the page, so the context is unlocked on the first click
@@ -12,13 +13,15 @@ const MUTE_KEY = 'incidents.monitor.sirenMuted';
 
 type AudioCtx = AudioContext;
 
-export function useSiren() {
+/** `muteKey` is where the mute switch is remembered; null for a siren that cannot be muted for good. */
+export function useSiren(muteKey: string | null = MUTE_KEY) {
   const ctx = useRef<AudioCtx | null>(null);
+  const playing = useRef<OscillatorNode | null>(null);
   const [muted, setMuted] = useState(false);
   const [blocked, setBlocked] = useState(true);
 
   useEffect(() => {
-    setMuted(window.localStorage.getItem(MUTE_KEY) === '1');
+    setMuted(muteKey !== null && window.localStorage.getItem(muteKey) === '1');
     const unlock = () => {
       try {
         const Ctor = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -33,14 +36,15 @@ export function useSiren() {
       window.removeEventListener('pointerdown', unlock);
       window.removeEventListener('keydown', unlock);
     };
-  }, []);
+  }, [muteKey]);
 
   const toggleMute = useCallback(() => {
     setMuted((m) => {
-      window.localStorage.setItem(MUTE_KEY, m ? '0' : '1');
+      if (muteKey === null) return m;
+      window.localStorage.setItem(muteKey, m ? '0' : '1');
       return !m;
     });
-  }, []);
+  }, [muteKey]);
 
   const mutedRef = useRef(muted);
   mutedRef.current = muted;
@@ -64,7 +68,14 @@ export function useSiren() {
     osc.connect(gain).connect(c.destination);
     osc.start(t0);
     osc.stop(t0 + 3.05);
+    playing.current = osc;
   }, []);
 
-  return { play, muted, toggleMute, blocked };
+  /** Cuts off a siren that is sounding. */
+  const stop = useCallback(() => {
+    try { playing.current?.stop(); } catch { /* already ended */ }
+    playing.current = null;
+  }, []);
+
+  return { play, stop, muted, toggleMute, blocked };
 }

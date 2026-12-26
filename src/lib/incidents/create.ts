@@ -13,7 +13,7 @@ import {
 import { incidentZoneColumnsExist, resolveIncidentZone } from '@/lib/incidents/zone';
 import { incidentContactColumnsExist, type IncidentContact } from '@/lib/incidents/contact';
 import { incidentSourceColumnsExist, type IncidentSource } from '@/lib/incidents/source';
-import { addIncidentNote } from '@/lib/incidents/dispatch-db';
+import { addIncidentNote, SOS_ACK_NOTE } from '@/lib/incidents/dispatch-db';
 import { ACTIVE_STATUS_VALUES } from '@/lib/incidents/dispatch-lifecycle';
 
 type Tx = {
@@ -104,14 +104,22 @@ export async function insertIncident(tx: Tx, a: NewIncident): Promise<{
 }
 
 /** SOS incidents are recognised by how their description starts. */
-const SOS_PREFIX = 'Driver SOS';
+export const SOS_PREFIX = 'Driver SOS';
+/** Timeline lines for later presses start with this (sos-feed.ts reads them). */
+export const SOS_REPEAT_PREFIX = 'SOS pressed again';
 /** A press this long after the first is treated as a new emergency. */
 const SAME_SOS_HOURS = 4;
+
+/** Presses and acknowledgements for one vehicle (or driver) wait for each other. */
+export async function lockSos(tx: Tx, tenantId: string, subject: string | null): Promise<void> {
+  await tx.$executeRawUnsafe(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, `incident-sos:${tenantId}:${subject}`);
+}
 
 /**
  * The incident for an SOS. While an SOS incident for the same vehicle (or
  * driver, when there is no vehicle) is still being worked, another press
- * adds a line to its timeline, at most one every five minutes. A medical press
+ * adds a line to its timeline, at most one every five minutes unless the
+ * driver presses again after the office acknowledged the last one. A medical press
  * on an incident that was not medical makes it MEDICAL (`becameMedical`), so
  * the caller can request the ambulance the first press did not ask for.
  */
@@ -123,7 +131,7 @@ export async function createSosIncident(tx: Tx, a: {
 }> {
   const subject = a.vehicleId ?? a.driverId;
   // Two presses at once must not both find "no open incident".
-  await tx.$executeRawUnsafe(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, `incident-sos:${a.tenantId}:${subject}`);
+  await lockSos(tx, a.tenantId, subject);
   const [open] = await tx.$queryRawUnsafe<Array<{
     id: string; incident_no: string | null; incident_type: string; location: string | null;
   }>>(
@@ -143,7 +151,7 @@ export async function createSosIncident(tx: Tx, a: {
     );
     await addIncidentNote(tx, {
       tenantId: a.tenantId, incidentId: open.id, author: 'System',
-      content: `SOS pressed again as a medical emergency${a.point ? ` at ${pointText(a.point)}` : ''}. ${a.detail}`,
+      content: `${SOS_REPEAT_PREFIX} as a medical emergency${a.point ? ` at ${pointText(a.point)}` : ''}. ${a.detail}`,
     });
     return {
       id: open.id, incidentNo: open.incident_no, created: false, becameMedical: true, incidentType: MEDICAL_INCIDENT,
@@ -154,13 +162,17 @@ export async function createSosIncident(tx: Tx, a: {
   if (open) {
     const [recent] = await tx.$queryRawUnsafe<Array<{ n: bigint | number }>>(
       `SELECT COUNT(*) AS n FROM incident_notes
-        WHERE incident_id::text = $1 AND content LIKE 'SOS pressed again%' AND created_at > NOW() - INTERVAL '5 minutes'`,
+        WHERE incident_id::text = $1 AND content LIKE '${SOS_REPEAT_PREFIX}%' AND created_at > NOW() - INTERVAL '5 minutes'${
+          // A tracking device repeats its alarm by itself, so for it the five minutes always hold.
+          a.driverId ? `
+          AND created_at > COALESCE((SELECT MAX(k.created_at) FROM incident_notes k
+                                      WHERE k.incident_id::text = $1 AND k.note_type = '${SOS_ACK_NOTE}'), '-infinity'::timestamptz)` : ''}`,
       open.id,
     );
     if (Number(recent?.n ?? 0) === 0) {
       await addIncidentNote(tx, {
         tenantId: a.tenantId, incidentId: open.id, author: 'System',
-        content: `SOS pressed again${a.point ? ` at ${pointText(a.point)}` : ''}. ${a.detail}`,
+        content: `${SOS_REPEAT_PREFIX}${a.point ? ` at ${pointText(a.point)}` : ''}. ${a.detail}`,
       });
     }
     return { id: open.id, incidentNo: open.incident_no, created: false, becameMedical: false, incidentType: open.incident_type, location: open.location };

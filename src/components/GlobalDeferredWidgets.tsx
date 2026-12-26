@@ -19,6 +19,11 @@ const NativePushBridgeSync = dynamic(() => import('@/components/NativePushBridge
   ssr: false,
   loading: () => null,
 });
+const SosAlarm = dynamic(() => import('@/components/SosAlarm'), {
+  ssr: false,
+  loading: () => null,
+});
+
 export default function GlobalDeferredWidgets() {
   const [enabled, setEnabled] = useState(false);
 
@@ -41,6 +46,7 @@ export default function GlobalDeferredWidgets() {
       <ImpersonationBanner />
       <SubscriptionBanner />
       <NativePushBridgeSync />
+      <SosAlarm />
     </>
   );
 }
