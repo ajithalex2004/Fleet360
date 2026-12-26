@@ -36,6 +36,7 @@ import {
 } from '@/lib/auth/durable-session-revocation';
 import { prisma } from '@/lib/prisma';
 import { withTenantRls } from '@/lib/rls';
+import { endDriverShift } from '@/lib/dispatch/driver-shift';
 import { recordDrayageDriverLogout } from '@/lib/logistics/drayage-domain';
 
 export const HTTP_ONLY_SESSION_COOKIES = [
@@ -236,6 +237,7 @@ export async function performSessionLogout(request: NextRequest): Promise<NextRe
     } catch (err) {
       console.warn('[auth/logout] driver logout cleanup failed (non-fatal):', err);
     }
+    if (driverLogoutUserId) await endDriverShift({ tenantId: driverLogoutTenantId, userId: driverLogoutUserId });
   }
 
   const attempted = verified.length;

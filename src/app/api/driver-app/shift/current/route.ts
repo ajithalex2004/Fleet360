@@ -17,6 +17,7 @@ export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
+import { checkInDriverForShift } from '@/lib/dispatch/driver-shift';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { requireDriverSession, requireDriverSessionForTenant } from '@/lib/driver-session';
@@ -94,8 +95,9 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: authz.error }, { status: authz.status });
   }
   const { tenantId } = authz;
+  let started: { userId: string; vehicleId: string | null } | null = null;
 
-  return withTenantRls(prisma, tenantId, async (tx) => {
+  const response = await withTenantRls(prisma, tenantId, async (tx) => {
     const ctx = await requireDriverSessionForTenant(req, tenantId);
       if (ctx instanceof NextResponse) return ctx;
 
@@ -144,14 +146,16 @@ export async function POST(req: NextRequest) {
 
       if (body.vehicleId && startOdo && !isNaN(startOdo) && startOdo > 0) {
         await tx.$executeRaw`
-          UPDATE vehicles SET odometer_reading = ${startOdo}, updated_at = NOW() WHERE id = ${body.vehicleId}::uuid
-        `.catch(() => {});
+          UPDATE vehicles SET odometer_reading = ${Math.round(startOdo)}, updated_at = NOW()
+          WHERE id::text = ${body.vehicleId} AND tenant_id::text = ${ctx.tenantId}
+        `;
       }
 
       const rows = await tx.$queryRaw<Array<{ id: string; vehicle_id: string | null; start_odometer: number | string | null; started_at: Date; status: string }>>`
         SELECT id, vehicle_id, start_odometer, started_at, status FROM shifts
         WHERE id = ${newId}::uuid
       `;
+      started = { userId: ctx.userId, vehicleId: body.vehicleId ?? null };
       return NextResponse.json({
         shift: {
           id: rows[0].id,
@@ -162,5 +166,10 @@ export async function POST(req: NextRequest) {
         },
       }, { status: 201 });
   });
+
+  // Once the shift is saved: puts the driver on the dispatch list
+  const shift = started as { userId: string; vehicleId: string | null } | null;
+  if (shift) await checkInDriverForShift({ tenantId, ...shift });
+  return response;
 }
 

@@ -3,6 +3,7 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { withTenantRls } from '@/lib/rls';
+import { endDriverShift } from '@/lib/dispatch/driver-shift';
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 import {
   updateDrayageJobExecutionStatus,
@@ -285,6 +286,7 @@ export async function POST(
           vehiclePlate: body.vehiclePlate ? String(body.vehiclePlate) : null,
         });
       });
+      if (resolvedDriverId) await endDriverShift({ tenantId, userId: resolvedDriverId });
       emitDrayageEvent(tenantId, {
         type: 'telemetry_ping',
         action: 'driver_logout',

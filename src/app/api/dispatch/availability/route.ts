@@ -109,7 +109,8 @@ export async function GET(req: NextRequest) {
       const total = Number(countRows[0]?.count ?? 0);
 
       return NextResponse.json({
-        data:  serialize(rows),
+        // A shift past its end is over even if the driver never signed out
+        data:  serialize(rows).map((r) => (r.status === 'AVAILABLE' && r.shift_ends_at && new Date(String(r.shift_ends_at)) <= new Date() ? { ...r, status: 'OFF_DUTY' } : r)),
         total,
         page,
         limit,
@@ -193,6 +194,8 @@ export async function POST(req: NextRequest) {
           service_types   = EXCLUDED.service_types,
           shift_start     = EXCLUDED.shift_start,
           shift_starts_at = EXCLUDED.shift_starts_at,
+          shift_end       = NULL,
+          shift_ends_at   = NULL,
           last_ping       = NOW(),
           updated_at      = NOW()
       `,

@@ -34,6 +34,9 @@ const DRAYAGE_FINISHED_STATUSES = new Set([
   'CANCELLED',
 ]);
 
+/** SQL list literal for raw queries, e.g. `UPPER(status) NOT IN (${DRAYAGE_FINISHED_SQL})`. */
+export const DRAYAGE_FINISHED_SQL = [...DRAYAGE_FINISHED_STATUSES].map((s) => `'${s}'`).join(', ');
+
 /**
  * Is there nothing left to dispatch on this job? Goes by the status alone: activating the L2 completes the L1,
  * so an L1 with l2Activated and any other status was reopened and is being worked again (isDrayageJobReopened).
