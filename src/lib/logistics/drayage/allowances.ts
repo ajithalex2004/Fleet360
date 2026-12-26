@@ -96,11 +96,6 @@ export async function calculateMissingAllowances(db: DrayageDbClient, tenantId: 
          ON a.job_id = j.id AND a.tenant_id = j.tenant_id
       WHERE j.tenant_id = $1
         AND j.assigned_driver_id IS NOT NULL
-        AND j.job_code NOT IN (
-          'DRY-L1-1001', 'DRY-L1-1002', 'DRY-L1-1003', 'DRY-L1-1004', 'DRY-L1-1005', 'DRY-L1-1006',
-          'DRY-L2-1001', 'DRY-L2-1002', 'DRY-L2-1003', 'DRY-L2-1004', 'DRY-L2-1005', 'DRY-L2-1006',
-          'DRY-EXP-1001'
-        )
         AND a.id IS NULL`,
     tenantId,
   );

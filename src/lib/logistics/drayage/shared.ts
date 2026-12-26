@@ -40,76 +40,95 @@ export function getWarehouseZoneName(name?: string | null): string {
   return 'Dubai Logistics Corridor';
 }
 
-export async function purgeLegacySampleDrayageRecords(db: DrayageDbClient, tenantId: string) {
-  // Purge sample allowances, including Rashid Al-Marri / Salim Al Harthi / Biju Trexla sample rows and any allowance whose job or driver was deleted
-  await db.$executeRawUnsafe(
-    `DELETE FROM logistics_drayage_allowances
-      WHERE tenant_id = $1
-        AND (
-          id LIKE 'alw-1-%'
-          OR id LIKE 'alw-2-%'
-          OR driver_name ILIKE '%Rashid Al-Marri%'
-          OR driver_name ILIKE '%Salim Al Harthi%'
-          OR job_code IN (
-            'DRY-L1-1001', 'DRY-L1-1002', 'DRY-L1-1003', 'DRY-L1-1004', 'DRY-L1-1005', 'DRY-L1-1006',
-            'DRY-L2-1001', 'DRY-L2-1002', 'DRY-L2-1003', 'DRY-L2-1004', 'DRY-L2-1005', 'DRY-L2-1006',
-            'DRY-EXP-1001'
-          )
-          OR container_number IN (
-            'MSCU3918204', 'MSCU9248102', 'MSCU-TBD', 'HLXU9041128',
-            'CMAU3019482', 'MSCU8492014', 'MSCU2109483', 'MAEU5910283'
-          )
-        )`,
-    tenantId,
-  ).catch(() => {});
+/** Containers the sample jobs used. Real boxes can have these numbers too, so never delete a record by number. */
+const SAMPLE_CONTAINER_NUMBERS = [
+  'MSCU3918204', 'MSCU9248102', 'MSCU-TBD', 'HLXU9041128',
+  'CMAU3019482', 'MSCU8492014', 'MSCU2109483', 'MAEU5910283',
+];
 
-  // Purge sample jobs and any L2 child jobs generated from them
+/** The fixed ids the old sample seed gave its rows. Records made in the app have random ids. */
+export function sampleDrayageRecordIds(tenantId: string) {
+  const ids = (...names: string[]) => names.map((name) => `${name}-${tenantId.slice(0, 8)}`);
+  return {
+    jobs: ids('job-1', 'job-2', 'job-3', 'job-4', 'job-5', 'job-6', 'job-l2-1001', 'job-exp-1001'),
+    allowances: ids('alw-1', 'alw-2'),
+    statusLogs: ids('log-1', 'log-2', 'log-3', 'log-4', 'log-5', 'log-6'),
+    messages: ids('msg-1', 'msg-2', 'msg-3'),
+    containers: ids('cnt-1', 'cnt-2', 'cnt-3', 'cnt-4'),
+  };
+}
+
+/**
+ * Removes the sample jobs older versions created, and what belongs to them. Matches only by the sample ids
+ * (and L2s created from a sample L1): a job code, container number or driver name can belong to a real job.
+ */
+export async function purgeLegacySampleDrayageRecords(db: DrayageDbClient, tenantId: string) {
+  const sample = sampleDrayageRecordIds(tenantId);
+  const sampleJobs = `SELECT id FROM logistics_drayage_jobs
+             WHERE tenant_id = $1 AND (id = ANY($2::text[]) OR parent_job_id = ANY($2::text[]))`;
+
+  // What belongs to the jobs goes first, while the L2s can still be found through their L1
+  for (const [table, ownIds] of [
+    ['logistics_drayage_allowances', sample.allowances],
+    ['logistics_drayage_status_logs', sample.statusLogs],
+    ['logistics_drayage_messages', sample.messages],
+  ] as const) {
+    await db.$executeRawUnsafe(
+      `DELETE FROM ${table}
+        WHERE tenant_id = $1
+          AND (id = ANY($3::text[]) OR job_id = ANY($2::text[]) OR job_id IN (${sampleJobs}))`,
+      tenantId,
+      sample.jobs,
+      ownIds,
+    ).catch(() => {});
+  }
+
   await db.$executeRawUnsafe(
     `DELETE FROM logistics_drayage_jobs
-      WHERE tenant_id = $1
-        AND (
-          id LIKE 'job-1-%' OR id LIKE 'job-2-%' OR id LIKE 'job-3-%'
-          OR id LIKE 'job-4-%' OR id LIKE 'job-5-%' OR id LIKE 'job-6-%'
-          OR id LIKE 'job-l2-1001-%' OR id LIKE 'job-exp-1001-%'
-          OR assigned_driver_name ILIKE '%Rashid Al-Marri%'
-          OR job_code IN (
-            'DRY-L1-1001', 'DRY-L1-1002', 'DRY-L1-1003', 'DRY-L1-1004', 'DRY-L1-1005', 'DRY-L1-1006',
-            'DRY-L2-1001', 'DRY-L2-1002', 'DRY-L2-1003', 'DRY-L2-1004', 'DRY-L2-1005', 'DRY-L2-1006',
-            'DRY-EXP-1001'
-          )
-          OR container_number IN (
-            'MSCU3918204', 'MSCU9248102', 'MSCU-TBD', 'HLXU9041128',
-            'CMAU3019482', 'MSCU8492014', 'MSCU2109483', 'MAEU5910283'
-          )
-        )`,
+      WHERE tenant_id = $1 AND (id = ANY($2::text[]) OR parent_job_id = ANY($2::text[]))`,
     tenantId,
+    sample.jobs,
   ).catch(() => {});
 
-  // Purge sample containers from Container Master
+  // A real job for the same container number reuses the sample container's row: keep it then
   await db.$executeRawUnsafe(
-    `DELETE FROM logistics_drayage_containers
-      WHERE tenant_id = $1
-        AND (
-          id LIKE 'cnt-1-%' OR id LIKE 'cnt-2-%' OR id LIKE 'cnt-3-%' OR id LIKE 'cnt-4-%'
-          OR container_number IN (
-            'MSCU3918204', 'MSCU9248102', 'MSCU-TBD', 'HLXU9041128',
-            'CMAU3019482', 'MSCU8492014', 'MSCU2109483', 'MAEU5910283'
-          )
+    `DELETE FROM logistics_drayage_containers c
+      WHERE c.tenant_id = $1
+        AND c.id = ANY($2::text[])
+        AND NOT EXISTS (
+          SELECT 1 FROM logistics_drayage_jobs j
+           WHERE j.tenant_id = c.tenant_id
+             AND (j.container_id = c.id OR j.container_number = c.container_number)
         )`,
     tenantId,
+    sample.containers,
   ).catch(() => {});
 
-  // Purge sample seeded drivers (Rashid Al-Marri, etc.) so removed drivers never reappear
+  // Free trailers still linked to a sample container that no longer exists
+  await db.$executeRawUnsafe(
+    `UPDATE logistics_drayage_trailers t
+        SET master_status = 'AVAILABLE',
+            operational_status = 'EMPTY',
+            linked_container_number = NULL,
+            updated_at = NOW()
+      WHERE t.tenant_id = $1
+        AND t.linked_container_number = ANY($2::text[])
+        AND NOT EXISTS (
+          SELECT 1 FROM logistics_drayage_containers c
+           WHERE c.tenant_id = t.tenant_id AND c.container_number = t.linked_container_number
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM logistics_drayage_jobs j
+           WHERE j.tenant_id = t.tenant_id AND j.container_number = t.linked_container_number
+        )`,
+    tenantId,
+    SAMPLE_CONTAINER_NUMBERS,
+  ).catch(() => {});
+
   await db.$executeRawUnsafe(
     `DELETE FROM drivers
       WHERE tenant_id = $1
-        AND (
-          id LIKE 'drv-salim-%'
-          OR id LIKE 'drv-rashid-%'
-          OR id LIKE 'drv-tariq-%'
-          OR id LIKE 'drv-imran-%'
-          OR name ILIKE 'Rashid Al-Marri'
-        )`,
+        AND (id LIKE 'drv-salim-%' OR id LIKE 'drv-rashid-%' OR id LIKE 'drv-tariq-%' OR id LIKE 'drv-imran-%')`,
     tenantId,
   ).catch(() => {});
 }
