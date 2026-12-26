@@ -15,6 +15,9 @@ import { ensureDispatchSchema } from '@/lib/dispatch/schema';
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 type Row = Record<string, unknown>;
 
+/** A shift only frees a vehicle in normal use, never one in repair, grounded, rented, reserved or sold. */
+const FREE_FOR_DISPATCH = `(status IS NULL OR status IN ('AVAILABLE', 'ACTIVE', 'STANDBY', 'IDLE', 'IN_USE', 'DISPATCHED'))`;
+
 function serialize(rows: Row[]): Row[] {
   return rows.map(r => {
     const out: Row = {};
@@ -155,7 +158,7 @@ export async function POST(req: NextRequest) {
 
       // Verify driver belongs to this tenant
       const [driver] = await tx.$queryRawUnsafe<{ id: string }[]>(
-        `SELECT id FROM drivers WHERE id = $1::uuid AND tenant_id::text = $2 AND deleted_at IS NULL`,
+        `SELECT id FROM drivers WHERE id::text = $1 AND tenant_id::text = $2 AND deleted_at IS NULL`,
         driverId,
         tenantId,
       );
@@ -166,7 +169,7 @@ export async function POST(req: NextRequest) {
       // If vehicleId is supplied, verify it belongs to this tenant
       if (vehicleId) {
         const [vehicle] = await tx.$queryRawUnsafe<{ id: string }[]>(
-          `SELECT id FROM vehicles WHERE id = $1::uuid AND tenant_id::text = $2 AND deleted_at IS NULL`,
+          `SELECT id FROM vehicles WHERE id::text = $1 AND tenant_id::text = $2 AND deleted_at IS NULL`,
           vehicleId,
           tenantId,
         );
@@ -205,8 +208,8 @@ export async function POST(req: NextRequest) {
       if (vehicleId) {
         await tx.$executeRawUnsafe(`
           UPDATE vehicles SET status = 'AVAILABLE', updated_at = NOW()
-          WHERE id = $1::uuid AND tenant_id::text = $2 AND deleted_at IS NULL
-        `, vehicleId, tenantId).catch(() => {});
+          WHERE id::text = $1 AND tenant_id::text = $2 AND deleted_at IS NULL AND ${FREE_FOR_DISPATCH}
+        `, vehicleId, tenantId);
       }
 
       return NextResponse.json({ ok: true, driverId, status: 'AVAILABLE' }, { status: 201 });
@@ -254,7 +257,7 @@ export async function PATCH(req: NextRequest) {
 
       // Verify driver belongs to this tenant
       const [driver] = await tx.$queryRawUnsafe<{ id: string }[]>(
-        `SELECT id FROM drivers WHERE id = $1::uuid AND tenant_id::text = $2 AND deleted_at IS NULL`,
+        `SELECT id FROM drivers WHERE id::text = $1 AND tenant_id::text = $2 AND deleted_at IS NULL`,
         driverId,
         tenantId,
       );
@@ -293,8 +296,8 @@ export async function PATCH(req: NextRequest) {
       if (vehicleId && (status === 'OFF_DUTY' || status === 'BREAK' || status === 'OFFLINE')) {
         await tx.$executeRawUnsafe(`
           UPDATE vehicles SET status = 'AVAILABLE', updated_at = NOW()
-          WHERE id = $1::uuid AND tenant_id::text = $2 AND deleted_at IS NULL
-        `, vehicleId, tenantId).catch(() => {});
+          WHERE id::text = $1 AND tenant_id::text = $2 AND deleted_at IS NULL AND ${FREE_FOR_DISPATCH}
+        `, vehicleId, tenantId);
       }
 
       return NextResponse.json({ ok: true, driverId: updated.driver_id, status });

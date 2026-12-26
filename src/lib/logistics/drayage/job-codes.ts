@@ -5,7 +5,7 @@
 import crypto from 'crypto';
 import type { DrayageDbClient, DrayageJob } from './types';
 
-/** DRY-L1-1001 … 1006 were sample jobs; purgeLegacySampleDrayageRecords deletes any row with those codes. */
+/** DRY-L1-1001 … 1006 were sample jobs. New jobs skip those numbers so nobody mistakes them for samples. */
 const SAMPLE_CODE_NUMBERS = new Set([1001, 1002, 1003, 1004, 1005, 1006]);
 const TRIES_PER_LENGTH = 25;
 
