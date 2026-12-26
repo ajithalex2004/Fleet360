@@ -13,6 +13,7 @@ export const dynamic = 'force-dynamic';
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
+import { DRIVER_NAME_SQL, VEHICLE_LABEL_SQL, VEHICLE_SEATS_SQL } from '@/lib/school-bus-route-sql';
 
 import { requireAuthorizedTenant } from '@/lib/tenant-context';
 type Row = Record<string, unknown>;
@@ -37,55 +38,61 @@ export async function GET(req: NextRequest) {
 
   return withTenantRls(prisma, tenantId, async (tx) => {
     try {
-        const [vehicles, drivers, attendants] = await Promise.all([
-          // Vehicles suitable for school bus routes
-          tx.$queryRawUnsafe<Row[]>(`
-            SELECT
-              id::text                         AS id,
-              COALESCE(registration_number, plate_number, id::text) AS reg,
-              type,
-              make,
-              model,
-              COALESCE(capacity, seat_capacity, 0) AS capacity,
-              status,
-              COALESCE(color, '')              AS color
-            FROM vehicles
-            WHERE deleted_at IS NULL
-              AND type IN ('SCHOOL_BUS','MINIBUS','BUS','VAN','COASTER')
-            ORDER BY registration_number ASC NULLS LAST
-            LIMIT 200
-          `).catch(() => [] as Row[]),
+        // One after another, and errors are not swallowed: these share one
+        // transaction, so a failed query fails the others too. The old
+        // .catch(() => []) turned a wrong column name into three empty lists.
 
-          // All active drivers
-          tx.$queryRawUnsafe<Row[]>(`
-            SELECT
-              id::text                                           AS id,
-              first_name || ' ' || last_name                    AS full_name,
-              COALESCE(phone, mobile, '')                        AS phone,
-              COALESCE(licence_number, license_number, '')       AS licence,
-              COALESCE(status, 'ACTIVE')                         AS status,
-              COALESCE(employee_id, id::text)                    AS employee_id
-            FROM drivers
-            WHERE deleted_at IS NULL
-            ORDER BY first_name ASC, last_name ASC
-            LIMIT 200
-          `).catch(() => [] as Row[]),
+        // Vehicles suitable for school bus routes
+        const vehicles = await tx.$queryRawUnsafe<Row[]>(`
+          SELECT
+            v.id::text                              AS id,
+            COALESCE(${VEHICLE_LABEL_SQL}, v.id::text) AS reg,
+            v.type,
+            v.make,
+            v.model,
+            ${VEHICLE_SEATS_SQL}                    AS capacity,
+            v.status,
+            COALESCE(v.color, '')                   AS color
+          FROM vehicles v
+          WHERE v.tenant_id = $1
+            AND v.deleted_at IS NULL
+            AND (UPPER(v.type) IN ('SCHOOL_BUS','MINIBUS','BUS','VAN','COASTER')
+                 OR v.vehicle_usage = 'SCHOOL_BUS')
+          ORDER BY reg ASC
+          LIMIT 200
+        `, tenantId);
 
-          // School bus attendants (nannies)
-          tx.$queryRawUnsafe<Row[]>(`
-            SELECT
-              id::text                                       AS id,
-              first_name || ' ' || last_name                AS full_name,
-              employee_id,
-              COALESCE(phone, '')                            AS phone,
-              status,
-              COALESCE(route_name, '')                       AS current_route
-            FROM school_bus_attendants
-            WHERE is_active = TRUE
-            ORDER BY first_name ASC, last_name ASC
-            LIMIT 200
-          `).catch(() => [] as Row[]),
-        ]);
+        // All drivers on file
+        const drivers = await tx.$queryRawUnsafe<Row[]>(`
+          SELECT
+            d.id::text                       AS id,
+            ${DRIVER_NAME_SQL}               AS full_name,
+            COALESCE(d.contact_number, '')   AS phone,
+            COALESCE(d.license_number, '')   AS licence,
+            COALESCE(d.status, 'ACTIVE')     AS status,
+            d.id::text                       AS employee_id
+          FROM drivers d
+          WHERE d.tenant_id = $1
+            AND d.deleted_at IS NULL
+          ORDER BY full_name ASC
+          LIMIT 200
+        `, tenantId);
+
+        // School bus attendants (nannies)
+        const attendants = await tx.$queryRawUnsafe<Row[]>(`
+          SELECT
+            id::text                                       AS id,
+            first_name || ' ' || last_name                AS full_name,
+            employee_id,
+            COALESCE(phone, '')                            AS phone,
+            status,
+            COALESCE(route_name, '')                       AS current_route
+          FROM school_bus_attendants
+          WHERE tenant_id = $1
+            AND is_active = TRUE
+          ORDER BY first_name ASC, last_name ASC
+          LIMIT 200
+        `, tenantId);
 
         return NextResponse.json({
           vehicles:   serialize(vehicles),

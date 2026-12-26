@@ -16,6 +16,7 @@ import { prisma } from '@/lib/prisma';
 import { withTenantRls, type TxClient } from '@/lib/rls';
 import { requireAuthorizedTenant } from '@/lib/tenant-context';
 import { privateCacheControl } from '@/lib/server-cache';
+import { DRAYAGE_FINISHED_SQL } from '@/lib/logistics/drayage/status-rules';
 import type { PlatformModuleMetric } from '@/app/platform/modules-directory';
 
 type CountRow = { cnt: bigint | number | string | null };
@@ -45,7 +46,9 @@ async function safeCount(
     const [row] = await tx.$queryRawUnsafe<CountRow[]>(sql, tenantId);
     await tx.$executeRawUnsafe(`RELEASE SAVEPOINT ${sp}`);
     return toNum(row?.cnt);
-  } catch {
+  } catch (err) {
+    // Say which count failed: a silent 0 here hid eight wrong column names.
+    console.error(`[platform/metrics] count on ${fqTable} failed:`, err);
     await tx.$executeRawUnsafe(`ROLLBACK TO SAVEPOINT ${sp}`);
     await tx.$executeRawUnsafe(`RELEASE SAVEPOINT ${sp}`);
     return 0;
@@ -110,8 +113,8 @@ export async function GET(req: NextRequest) {
         tables,
         'public.logistics_drayage_jobs',
         `SELECT COUNT(*) AS cnt FROM public.logistics_drayage_jobs
-          WHERE tenant_id::text = $1 AND deleted_at IS NULL
-            AND UPPER(COALESCE(status, '')) NOT IN ('COMPLETED', 'CLOSED', 'CANCELLED', 'DELIVERED')`,
+          WHERE tenant_id::text = $1
+            AND UPPER(COALESCE(status, '')) NOT IN (${DRAYAGE_FINISHED_SQL}, 'CLOSED', 'CANCELLED', 'DELIVERED')`,
         tenantId,
       );
       const totalDrayageContainers = await safeCount(
@@ -119,7 +122,7 @@ export async function GET(req: NextRequest) {
         tables,
         'public.logistics_drayage_containers',
         `SELECT COUNT(*) AS cnt FROM public.logistics_drayage_containers
-          WHERE tenant_id::text = $1 AND deleted_at IS NULL`,
+          WHERE tenant_id::text = $1`,
         tenantId,
       );
 
@@ -153,7 +156,7 @@ export async function GET(req: NextRequest) {
         tables,
         'public.school_bus_routes',
         `SELECT COUNT(*) AS cnt FROM public.school_bus_routes
-          WHERE tenant_id::text = $1 AND deleted_at IS NULL`,
+          WHERE tenant_id::text = $1 AND status <> 'DELETED' AND is_active = true`,
         tenantId,
       );
 
@@ -162,7 +165,7 @@ export async function GET(req: NextRequest) {
         tables,
         'public.bookings',
         `SELECT COUNT(*) AS cnt FROM public.bookings
-          WHERE tenant_id::text = $1 AND deleted_at IS NULL
+          WHERE tenant_id::text = $1
             AND UPPER(COALESCE(status, '')) NOT IN ('CANCELLED', 'COMPLETED', 'CLOSED')`,
         tenantId,
       );
@@ -252,8 +255,8 @@ export async function GET(req: NextRequest) {
         tables,
         'operations.incidents',
         `SELECT COUNT(*) AS cnt FROM operations.incidents
-          WHERE tenant_id::text = $1 AND deleted_at IS NULL
-            AND UPPER(COALESCE(status, '')) NOT IN ('RESOLVED', 'CLOSED')`,
+          WHERE tenant_id::text = $1
+            AND UPPER(COALESCE(status, '')) NOT IN ('COMPLETED', 'CANCELLED', 'RESOLVED', 'CLOSED')`,
         tenantId,
       );
 
@@ -288,7 +291,7 @@ export async function GET(req: NextRequest) {
         'finance.finance_invoices',
         `SELECT COUNT(*) AS cnt FROM finance.finance_invoices
           WHERE tenant_id::text = $1 AND deleted_at IS NULL
-            AND UPPER(COALESCE(status, '')) IN ('ISSUED', 'SENT', 'PARTIALLY_PAID', 'OVERDUE', 'UNPAID')`,
+            AND UPPER(payment_status) IN ('ISSUED', 'SENT', 'PARTIAL', 'PARTIALLY_PAID', 'OVERDUE', 'UNPAID')`,
         tenantId,
       );
 
@@ -297,8 +300,8 @@ export async function GET(req: NextRequest) {
         tables,
         'public.outsource_requests',
         `SELECT COUNT(*) AS cnt FROM public.outsource_requests
-          WHERE tenant_id::text = $1 AND deleted_at IS NULL
-            AND UPPER(COALESCE(status, '')) NOT IN ('CLOSED', 'CANCELLED', 'COMPLETED')`,
+          WHERE tenant_id::text = $1
+            AND status::text IN ('PUBLISHED', 'QUOTED')`,
         tenantId,
       );
       const trackedAssets = await safeCount(
@@ -306,7 +309,7 @@ export async function GET(req: NextRequest) {
         tables,
         'public.asset_registry',
         `SELECT COUNT(*) AS cnt FROM public.asset_registry
-          WHERE tenant_id::text = $1 AND deleted_at IS NULL`,
+          WHERE tenant_id::text = $1 AND is_active = true`,
         tenantId,
       );
       const aiAnomaliesOpen = await safeCount(

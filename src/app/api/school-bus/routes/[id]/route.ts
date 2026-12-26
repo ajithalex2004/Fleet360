@@ -3,31 +3,29 @@ export const dynamic = 'force-dynamic';
 /**
  * School Bus Route — Detail & Assignment
  *
- * GET  /api/school-bus/routes/[id]          — route detail with waypoints, vehicle & driver
- * POST /api/school-bus/routes/[id]/assign   — assign vehicle + driver to route
- * POST /api/school-bus/routes/[id]/trigger  — trigger route execution (start journey)
+ * GET  /api/school-bus/routes/[id] — route detail with waypoints, vehicle & driver
+ * POST /api/school-bus/routes/[id] — body.action: assign, auto-assign, reassign,
+ *                                    trigger (start journey), complete, cancel
  *
  * School Bus uses a ROUTE-ASSIGNMENT engine (fixed routes) — NOT the generic dispatch pipeline.
  * Assignment: match an available vehicle (school bus type, sufficient capacity) and a
  * licensed driver with school-bus clearance to a fixed scheduled route.
  */
 import { NextRequest, NextResponse } from 'next/server';
-import { withTenantRls } from '@/lib/rls';
+import { withTenantRls, type TxClient } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
+import { logAuditInTx } from '@/lib/audit';
+import { bestEffortInTx } from '@/lib/db/best-effort';
 import { ensureDispatchSchema } from '@/lib/dispatch/schema';
+import {
+  DRIVER_NAME_SQL, VEHICLE_LABEL_SQL, VEHICLE_SEATS_SQL, serializeRouteRow,
+} from '@/lib/school-bus-route-sql';
 
 import { requireAuthorizedTenant } from '@/lib/tenant-context';
 type Row = Record<string, unknown>;
 
-function serialize(r: Row): Row {
-  const out: Row = {};
-  for (const [k, v] of Object.entries(r)) {
-    if (v instanceof Date)     { out[k] = v.toISOString(); continue; }
-    if (typeof v === 'bigint') { out[k] = Number(v);       continue; }
-    out[k] = v;
-  }
-  return out;
-}
+/** Who is acting, and the tenant transaction they act in. */
+interface Ctx { tx: TxClient; tenantId: string; routeId: string; userId: string | null; userRole: string | null }
 
 /* ─────────────────────────────────────────────
    GET /api/school-bus/routes/[id]
@@ -58,25 +56,25 @@ export async function GET(
         const [route] = await tx.$queryRawUnsafe<Row[]>(`
           SELECT
             r.*,
-            v.registration_number AS vehicle_reg,
-            v.type                AS vehicle_type,
-            v.make                AS vehicle_make,
-            v.model               AS vehicle_model,
-            COALESCE(v.capacity, 0) AS vehicle_capacity,
-            d.first_name || ' ' || d.last_name AS driver_name,
-            d.phone                             AS driver_phone,
-            d.licence_number                    AS driver_licence
+            ${VEHICLE_LABEL_SQL} AS vehicle_reg,
+            v.type               AS vehicle_type,
+            v.make               AS vehicle_make,
+            v.model              AS vehicle_model,
+            ${VEHICLE_SEATS_SQL} AS vehicle_capacity,
+            ${DRIVER_NAME_SQL}   AS driver_name,
+            d.contact_number     AS driver_phone,
+            d.license_number     AS driver_licence
           FROM school_bus_routes r
           LEFT JOIN vehicles v ON v.id::text = r.assigned_vehicle_id AND v.deleted_at IS NULL
           LEFT JOIN drivers  d ON d.id::text = r.assigned_driver_id  AND d.deleted_at IS NULL
-          WHERE r.id = $1::uuid AND r.status != 'DELETED'
-        `, id);
+          WHERE r.id = $1::uuid AND r.tenant_id = $2 AND r.status != 'DELETED'
+        `, id, tenantId);
 
         if (!route) {
           return NextResponse.json({ error: 'Route not found' }, { status: 404 });
         }
 
-        return NextResponse.json({ data: serialize(route) });
+        return NextResponse.json({ data: serializeRouteRow(route) });
         } catch (err) {
         console.error('[school-bus/routes/[id] GET]', err);
         return NextResponse.json({ error: String(err) }, { status: 500 });
@@ -110,62 +108,91 @@ export async function POST(
     const body = await req.json();
     const action = body.action ?? 'assign';
 
-    switch (action) {
-      case 'assign':     return handleAssign(id, body);
-      case 'reassign':   return handleReassign(id, body);
-      case 'trigger':    return handleTrigger(id, body);
-      case 'complete':   return handleStatusChange(id, 'COMPLETED');
-      case 'cancel':     return handleStatusChange(id, 'CANCELLED');
-      case 'auto-assign': return handleAutoAssign(id, body);
-      default:
-        return NextResponse.json({ error: `Unknown action: ${action}` }, { status: 400 });
-    }
+    // Awaited, so a failed query reaches the catch below, and in one tenant
+    // transaction, so an action is saved whole or not at all.
+    return await withTenantRls(prisma, authz.tenantId, async (tx) => {
+      const ctx: Ctx = {
+        tx,
+        tenantId: authz.tenantId,
+        routeId: id,
+        userId: req.headers.get('x-user-id'),
+        userRole: req.headers.get('x-user-role'),
+      };
+      switch (action) {
+        case 'assign':      return handleAssign(ctx, body);
+        case 'reassign':    return handleReassign(ctx, body);
+        case 'trigger':     return handleTrigger(ctx);
+        case 'complete':    return handleStatusChange(ctx, 'COMPLETED');
+        case 'cancel':      return handleStatusChange(ctx, 'CANCELLED');
+        case 'auto-assign': return handleAutoAssign(ctx);
+        default:
+          return NextResponse.json({ error: `Unknown action: ${action}` }, { status: 400 });
+      }
+    });
   } catch (err) {
     console.error('[school-bus/routes/[id] POST]', err);
     return NextResponse.json({ error: String(err) }, { status: 500 });
   }
 }
 
+/** audit_logs has no actor_id / meta column: the old inserts never saved a row. */
+function auditRoute(ctx: Ctx, action: string, details: Row) {
+  return logAuditInTx({
+    tenantId: ctx.tenantId,
+    entityType: 'SCHOOL_BUS_ROUTE',
+    entityId: ctx.routeId,
+    userId: ctx.userId ?? 'system',
+    userRole: ctx.userRole ?? undefined,
+    action,
+    details: JSON.stringify(details),
+  }, ctx.tx);
+}
+
+/** Not every bus driver has an availability row, so this may update nothing. */
+function setDriverAvailability(ctx: Ctx, driverId: string, status: 'BUSY' | 'AVAILABLE') {
+  return bestEffortInTx(ctx.tx, 'school-bus driver availability', () => ctx.tx.$executeRawUnsafe(`
+    UPDATE driver_availability SET status = $2, updated_at = NOW()
+    WHERE driver_id = $1 AND tenant_id = $3
+  `, driverId, status, ctx.tenantId));
+}
+
 /* ─────────────────────────────────────────────
    Manual Assign: admin picks vehicle + driver
-   Body: { action: 'assign', vehicleId, driverId, adminId? }
+   Body: { action: 'assign', vehicleId, driverId }
 ───────────────────────────────────────────── */
-async function handleAssign(routeId: string, body: Row) {
-  const { vehicleId, driverId, adminId } = body as {
-    vehicleId?: string; driverId?: string; adminId?: string;
-  };
+async function handleAssign(ctx: Ctx, body: Row) {
+  const { tx, tenantId, routeId } = ctx;
+  const { vehicleId, driverId } = body as { vehicleId?: string; driverId?: string };
 
   if (!vehicleId || !driverId) {
     return NextResponse.json({ error: 'vehicleId and driverId are required' }, { status: 400 });
   }
 
   // Verify vehicle exists and is suitable (capacity ≥ student count)
-  const [vehicle] = await prisma.$queryRawUnsafe<Row[]>(`
-    SELECT id, type, capacity, status FROM vehicles
-    WHERE id = $1::uuid AND deleted_at IS NULL
-  `, vehicleId);
+  const [vehicle] = await tx.$queryRawUnsafe<Row[]>(`
+    SELECT v.id, v.type, ${VEHICLE_SEATS_SQL} AS capacity FROM vehicles v
+    WHERE v.id = $1 AND v.tenant_id = $2 AND v.deleted_at IS NULL
+  `, vehicleId, tenantId);
 
   if (!vehicle) {
     return NextResponse.json({ error: 'Vehicle not found' }, { status: 404 });
   }
 
-  // Verify driver exists and is available
-  const [driver] = await prisma.$queryRawUnsafe<Row[]>(`
-    SELECT d.id, da.status AS availability_status
-    FROM drivers d
-    LEFT JOIN driver_availability da ON da.driver_id = d.id::text
-    WHERE d.id = $1::uuid AND d.deleted_at IS NULL
-  `, driverId);
+  // Verify driver exists
+  const [driver] = await tx.$queryRawUnsafe<Row[]>(`
+    SELECT id FROM drivers
+    WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL
+  `, driverId, tenantId);
 
   if (!driver) {
     return NextResponse.json({ error: 'Driver not found' }, { status: 404 });
   }
 
   // Fetch route's student count to validate capacity
-  const [route] = await prisma.$queryRawUnsafe<{ student_count: number; status: string }[]>(`
+  const [route] = await tx.$queryRawUnsafe<{ student_count: number; status: string }[]>(`
     SELECT student_count, status FROM school_bus_routes
-    WHERE id = $1::uuid AND status != 'DELETED'
-  `, routeId);
+    WHERE id = $1::uuid AND tenant_id = $2 AND status != 'DELETED'
+  `, routeId, tenantId);
 
   if (!route) {
     return NextResponse.json({ error: 'Route not found' }, { status: 404 });
@@ -184,50 +211,43 @@ async function handleAssign(routeId: string, body: Row) {
   }
 
   // Assign vehicle + driver to route
-  const [updated] = await prisma.$queryRawUnsafe<{ id: string }[]>(`
+  const [updated] = await tx.$queryRawUnsafe<{ id: string }[]>(`
     UPDATE school_bus_routes
     SET assigned_vehicle_id = $2,
         assigned_driver_id  = $3,
         status              = 'ASSIGNED',
         updated_at          = NOW()
-    WHERE id = $1::uuid AND status != 'DELETED'
+    WHERE id = $1::uuid AND tenant_id = $4 AND status != 'DELETED'
     RETURNING id
-  `, routeId, vehicleId, driverId);
+  `, routeId, vehicleId, driverId, tenantId);
 
   if (!updated) {
     return NextResponse.json({ error: 'Route not found' }, { status: 404 });
   }
 
-  // Audit log
-  await prisma.$executeRawUnsafe(`
-    INSERT INTO audit_logs (entity_type, entity_id, action, actor_id, meta)
-    VALUES ('SCHOOL_BUS_ROUTE', $1, 'ASSIGNED', $2, $3::jsonb)
-    ON CONFLICT DO NOTHING
-  `, routeId, adminId ?? 'system',
-    JSON.stringify({ vehicleId, driverId, vehicleType: vehicle.type })
-  ).catch(() => {});
+  await auditRoute(ctx, 'ASSIGNED', { vehicleId, driverId, vehicleType: vehicle.type });
 
   return NextResponse.json({ ok: true, id: updated.id, status: 'ASSIGNED' });
 }
 
 /* ─────────────────────────────────────────────
    Reassign: admin changes vehicle / driver / attendant
-   Body: { action:'reassign', vehicleId?, driverId?, attendantId?, reason, reassignedBy? }
+   Body: { action:'reassign', vehicleId?, driverId?, attendantId?, reason }
    Logs previous assignment to reassignment_history JSONB column.
 ───────────────────────────────────────────── */
-async function handleReassign(routeId: string, body: Row) {
-  const { vehicleId, driverId, attendantId, reason, reassignedBy } = body as {
-    vehicleId?: string; driverId?: string; attendantId?: string;
-    reason?: string;    reassignedBy?: string;
+async function handleReassign(ctx: Ctx, body: Row) {
+  const { tx, tenantId, routeId } = ctx;
+  const { vehicleId, driverId, attendantId, reason } = body as {
+    vehicleId?: string; driverId?: string; attendantId?: string; reason?: string;
   };
 
   // Fetch current route
-  const [route] = await prisma.$queryRawUnsafe<Row[]>(`
+  const [route] = await tx.$queryRawUnsafe<Row[]>(`
     SELECT id, status, assigned_vehicle_id, assigned_driver_id, assigned_attendant_id,
            COALESCE(reassignment_history, '[]'::jsonb) AS reassignment_history
     FROM school_bus_routes
-    WHERE id = $1::uuid AND status != 'DELETED'
-  `, routeId);
+    WHERE id = $1::uuid AND tenant_id = $2 AND status != 'DELETED'
+  `, routeId, tenantId);
 
   if (!route) return NextResponse.json({ error: 'Route not found' }, { status: 404 });
 
@@ -239,7 +259,7 @@ async function handleReassign(routeId: string, body: Row) {
   const prevHistory = Array.isArray(route.reassignment_history) ? route.reassignment_history : [];
   const historyEntry = {
     reassignedAt:       new Date().toISOString(),
-    reassignedBy:       reassignedBy ?? 'system',
+    reassignedBy:       ctx.userId ?? 'system',
     reason:             reason ?? 'Manual reassignment',
     previousVehicleId:  route.assigned_vehicle_id  ?? null,
     previousDriverId:   route.assigned_driver_id   ?? null,
@@ -252,26 +272,21 @@ async function handleReassign(routeId: string, body: Row) {
   const updatedHistory = [...prevHistory, historyEntry];
 
   const setClauses: string[] = ['updated_at = NOW()', `reassignment_history = $2::jsonb`];
-  const values: unknown[]    = [routeId, JSON.stringify(updatedHistory)];
+  const values: unknown[]    = [routeId, JSON.stringify(updatedHistory), tenantId];
 
   if (vehicleId   !== undefined) { values.push(vehicleId   || null); setClauses.push(`assigned_vehicle_id   = $${values.length}`); }
   if (driverId    !== undefined) { values.push(driverId    || null); setClauses.push(`assigned_driver_id    = $${values.length}`); }
   if (attendantId !== undefined) { values.push(attendantId || null); setClauses.push(`assigned_attendant_id = $${values.length}`); }
 
-  const [updated] = await prisma.$queryRawUnsafe<{ id: string }[]>(`
+  const [updated] = await tx.$queryRawUnsafe<{ id: string }[]>(`
     UPDATE school_bus_routes SET ${setClauses.join(', ')}
-    WHERE id = $1::uuid AND status != 'DELETED'
+    WHERE id = $1::uuid AND tenant_id = $3 AND status != 'DELETED'
     RETURNING id
   `, ...values);
 
   if (!updated) return NextResponse.json({ error: 'Route not found' }, { status: 404 });
 
-  // Audit log
-  await prisma.$executeRawUnsafe(`
-    INSERT INTO audit_logs (entity_type, entity_id, action, actor_id, meta)
-    VALUES ('SCHOOL_BUS_ROUTE', $1, 'REASSIGNED', $2, $3::jsonb)
-    ON CONFLICT DO NOTHING
-  `, routeId, reassignedBy ?? 'system', JSON.stringify(historyEntry)).catch(() => {});
+  await auditRoute(ctx, 'REASSIGNED', historyEntry);
 
   return NextResponse.json({ ok: true, id: updated.id, historyEntry });
 }
@@ -280,47 +295,43 @@ async function handleReassign(routeId: string, body: Row) {
    Auto-Assign: system picks best available
    vehicle (SCHOOL_BUS type, sufficient capacity,
    not on another active route) and an available driver.
-   Body: { action: 'auto-assign', tenantId }
+   Body: { action: 'auto-assign' }
 ───────────────────────────────────────────── */
-async function handleAutoAssign(routeId: string, body: Row) {
-  const { tenantId } = body as { tenantId?: string };
+async function handleAutoAssign(ctx: Ctx) {
+  const { tx, tenantId, routeId } = ctx;
 
   // Fetch route details
-  const [route] = await prisma.$queryRawUnsafe<Row[]>(`
-    SELECT r.*, vl.lat AS origin_lat, vl.lng AS origin_lng
-    FROM school_bus_routes r
-    LEFT JOIN vehicle_locations vl ON vl.vehicle_id = r.assigned_vehicle_id
-    WHERE r.id = $1::uuid AND r.status NOT IN ('DELETED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED')
-  `, routeId);
+  const [route] = await tx.$queryRawUnsafe<Row[]>(`
+    SELECT student_count FROM school_bus_routes
+    WHERE id = $1::uuid AND tenant_id = $2
+      AND status NOT IN ('DELETED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED')
+  `, routeId, tenantId);
 
   if (!route) {
     return NextResponse.json({ error: 'Route not found or already active/completed' }, { status: 404 });
   }
 
   const studentCount = Number(route.student_count ?? 0);
-  const tenantFilter = tenantId ? `AND v.tenant_id = '${tenantId.replace(/'/g, "''")}'` : '';
 
   // Find available school bus vehicles not currently assigned to an active route
-  const vehicles = await prisma.$queryRawUnsafe<Row[]>(`
-    SELECT v.id, v.registration_number, v.capacity, v.status,
-           vl.lat, vl.lng
+  const [vehicle] = await tx.$queryRawUnsafe<{ id: string; reg: string | null; capacity: number }[]>(`
+    SELECT v.id, ${VEHICLE_LABEL_SQL} AS reg, ${VEHICLE_SEATS_SQL} AS capacity
     FROM vehicles v
-    LEFT JOIN vehicle_locations vl ON vl.vehicle_id = v.id::text
-    WHERE v.deleted_at IS NULL
-      AND v.type IN ('SCHOOL_BUS', 'MINIBUS', 'BUS')
+    WHERE v.tenant_id = $3
+      AND v.deleted_at IS NULL
+      AND (UPPER(v.type) IN ('SCHOOL_BUS', 'MINIBUS', 'BUS') OR v.vehicle_usage = 'SCHOOL_BUS')
       AND v.status = 'AVAILABLE'
-      AND COALESCE(v.capacity, 0) >= $1
-      AND v.id::text NOT IN (
+      AND ${VEHICLE_SEATS_SQL} >= $1::int
+      AND v.id NOT IN (
         SELECT assigned_vehicle_id FROM school_bus_routes
-        WHERE status IN ('ASSIGNED', 'IN_PROGRESS') AND id != $2::uuid
+        WHERE tenant_id = $3 AND status IN ('ASSIGNED', 'IN_PROGRESS') AND id != $2::uuid
           AND assigned_vehicle_id IS NOT NULL
       )
-      ${tenantFilter}
-    ORDER BY v.capacity ASC
-    LIMIT 10
-  `, studentCount, routeId);
+    ORDER BY capacity ASC, v.id ASC
+    LIMIT 1
+  `, studentCount, routeId, tenantId);
 
-  if (vehicles.length === 0) {
+  if (!vehicle) {
     return NextResponse.json({
       error: 'No available school bus vehicle found with sufficient capacity',
       studentCount,
@@ -328,78 +339,69 @@ async function handleAutoAssign(routeId: string, body: Row) {
   }
 
   // Find an available driver not currently assigned to an active route
-  const drivers = await prisma.$queryRawUnsafe<Row[]>(`
-    SELECT d.id, d.first_name, d.last_name, da.status AS avail_status
+  const [driver] = await tx.$queryRawUnsafe<{ id: string; name: string | null }[]>(`
+    SELECT d.id, ${DRIVER_NAME_SQL} AS name
     FROM drivers d
-    LEFT JOIN driver_availability da ON da.driver_id = d.id::text
-    WHERE d.deleted_at IS NULL
+    LEFT JOIN driver_availability da ON da.driver_id = d.id
+    WHERE d.tenant_id = $2
+      AND d.deleted_at IS NULL
+      AND UPPER(COALESCE(d.status, 'ACTIVE')) IN ('ACTIVE', 'AVAILABLE')
       AND COALESCE(da.status, 'AVAILABLE') = 'AVAILABLE'
-      AND d.id::text NOT IN (
+      AND d.id NOT IN (
         SELECT assigned_driver_id FROM school_bus_routes
-        WHERE status IN ('ASSIGNED', 'IN_PROGRESS') AND id != $1::uuid
+        WHERE tenant_id = $2 AND status IN ('ASSIGNED', 'IN_PROGRESS') AND id != $1::uuid
           AND assigned_driver_id IS NOT NULL
       )
-    LIMIT 5
-  `, routeId);
+    ORDER BY d.id ASC
+    LIMIT 1
+  `, routeId, tenantId);
 
-  if (drivers.length === 0) {
+  if (!driver) {
     return NextResponse.json({ error: 'No available driver found' }, { status: 404 });
   }
 
-  const vehicle = vehicles[0] as { id: string; registration_number: string; capacity: number };
-  const driver  = drivers[0]  as { id: string; first_name: string; last_name: string };
-
   // Assign
-  const [updated] = await prisma.$queryRawUnsafe<{ id: string }[]>(`
+  const [updated] = await tx.$queryRawUnsafe<{ id: string }[]>(`
     UPDATE school_bus_routes
     SET assigned_vehicle_id = $2,
         assigned_driver_id  = $3,
         status              = 'ASSIGNED',
         updated_at          = NOW()
-    WHERE id = $1::uuid
+    WHERE id = $1::uuid AND tenant_id = $4
     RETURNING id
-  `, routeId, String(vehicle.id), String(driver.id));
+  `, routeId, vehicle.id, driver.id, tenantId);
 
   if (!updated) {
     return NextResponse.json({ error: 'Route assignment failed' }, { status: 500 });
   }
 
-  await prisma.$executeRawUnsafe(`
-    INSERT INTO audit_logs (entity_type, entity_id, action, actor_id, meta)
-    VALUES ('SCHOOL_BUS_ROUTE', $1, 'AUTO_ASSIGNED', 'system', $2::jsonb)
-    ON CONFLICT DO NOTHING
-  `, routeId,
-    JSON.stringify({
-      vehicleId: vehicle.id,
-      vehicleReg: vehicle.registration_number,
-      driverId: driver.id,
-      driverName: `${driver.first_name} ${driver.last_name}`,
-    })
-  ).catch(() => {});
+  await auditRoute(ctx, 'AUTO_ASSIGNED', {
+    vehicleId: vehicle.id, vehicleReg: vehicle.reg, driverId: driver.id, driverName: driver.name,
+  });
 
   return NextResponse.json({
     ok: true,
     id: updated.id,
     status: 'ASSIGNED',
-    vehicle: { id: vehicle.id, reg: vehicle.registration_number, capacity: vehicle.capacity },
-    driver:  { id: driver.id,  name: `${driver.first_name} ${driver.last_name}` },
+    vehicle: { id: vehicle.id, reg: vehicle.reg, capacity: vehicle.capacity },
+    driver:  { id: driver.id,  name: driver.name },
   });
 }
 
 /* ─────────────────────────────────────────────
    Trigger: start the route (IN_PROGRESS)
-   Body: { action: 'trigger', adminId? }
+   Body: { action: 'trigger' }
    Sends push notification to the assigned driver.
 ───────────────────────────────────────────── */
-async function handleTrigger(routeId: string, body: Row) {
-  const { adminId } = body as { adminId?: string };
+async function handleTrigger(ctx: Ctx) {
+  const { tx, tenantId, routeId } = ctx;
 
-  const [route] = await prisma.$queryRawUnsafe<Row[]>(`
-    SELECT r.*, d.phone AS driver_phone, d.first_name || ' ' || d.last_name AS driver_name
+  const [route] = await tx.$queryRawUnsafe<Row[]>(`
+    SELECT r.*, d.contact_number AS driver_phone, ${DRIVER_NAME_SQL} AS driver_name
     FROM school_bus_routes r
     LEFT JOIN drivers d ON d.id::text = r.assigned_driver_id AND d.deleted_at IS NULL
-    WHERE r.id = $1::uuid AND r.status != 'DELETED'
-  `, routeId);
+    WHERE r.id = $1::uuid AND r.tenant_id = $2 AND r.status != 'DELETED'
+  `, routeId, tenantId);
 
   if (!route) {
     return NextResponse.json({ error: 'Route not found' }, { status: 404 });
@@ -419,33 +421,21 @@ async function handleTrigger(routeId: string, body: Row) {
   }
 
   // Set IN_PROGRESS
-  await prisma.$executeRawUnsafe(`
+  await tx.$executeRawUnsafe(`
     UPDATE school_bus_routes
     SET status = 'IN_PROGRESS', updated_at = NOW()
-    WHERE id = $1::uuid
-  `, routeId);
+    WHERE id = $1::uuid AND tenant_id = $2
+  `, routeId, tenantId);
 
-  // Update driver to BUSY
-  await prisma.$executeRawUnsafe(`
-    UPDATE driver_availability SET status = 'BUSY', updated_at = NOW()
-    WHERE driver_id = $1
-  `, String(route.assigned_driver_id)).catch(() => {});
+  await setDriverAvailability(ctx, String(route.assigned_driver_id), 'BUSY');
 
-  // Audit
-  await prisma.$executeRawUnsafe(`
-    INSERT INTO audit_logs (entity_type, entity_id, action, actor_id, meta)
-    VALUES ('SCHOOL_BUS_ROUTE', $1, 'TRIGGERED', $2, $3::jsonb)
-    ON CONFLICT DO NOTHING
-  `, routeId, adminId ?? 'system',
-    JSON.stringify({
-      routeName: route.route_name,
-      departureTime: route.departure_time,
-      driverName: route.driver_name,
-    })
-  ).catch(() => {});
+  const shown = serializeRouteRow(route);
+  await auditRoute(ctx, 'TRIGGERED', {
+    routeName: shown.route_name, departureTime: shown.departure_time, driverName: shown.driver_name,
+  });
 
   // Fire-and-forget driver notification (don't await — never crash on notify failure)
-  notifySchoolBusDriver(route).catch(err =>
+  notifySchoolBusDriver(shown).catch(err =>
     console.warn('[school-bus trigger] notify failed', err)
   );
 
@@ -455,13 +445,14 @@ async function handleTrigger(routeId: string, body: Row) {
 /* ─────────────────────────────────────────────
    Generic status change (COMPLETED / CANCELLED)
 ───────────────────────────────────────────── */
-async function handleStatusChange(routeId: string, status: string) {
-  const [updated] = await prisma.$queryRawUnsafe<{ id: string; assigned_driver_id: string }[]>(`
+async function handleStatusChange(ctx: Ctx, status: 'COMPLETED' | 'CANCELLED') {
+  const { tx, tenantId, routeId } = ctx;
+  const [updated] = await tx.$queryRawUnsafe<{ id: string; assigned_driver_id: string }[]>(`
     UPDATE school_bus_routes
     SET status = $2, updated_at = NOW()
-    WHERE id = $1::uuid AND status != 'DELETED'
+    WHERE id = $1::uuid AND tenant_id = $3 AND status != 'DELETED'
     RETURNING id, assigned_driver_id
-  `, routeId, status);
+  `, routeId, status, tenantId);
 
   if (!updated) {
     return NextResponse.json({ error: 'Route not found' }, { status: 404 });
@@ -469,10 +460,7 @@ async function handleStatusChange(routeId: string, status: string) {
 
   // Free driver back to AVAILABLE
   if (updated.assigned_driver_id) {
-    await prisma.$executeRawUnsafe(`
-      UPDATE driver_availability SET status = 'AVAILABLE', updated_at = NOW()
-      WHERE driver_id = $1
-    `, String(updated.assigned_driver_id)).catch(() => {});
+    await setDriverAvailability(ctx, updated.assigned_driver_id, 'AVAILABLE');
   }
 
   return NextResponse.json({ ok: true, id: updated.id, status });
