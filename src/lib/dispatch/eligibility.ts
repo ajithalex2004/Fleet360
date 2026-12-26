@@ -5,6 +5,8 @@
  */
 
 import { prisma } from '@/lib/prisma';
+import { TRIP_IN_FLIGHT_SQL } from '@/lib/trip-status';
+import { DRAYAGE_FINISHED_SQL } from '@/lib/logistics/drayage/status-rules';
 import type { DispatchJob, Candidate, GeoPoint, AmbulanceLevel, AmbulanceMeta, FreightMeta, PassengerMeta, TechnicianMeta } from './types';
 
 /* ─────────────────────────────────────────────────────────────
@@ -131,11 +133,24 @@ export async function getEligibleCandidates(
       AND (COALESCE(da.shift_ends_at, da.shift_end) IS NULL OR COALESCE(da.shift_ends_at, da.shift_end) > NOW())
       AND NOT EXISTS (
         SELECT 1 FROM dispatch_attempts da2
-        WHERE da2.dispatch_job_id = $2::uuid
+        WHERE da2.dispatch_job_id::text = $2
           AND da2.driver_id = da.driver_id
           AND da2.response IN ('REJECTED', 'TIMEOUT')
       )
-  `, job.tenantId, job.id).catch(() => [] as DriverRow[]);
+      -- The kind of work the vehicle is for. Technician jobs go by the driver's skills instead.
+      AND ($3 = 'TECHNICIAN' OR da.service_types IS NULL OR da.service_types @> jsonb_build_array($3::text))
+      -- Drivers check in with their shift, so they may already be on a container job or a bus trip
+      AND NOT EXISTS (
+        SELECT 1 FROM logistics_drayage_jobs dj
+        WHERE dj.tenant_id = $1 AND dj.assigned_driver_id IN (d.id::text, d.user_id)
+          AND UPPER(dj.status) NOT IN (${DRAYAGE_FINISHED_SQL})
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM trip_schedules ts
+        WHERE ts.tenant_id::text = $1 AND ts.driver_id::text IN (d.id::text, d.user_id)
+          AND ts.status IN (${TRIP_IN_FLIGHT_SQL})
+      )
+  `, job.tenantId, job.id, job.serviceType).catch(() => [] as DriverRow[]);
 
   const candidates: Candidate[] = [];
   const seenDrivers = new Set<string>();
@@ -251,6 +266,7 @@ export async function getAmbulanceEligibleCandidates(
                                    )
                                AND da.status = 'AVAILABLE'
                                AND (da.tenant_id IS NULL OR da.tenant_id = $1)
+                               AND (COALESCE(da.shift_ends_at, da.shift_end) IS NULL OR COALESCE(da.shift_ends_at, da.shift_end) > NOW())
     LEFT JOIN drivers d    ON d.id::text = da.driver_id
                           AND d.deleted_at IS NULL
     LEFT JOIN vehicle_locations vl ON vl.vehicle_id = ac.vehicle_id
@@ -260,7 +276,7 @@ export async function getAmbulanceEligibleCandidates(
       AND (ac.tenant_id IS NULL OR ac.tenant_id = $1)
       AND NOT EXISTS (
         SELECT 1 FROM dispatch_attempts da2
-        WHERE da2.dispatch_job_id = $2::uuid
+        WHERE da2.dispatch_job_id::text = $2
           AND da2.driver_id = da.driver_id
           AND da2.response IN ('REJECTED', 'TIMEOUT')
       )

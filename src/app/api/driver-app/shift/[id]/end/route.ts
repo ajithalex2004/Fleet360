@@ -15,11 +15,12 @@ export const dynamic = 'force-dynamic';
 
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
+import { endDriverShift } from '@/lib/dispatch/driver-shift';
 import { prisma } from '@/lib/prisma';
 import { requireDriverSessionForTenant } from '@/lib/driver-session';
 import { requireActiveDriver } from '@/lib/driver-app-actor';
 
-import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { requireAuthorizedTenant } from '@/lib/tenant-context';
 export async function POST(req: NextRequest, ctx2: { params: Promise<{ id: string }> }) {
 
   const authz = requireAuthorizedTenant({ headers: req.headers, nextUrl: req.nextUrl });
@@ -28,7 +29,8 @@ export async function POST(req: NextRequest, ctx2: { params: Promise<{ id: strin
   }
   const { tenantId } = authz;
 
-  return withTenantRls(prisma, tenantId, async (tx) => {
+  let endedFor: string | null = null;
+  const response = await withTenantRls(prisma, tenantId, async (tx) => {
     const { id: shiftId } = await ctx2.params;
       const ctx = await requireDriverSessionForTenant(req, tenantId);
       if (ctx instanceof NextResponse) return ctx;
@@ -62,7 +64,10 @@ export async function POST(req: NextRequest, ctx2: { params: Promise<{ id: strin
         WHERE id = ${shiftId}::uuid
       `;
 
+      endedFor = ctx.userId;
       return NextResponse.json({ ok: true, shiftId, status: 'CLOSED' });
   });
+  if (endedFor) await endDriverShift({ tenantId, userId: endedFor }); // off the dispatch list
+  return response;
 }
 
