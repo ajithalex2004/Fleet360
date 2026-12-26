@@ -8,27 +8,18 @@ export const dynamic = 'force-dynamic';
  * PATCH /api/school-bus/routes          — update route
  * DELETE /api/school-bus/routes         — soft delete
  *
- * Route Assignment: POST /api/school-bus/routes/[id]/assign
+ * Route Assignment: POST /api/school-bus/routes/[id] with body.action = 'assign'
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 import { ensureDispatchSchema } from '@/lib/dispatch/schema';
+import {
+  DRIVER_NAME_SQL, VEHICLE_LABEL_SQL, VEHICLE_SEATS_SQL, serializeRouteRow,
+} from '@/lib/school-bus-route-sql';
 
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 type Row = Record<string, unknown>;
-
-function serialize(rows: Row[]): Row[] {
-  return rows.map(r => {
-    const out: Row = {};
-    for (const [k, v] of Object.entries(r)) {
-      if (v instanceof Date)     { out[k] = v.toISOString(); continue; }
-      if (typeof v === 'bigint') { out[k] = Number(v);       continue; }
-      out[k] = v;
-    }
-    return out;
-  });
-}
 
 export async function GET(req: NextRequest) {
 
@@ -58,10 +49,13 @@ export async function GET(req: NextRequest) {
         const rows = await tx.$queryRawUnsafe<Row[]>(`
           SELECT
             r.*,
-            v.registration_number AS vehicle_reg,
-            v.type                AS vehicle_type,
-            COALESCE(v.capacity, 0) AS vehicle_capacity,
-            d.first_name || ' ' || d.last_name AS driver_name
+            ${VEHICLE_LABEL_SQL} AS vehicle_reg,
+            v.type  AS vehicle_type,
+            v.make  AS vehicle_make,
+            v.model AS vehicle_model,
+            ${VEHICLE_SEATS_SQL} AS vehicle_capacity,
+            ${DRIVER_NAME_SQL} AS driver_name,
+            d.contact_number AS driver_phone
           FROM school_bus_routes r
           LEFT JOIN vehicles v ON v.id::text = r.assigned_vehicle_id AND v.deleted_at IS NULL
           LEFT JOIN drivers  d ON d.id::text = r.assigned_driver_id  AND d.deleted_at IS NULL
@@ -69,7 +63,7 @@ export async function GET(req: NextRequest) {
           ORDER BY r.departure_time ASC, r.route_name ASC
         `, ...values);
 
-        return NextResponse.json({ data: serialize(rows), total: rows.length });
+        return NextResponse.json({ data: rows.map(serializeRouteRow), total: rows.length });
         } catch (err) {
         console.error('[school-bus/routes GET]', err);
         return NextResponse.json({ error: String(err) }, { status: 500 });
@@ -120,8 +114,9 @@ export async function POST(req: NextRequest) {
           RETURNING id
         `,
           tenantId, routeName, routeCode ?? null, direction, session, routeType,
-          departureTime, arrivalTime ?? null,
-          assignedVehicleId ?? null, assignedDriverId ?? null, assignedAttendantId ?? null,
+          // The form sends '' for what was left blank.
+          departureTime, arrivalTime || null,
+          assignedVehicleId || null, assignedDriverId || null, assignedAttendantId || null,
           Number(seatCapacity), Number(studentCount),
           JSON.stringify(waypoints), JSON.stringify(stopSequence), Boolean(isActive),
         );
@@ -173,13 +168,17 @@ export async function PATCH(req: NextRequest) {
 
         const jsonbCols = new Set(['waypoints', 'stop_sequence']);
         const timeCols  = new Set(['departure_time', 'arrival_time']);
+        const nullableCols = new Set([
+          'arrival_time', 'assigned_vehicle_id', 'assigned_driver_id', 'assigned_attendant_id',
+        ]);
 
         const setClauses: string[] = ['updated_at = NOW()'];
         const values: unknown[]    = [];
 
         for (const [jsKey, dbCol] of Object.entries(fieldMap)) {
           if (fields[jsKey] !== undefined) {
-            const val = fields[jsKey];
+            // The form sends '' for a cleared time or assignment.
+            const val = fields[jsKey] === '' && nullableCols.has(dbCol) ? null : fields[jsKey];
             values.push(jsonbCols.has(dbCol) ? JSON.stringify(val) : val);
             const cast = jsonbCols.has(dbCol) ? '::jsonb' : timeCols.has(dbCol) ? '::time' : '';
             setClauses.push(`${dbCol} = $${values.length}${cast}`);
