@@ -5,8 +5,8 @@ import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import { STUDENT_ROUTE_JOIN, blankToNull, dateOnly, isUuid, routeExists } from '@/lib/school-bus-students';
 /**
- * Auto-creates the `school_bus_students` table if it doesn't exist.
  * GET  /api/school-bus/students          — list with optional filters
  * POST /api/school-bus/students          — enroll new student
  */
@@ -30,6 +30,10 @@ export async function GET(req: NextRequest) {
         const limit   = Math.min(100, Number(searchParams.get('limit') ?? 50));
         const offset  = (page - 1) * limit;
 
+        if (routeId && !isUuid(routeId)) {
+          return NextResponse.json({ error: 'Invalid routeId' }, { status: 400 });
+        }
+
         const conditions: string[] = ['s.tenant_id = $1', 's.deleted_at IS NULL'];
         const params: unknown[] = [tenantId];
         let pi = 2;
@@ -42,7 +46,7 @@ export async function GET(req: NextRequest) {
           conditions.push(`(s.first_name ILIKE $${pi} OR s.last_name ILIKE $${pi} OR s.student_code ILIKE $${pi} OR s.rfid_card ILIKE $${pi} OR s.guardian1_phone ILIKE $${pi})`);
           params.push(`%${q}%`); pi++;
         }
-        if (routeId) { conditions.push(`s.route_id = $${pi++}`); params.push(routeId); }
+        if (routeId) { conditions.push(`s.route_id = $${pi++}::uuid`); params.push(routeId); }
         if (grade)   { conditions.push(`s.grade = $${pi++}`);    params.push(grade); }
 
         const where = conditions.join(' AND ');
@@ -61,29 +65,29 @@ export async function GET(req: NextRequest) {
 
         const rows = await tx.$queryRawUnsafe<StudentRow[]>(
           `SELECT s.*,
-                  r.name AS route_name,
+                  r.route_name,
                   COUNT(*) OVER() AS total
              FROM school_bus_students s
-             LEFT JOIN bus_routes r ON r.id = s.route_id
+             ${STUDENT_ROUTE_JOIN}
             WHERE ${where}
             ORDER BY s.last_name, s.first_name
             LIMIT $${pi} OFFSET $${pi + 1}`,
           ...params, limit, offset
-        ).catch(() => [] as StudentRow[]);
+        );
 
         const total = rows.length > 0 ? Number(rows[0].total) : 0;
         const students = rows.map(r => ({
           id: r.id, studentCode: r.student_code,
           firstName: r.first_name, lastName: r.last_name,
           fullName: `${r.first_name} ${r.last_name}`,
-          dateOfBirth: r.date_of_birth, grade: r.grade, section: r.section,
+          dateOfBirth: dateOnly(r.date_of_birth), grade: r.grade, section: r.section,
           schoolName: r.school_name, routeId: r.route_id, routeName: r.route_name,
           pickupStop: r.pickup_stop, dropoffStop: r.dropoff_stop,
           rfidCard: r.rfid_card,
           guardian1: { name: r.guardian1_name, phone: r.guardian1_phone, email: r.guardian1_email },
           guardian2: { name: r.guardian2_name, phone: r.guardian2_phone, email: r.guardian2_email },
           medicalNotes: r.medical_notes, photoUrl: r.photo_url,
-          isActive: r.is_active, enrollmentDate: r.enrollment_date, createdAt: r.created_at,
+          isActive: r.is_active, enrollmentDate: dateOnly(r.enrollment_date), createdAt: r.created_at,
         }));
 
         return NextResponse.json({ students, total, page, limit, pages: Math.ceil(total / limit) });
@@ -119,30 +123,39 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ error: 'First and last name are required' }, { status: 400 });
         }
 
+        if (routeId && !(await routeExists(tx, tenantId, routeId))) {
+          return NextResponse.json({ error: 'Bus route not found' }, { status: 400 });
+        }
+
         // Generate student code: SB-YYYYMM-XXXX
         const prefix = `SB-${new Date().toISOString().slice(0, 7).replace('-', '')}-`;
-        const [[{ nextval }]] = await tx.$queryRawUnsafe<Array<[{ nextval: bigint }]>>(
-          `SELECT COUNT(*) + 1 AS nextval FROM school_bus_students`
-        ) as [[{ nextval: bigint }]];
-        const studentCode = `${prefix}${String(Number(nextval)).padStart(4, '0')}`;
+        const [{ nextval }] = await tx.$queryRawUnsafe<Array<{ nextval: bigint }>>(
+          `SELECT COUNT(*) + 1 AS nextval FROM school_bus_students WHERE tenant_id = $1`,
+          tenantId,
+        );
 
         type NewStudent = { id: string; student_code: string };
-        const [student] = await tx.$queryRawUnsafe<NewStudent[]>(
+        const insert = (studentCode: string) => tx.$queryRawUnsafe<NewStudent[]>(
           `INSERT INTO school_bus_students
              (tenant_id, student_code, first_name, last_name, date_of_birth, grade, section, school_name,
               route_id, pickup_stop, dropoff_stop, rfid_card,
               guardian1_name, guardian1_phone, guardian1_email,
               guardian2_name, guardian2_phone, guardian2_email,
               medical_notes, enrollment_date)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+           VALUES ($1,$2,$3,$4,$5::date,$6,$7,$8,$9::uuid,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,
+                   COALESCE($20::date, CURRENT_DATE))
+           ON CONFLICT (student_code) WHERE deleted_at IS NULL DO NOTHING
            RETURNING id, student_code`,
           tenantId, studentCode, firstName.trim(), lastName.trim(),
-          dateOfBirth || null, grade || null, section || null, schoolName || null,
-          routeId || null, pickupStop || null, dropoffStop || null, rfidCard || null,
-          guardian1Name || null, guardian1Phone || null, guardian1Email || null,
-          guardian2Name || null, guardian2Phone || null, guardian2Email || null,
-          medicalNotes || null, enrollmentDate || new Date().toISOString().slice(0, 10)
+          ...[dateOfBirth, grade, section, schoolName, routeId, pickupStop, dropoffStop, rfidCard,
+            guardian1Name, guardian1Phone, guardian1Email, guardian2Name, guardian2Phone, guardian2Email,
+            medicalNotes, enrollmentDate].map(blankToNull),
         );
+
+        // Codes are unique across all tenants, and row level security hides the
+        // other tenants' codes, so the next number may be taken: use a random one.
+        let [student] = await insert(`${prefix}${String(Number(nextval)).padStart(4, '0')}`);
+        if (!student) [student] = await insert(`${prefix}${crypto.randomUUID().slice(0, 8).toUpperCase()}`);
 
         return NextResponse.json({ id: student.id, studentCode: student.student_code }, { status: 201 });
         } catch (err) {

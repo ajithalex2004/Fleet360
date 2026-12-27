@@ -20,6 +20,7 @@ import { NextRequest } from 'next/server';
 
 const mockPrismaVehicleFindFirst = vi.fn();
 const mockPrismaVehicleUpdate = vi.fn();
+const mockPrismaVehicleUpdateMany = vi.fn();
 const mockPrismaExecuteRawUnsafe = vi.fn();
 const mockPrismaQueryRawUnsafe = vi.fn();
 const mockBusPreTripCheckCreate = vi.fn();
@@ -32,6 +33,7 @@ vi.mock('@/lib/prisma', () => ({
     vehicle: {
       findFirst: (...args: unknown[]) => mockPrismaVehicleFindFirst(...args),
       update: (...args: unknown[]) => mockPrismaVehicleUpdate(...args),
+      updateMany: (...args: unknown[]) => mockPrismaVehicleUpdateMany(...args),
     },
     busPreTripCheck: {
       create: (...args: unknown[]) => mockBusPreTripCheckCreate(...args),
@@ -52,6 +54,7 @@ vi.mock('@/lib/prisma', () => ({
         vehicle: {
           findFirst: (...args: unknown[]) => mockPrismaVehicleFindFirst(...args),
           update: (...args: unknown[]) => mockPrismaVehicleUpdate(...args),
+          updateMany: (...args: unknown[]) => mockPrismaVehicleUpdateMany(...args),
         },
         busPreTripCheck: {
           create: (...args: unknown[]) => mockBusPreTripCheckCreate(...args),
@@ -74,6 +77,7 @@ vi.mock('@/lib/rls', () => ({
       vehicle: {
         findFirst: (...args: unknown[]) => mockPrismaVehicleFindFirst(...args),
         update: (...args: unknown[]) => mockPrismaVehicleUpdate(...args),
+        updateMany: (...args: unknown[]) => mockPrismaVehicleUpdateMany(...args),
       },
       busPreTripCheck: {
         create: (...args: unknown[]) => mockBusPreTripCheckCreate(...args),
@@ -266,11 +270,7 @@ describe('Adversarial Challenge Suite — Milestone M3', () => {
         overallPass: false,
       });
 
-      mockPrismaVehicleUpdate.mockResolvedValueOnce({
-        id: vehicleId,
-        status: 'GROUNDED',
-        isActive: false,
-      });
+      mockPrismaVehicleUpdateMany.mockResolvedValueOnce({ count: 1 });
 
       // Failed inspection payload with a blocking failure: 'brakes' is blocking: true in SCHOOL_BUS_PRETRIP_CHECKLIST
       const req = new NextRequest(`http://localhost:3000/api/school-bus/trips/${tripId}/pretrip-check`, {
@@ -295,8 +295,8 @@ describe('Adversarial Challenge Suite — Milestone M3', () => {
       expect(data.assessment.overallPass).toBe(false);
 
       // Verify vehicle update was called with status GROUNDED and isActive false
-      expect(mockPrismaVehicleUpdate).toHaveBeenCalledWith({
-        where: { id: vehicleId },
+      expect(mockPrismaVehicleUpdateMany).toHaveBeenCalledWith({
+        where: { id: vehicleId, tenantId: 'tenant-school-1' },
         data: {
           status: 'GROUNDED',
           isActive: false,
@@ -327,11 +327,7 @@ describe('Adversarial Challenge Suite — Milestone M3', () => {
       mockTripScheduleUpdate.mockResolvedValueOnce({
         id: scheduleId,
       });
-      mockPrismaVehicleUpdate.mockResolvedValueOnce({
-        id: vehicleId,
-        status: 'GROUNDED',
-        isActive: false,
-      });
+      mockPrismaVehicleUpdateMany.mockResolvedValueOnce({ count: 1 });
 
       // Provide all 10 required items in PRETRIP_CHECKLIST, with brakes failed (blocking: true)
       const items = PRETRIP_CHECKLIST.map((item) => ({
@@ -367,8 +363,8 @@ describe('Adversarial Challenge Suite — Milestone M3', () => {
       );
 
       // Verify vehicle grounded
-      expect(mockPrismaVehicleUpdate).toHaveBeenCalledWith({
-        where: { id: vehicleId },
+      expect(mockPrismaVehicleUpdateMany).toHaveBeenCalledWith({
+        where: { id: vehicleId, tenantId: 'tenant-bus-ops-1' },
         data: {
           status: 'GROUNDED',
           isActive: false,
@@ -418,7 +414,7 @@ describe('Adversarial Challenge Suite — Milestone M3', () => {
       expect(data.assessment.overallPass).toBe(true);
 
       // Vehicle must NOT be grounded
-      expect(mockPrismaVehicleUpdate).not.toHaveBeenCalled();
+      expect(mockPrismaVehicleUpdateMany).not.toHaveBeenCalled();
     });
   });
 

@@ -29,6 +29,7 @@ import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
+import type { TxClient } from '@/lib/rls';
 type Row = Record<string, unknown>;
 
 function calcRAG(score: number): string {
@@ -63,6 +64,79 @@ function serialize(rows: Row[]): Row[] {
   });
 }
 
+const PERIOD = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+interface ScoreInput {
+  driverId: string | null; driverName: string; period: string;
+  tripsTotal: number; tripsCompleted: number; totalDistanceKm: number; totalStudents: number;
+  speedingEvents: number; harshBraking: number; geofenceExits: number;
+  incidents: number; lateDepartures: number;
+}
+interface ManualFields { manualOverride: boolean; overrideReason: unknown; overrideBy: unknown; notes: unknown }
+
+/**
+ * One row per driver and month. The unique index covers rows with a driver_id
+ * only (WHERE driver_id IS NOT NULL, which ON CONFLICT must repeat), so a
+ * driver known by name alone is looked up first; otherwise each page load would
+ * add another row. Without `manual` (computed from trips) a row a manager
+ * has overridden is left as it is.
+ */
+async function saveScore(tx: TxClient, tenantId: string, s: ScoreInput, manual?: ManualFields): Promise<Row | undefined> {
+  const score = calcScore(s);
+  let existingId: string | null = null;
+  if (!s.driverId) {
+    const [existing] = await tx.$queryRawUnsafe<Array<{ id: string }>>(`
+      SELECT id::text AS id FROM school_bus_driver_scores
+       WHERE tenant_id = $1 AND period = $2 AND driver_id IS NULL AND driver_name = $3
+       ORDER BY created_at LIMIT 1
+    `, tenantId, s.period, s.driverName);
+    existingId = existing?.id ?? null;
+  }
+
+  const [row] = await tx.$queryRawUnsafe<Row[]>(`
+    INSERT INTO school_bus_driver_scores
+      (id, tenant_id, driver_id, driver_name, period,
+       trips_total, trips_completed, total_distance_km, total_students,
+       speeding_events, harsh_braking, geofence_exits, incidents, late_departures,
+       raw_score, rag_status, manual_override, override_reason, override_by, notes)
+    VALUES (COALESCE($1::uuid, gen_random_uuid()),$2,$3,$4,$5,$6::int,$7::int,$8::float8,$9::int,
+            $10::int,$11::int,$12::int,$13::int,$14::int,$15::int,$16,$17::boolean,$18,$19,$20)
+    ON CONFLICT ${s.driverId ? '(driver_id, period, tenant_id) WHERE driver_id IS NOT NULL' : '(id)'} DO UPDATE SET
+      driver_name       = EXCLUDED.driver_name,
+      trips_total       = EXCLUDED.trips_total,
+      trips_completed   = EXCLUDED.trips_completed,
+      total_distance_km = EXCLUDED.total_distance_km,
+      total_students    = EXCLUDED.total_students,
+      speeding_events   = EXCLUDED.speeding_events,
+      harsh_braking     = EXCLUDED.harsh_braking,
+      geofence_exits    = EXCLUDED.geofence_exits,
+      incidents         = EXCLUDED.incidents,
+      late_departures   = EXCLUDED.late_departures,
+      raw_score         = EXCLUDED.raw_score,
+      rag_status        = EXCLUDED.rag_status,
+      ${manual ? `manual_override   = EXCLUDED.manual_override,
+      override_reason   = EXCLUDED.override_reason,
+      override_by       = EXCLUDED.override_by,
+      notes             = EXCLUDED.notes,` : ''}
+      computed_at       = NOW(),
+      updated_at        = NOW()
+    ${manual ? '' : 'WHERE NOT school_bus_driver_scores.manual_override'}
+    RETURNING *
+  `,
+    existingId, tenantId, s.driverId, s.driverName, s.period,
+    s.tripsTotal, s.tripsCompleted, s.totalDistanceKm, s.totalStudents,
+    s.speedingEvents, s.harshBraking, s.geofenceExits, s.incidents, s.lateDepartures,
+    score, calcRAG(score), manual?.manualOverride ?? false,
+    manual?.overrideReason ?? null, manual?.overrideBy ?? null, manual?.notes ?? null,
+  );
+  return row;
+}
+
+/** Two requests scoring the same tenant at once would both add a name-only driver. */
+async function lockScores(tx: TxClient, tenantId: string): Promise<void> {
+  await tx.$executeRawUnsafe(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, `driver-scores:${tenantId}`);
+}
+
 export async function GET(req: NextRequest) {
 
   const authz = requireAuthorizedTenant({ headers: req.headers, nextUrl: req.nextUrl });
@@ -74,17 +148,19 @@ export async function GET(req: NextRequest) {
   return withTenantRls(prisma, tenantId, async (tx) => {
     try {
         const sp       = new URL(req.url).searchParams;
-        const period   = sp.get('period')   ?? new Date().toISOString().slice(0, 7);
+        const period   = sp.get('period')   || new Date().toISOString().slice(0, 7);
         const ragStatus= sp.get('ragStatus') ?? '';
 
-        // Try to auto-compute from trip telemetry for this period
-        const periodStart = `${period}-01`;
-        const periodEnd   = new Date(Number(period.slice(0,4)), Number(period.slice(5,7)), 0).toISOString().slice(0,10);
+        if (!PERIOD.test(period)) {
+          return NextResponse.json({ error: 'period must be YYYY-MM' }, { status: 400 });
+        }
 
+        // Auto-compute from trip telemetry for this period. Incidents are counted
+        // per trip first: joining the events would repeat the trip's own totals.
         const tripAgg = await tx.$queryRawUnsafe<Row[]>(`
           SELECT
             t.driver_id,
-            t.driver_name,
+            MAX(t.driver_name)                                    AS driver_name,
             COUNT(t.id)                                           AS trips_total,
             SUM(CASE WHEN t.status = 'COMPLETED' THEN 1 ELSE 0 END) AS trips_completed,
             COALESCE(SUM(t.distance_km), 0)                       AS total_distance_km,
@@ -92,60 +168,37 @@ export async function GET(req: NextRequest) {
             COALESCE(SUM(t.speeding_events), 0)                   AS speeding_events,
             COALESCE(SUM(t.harsh_braking), 0)                     AS harsh_braking,
             COALESCE(SUM(t.geofence_exits), 0)                    AS geofence_exits,
-            COUNT(e.id)                                           AS incidents,
-            0                                                     AS late_departures
+            COALESCE(SUM(e.incidents), 0)                         AS incidents
           FROM school_bus_trips t
-          LEFT JOIN school_bus_trip_events e
-            ON e.trip_id = t.id AND e.event_type = 'INCIDENT'
+          LEFT JOIN LATERAL (
+            SELECT COUNT(*) AS incidents FROM school_bus_trip_events ev
+             WHERE ev.trip_id = t.id AND ev.event_type = 'INCIDENT'
+          ) e ON true
           WHERE t.tenant_id = $1
-            AND t.scheduled_date BETWEEN $2 AND $3
+            AND t.scheduled_date >= $2::date
+            AND t.scheduled_date < $2::date + INTERVAL '1 month'
             AND t.driver_name IS NOT NULL
-          GROUP BY t.driver_id, t.driver_name
-        `, tenantId, periodStart, periodEnd).catch(() => [] as Row[]);
+          GROUP BY t.driver_id, CASE WHEN t.driver_id IS NULL THEN t.driver_name END
+        `, tenantId, `${period}-01`);
 
-        // Upsert computed scores
+        // Errors are not swallowed: these queries share one transaction, so
+        // after a failed one the rest fail too.
+        if (tripAgg.length > 0) await lockScores(tx, tenantId);
         for (const row of tripAgg) {
-          const data = {
+          await saveScore(tx, tenantId, {
+            driverId:        row.driver_id ? String(row.driver_id) : null,
+            driverName:      String(row.driver_name),
+            period,
+            tripsTotal:      Number(row.trips_total ?? 0),
+            tripsCompleted:  Number(row.trips_completed ?? 0),
+            totalDistanceKm: Number(row.total_distance_km ?? 0),
+            totalStudents:   Number(row.total_students ?? 0),
             speedingEvents:  Number(row.speeding_events ?? 0),
             harshBraking:    Number(row.harsh_braking ?? 0),
             geofenceExits:   Number(row.geofence_exits ?? 0),
             incidents:       Number(row.incidents ?? 0),
-            lateDepartures:  Number(row.late_departures ?? 0),
-            tripsTotal:      Number(row.trips_total ?? 0),
-            tripsCompleted:  Number(row.trips_completed ?? 0),
-          };
-          const score  = calcScore(data);
-          const ragSt  = calcRAG(score);
-          const driverId = row.driver_id ? String(row.driver_id) : null;
-
-          await tx.$executeRawUnsafe(`
-            INSERT INTO school_bus_driver_scores
-              (tenant_id, driver_id, driver_name, period,
-               trips_total, trips_completed, total_distance_km, total_students,
-               speeding_events, harsh_braking, geofence_exits, incidents, late_departures,
-               raw_score, rag_status, computed_at)
-            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NOW())
-            ON CONFLICT (driver_id, period, tenant_id) DO UPDATE SET
-              trips_total      = EXCLUDED.trips_total,
-              trips_completed  = EXCLUDED.trips_completed,
-              total_distance_km= EXCLUDED.total_distance_km,
-              total_students   = EXCLUDED.total_students,
-              speeding_events  = EXCLUDED.speeding_events,
-              harsh_braking    = EXCLUDED.harsh_braking,
-              geofence_exits   = EXCLUDED.geofence_exits,
-              incidents        = EXCLUDED.incidents,
-              raw_score        = EXCLUDED.raw_score,
-              rag_status       = EXCLUDED.rag_status,
-              computed_at      = NOW(),
-              updated_at       = NOW()
-            WHERE NOT school_bus_driver_scores.manual_override
-          `,
-            tenantId, driverId, String(row.driver_name), period,
-            Number(row.trips_total), Number(row.trips_completed),
-            Number(row.total_distance_km), Number(row.total_students),
-            data.speedingEvents, data.harshBraking, data.geofenceExits,
-            data.incidents, data.lateDepartures, score, ragSt,
-          ).catch(() => {});
+            lateDepartures:  0,
+          });
         }
 
         // Fetch final records
@@ -157,7 +210,7 @@ export async function GET(req: NextRequest) {
           SELECT * FROM school_bus_driver_scores
           WHERE ${conds.join(' AND ')}
           ORDER BY raw_score ASC, driver_name ASC
-        `, ...vals).catch(() => [] as Row[]);
+        `, ...vals);
 
         const data = serialize(scores);
         const summary = {
@@ -189,38 +242,32 @@ export async function POST(req: NextRequest) {
     try {
         const bodyRaw = await req.json();
       const body = stripTenantOwnershipFields(bodyRaw);
-        const {
-          driverId, driverName, period,
-          tripsTotal = 0, tripsCompleted = 0, totalDistanceKm = 0, totalStudents = 0,
-          speedingEvents = 0, harshBraking = 0, geofenceExits = 0, incidents = 0, lateDepartures = 0,
-          manualOverride = false, overrideReason, overrideBy, notes,
-        } = body;
+        const driverName = typeof body.driverName === 'string' ? body.driverName.trim() : '';
+        if (!driverName) return NextResponse.json({ error: 'driverName is required' }, { status: 400 });
+        const period = body.period || new Date().toISOString().slice(0, 7);
+        if (!PERIOD.test(period)) {
+          return NextResponse.json({ error: 'period must be YYYY-MM' }, { status: 400 });
+        }
+        const count = (v: unknown) => Math.max(0, Math.round(Number(v) || 0));
 
-        if (!driverName?.trim()) return NextResponse.json({ error: 'driverName is required' }, { status: 400 });
-        const p = period ?? new Date().toISOString().slice(0, 7);
-
-        const score  = calcScore({ speedingEvents, harshBraking, geofenceExits, incidents, lateDepartures, tripsTotal, tripsCompleted });
-        const ragSt  = calcRAG(score);
-
-        const [row] = await tx.$queryRawUnsafe<Row[]>(`
-          INSERT INTO school_bus_driver_scores
-            (tenant_id, driver_id, driver_name, period,
-             trips_total, trips_completed, total_distance_km, total_students,
-             speeding_events, harsh_braking, geofence_exits, incidents, late_departures,
-             raw_score, rag_status, manual_override, override_reason, override_by, notes)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
-          ON CONFLICT (driver_id, period, tenant_id) DO UPDATE SET
-            trips_total = EXCLUDED.trips_total, trips_completed = EXCLUDED.trips_completed,
-            raw_score = EXCLUDED.raw_score, rag_status = EXCLUDED.rag_status,
-            manual_override = EXCLUDED.manual_override, override_reason = EXCLUDED.override_reason,
-            updated_at = NOW()
-          RETURNING *
-        `,
-          tenantId, driverId ?? null, driverName.trim(), p,
-          tripsTotal, tripsCompleted, totalDistanceKm, totalStudents,
-          speedingEvents, harshBraking, geofenceExits, incidents, lateDepartures,
-          score, ragSt, manualOverride, overrideReason ?? null, overrideBy ?? null, notes ?? null,
-        );
+        await lockScores(tx, tenantId);
+        const row = await saveScore(tx, tenantId, {
+          driverId:        body.driverId ? String(body.driverId) : null,
+          driverName, period,
+          tripsTotal:      count(body.tripsTotal),
+          tripsCompleted:  count(body.tripsCompleted),
+          totalDistanceKm: Number(body.totalDistanceKm) || 0,
+          totalStudents:   count(body.totalStudents),
+          speedingEvents:  count(body.speedingEvents),
+          harshBraking:    count(body.harshBraking),
+          geofenceExits:   count(body.geofenceExits),
+          incidents:       count(body.incidents),
+          lateDepartures:  count(body.lateDepartures),
+        }, {
+          manualOverride: body.manualOverride === true,
+          overrideReason: body.overrideReason, overrideBy: body.overrideBy, notes: body.notes,
+        });
+        if (!row) throw new Error('Driver score was not saved');
 
         return NextResponse.json({ ok: true, score: serialize([row])[0] }, { status: 201 });
         } catch (err) {
