@@ -11,7 +11,7 @@
  *  • Departure countdown per route
  *  • Student manifest + attendance confirmation before departure
  *  • Route adherence (stop-by-stop) tracked, not GPS-only ETA
- *  • No driver or guardian messages are sent from here yet
+ *  • Cancelling a route messages the guardians; drivers get no message yet
  *  • UAE Ministry of Education compliance checks built in
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
@@ -19,6 +19,7 @@ import Link from 'next/link';
 import { Navigation, Target, AlertTriangle, CheckCircle2, Users } from 'lucide-react';
 import { KpiCard, StatGrid } from '@/components/ui/page-theme';
 import { toBoardRoute, type SBRoute } from '@/lib/school-bus-board';
+import { CancelRouteDialog } from '@/components/school-bus/CancelRouteDialog';
 
 /* ── Types ─────────────────────────────────────────────────────────────────── */
 type Session = 'MORNING' | 'AFTERNOON' | 'ALL';
@@ -240,7 +241,7 @@ function RouteCard({ route, onAction, actionLoading }: {
           Details →
         </Link>
         {(route.status === 'IN_PROGRESS' || route.status === 'ASSIGNED') && (
-          <button onClick={() => onAction(route.id, 'cancel')} disabled={isLoading}
+          <button onClick={() => onAction(route.id, 'cancel')} disabled={isLoading} aria-label="Cancel route" title="Cancel route"
             className="px-3 py-2.5 rounded-xl bg-red-500/10 border border-red-500/20 text-red-500 text-xs hover:bg-red-500/20 transition-all flex-shrink-0">
             ✕
           </button>
@@ -257,6 +258,7 @@ export default function SchoolBusDispatchBoard() {
   const [session, setSession] = useState<Session>('MORNING');
   const [filter,  setFilter]  = useState('ALL');
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState<SBRoute | null>(null);
   const [toast,   setToast]   = useState<{ msg: string; ok: boolean } | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -281,7 +283,7 @@ export default function SchoolBusDispatchBoard() {
   }
 
   async function handleAction(routeId: string, action: string) {
-    if (action === 'cancel' && !confirm('Cancel this route? No message is sent, so please tell students and guardians.')) return;
+    if (action === 'cancel') { setCancelling(routes.find(r => r.id === routeId) ?? null); return; }
     setActionLoading(routeId);
     try {
       const r = await fetch(`/api/school-bus/routes/${routeId}`, {
@@ -295,7 +297,6 @@ export default function SchoolBusDispatchBoard() {
           'auto-assign': '✅ Vehicle and driver auto-assigned',
           'trigger':     '🚦 Route started — please tell the driver, no message is sent',
           'complete':    '✅ Route marked complete',
-          'cancel':      '✕ Route cancelled',
         };
         showToast(msgs[action] ?? 'Action completed', true);
         load();
@@ -343,6 +344,10 @@ export default function SchoolBusDispatchBoard() {
         <div className={`fixed top-6 right-6 z-50 px-4 py-3 rounded-xl border text-sm font-semibold shadow-xl ${
           toast.ok ? 'bg-emerald-500/20 border-emerald-500/30 text-emerald-300' : 'bg-red-500/20 border-red-500/30 text-red-300'
         }`}>{toast.msg}</div>
+      )}
+
+      {cancelling && (
+        <CancelRouteDialog route={cancelling} onCancelled={load} onClose={() => setCancelling(null)} />
       )}
 
       {/* Header */}

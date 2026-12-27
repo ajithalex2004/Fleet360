@@ -794,6 +794,28 @@ export const EMAIL_TEMPLATES: EmailTemplateDef[] = [
     },
   },
   {
+    key: 'school_bus.route_cancelled',
+    module: 'School bus',
+    name: 'Route cancelled (guardians)',
+    description: 'Sent to both guardians of every student on the route when a dispatcher cancels it. The same wording is used for WhatsApp.',
+    variables: [
+      ...GUARDIAN_VARIABLES,
+      { name: 'routeName', description: 'Route', sample: 'Al Barsha Morning', fallback: { en: 'the school bus route', ar: 'مسار الحافلة المدرسية' } },
+      { name: 'time', description: 'Departure time', sample: '06:45', fallback: { en: 'not set', ar: 'غير محدد' } },
+      { name: 'details', description: 'Reason given by the dispatcher', sample: 'Vehicle breakdown', fallback: { en: 'Not specified', ar: 'غير محدد' } },
+    ],
+    defaults: {
+      en: {
+        subject: "{{studentName}}'s school bus is cancelled",
+        body: "{{studentName}}'s school bus has been cancelled. Please do not wait for it, and arrange other transport.\n\nRoute: {{routeName}}\nDeparture time: {{time}}\nReason: {{details}}\n\nIf {{studentName}} is already on the bus, or you have any questions, please contact the school transport office.\n\n{{companyName}}",
+      },
+      ar: {
+        subject: 'تم إلغاء الحافلة المدرسية - {{studentName}}',
+        body: 'تم إلغاء الحافلة المدرسية الخاصة بـ {{studentName}}. يرجى عدم انتظارها وترتيب وسيلة نقل أخرى.\n\nالمسار: {{routeName}}\nوقت الانطلاق: {{time}}\nالسبب: {{details}}\n\nإذا كان {{studentName}} على متن الحافلة بالفعل، أو لديكم أي استفسار، يرجى التواصل مع مكتب النقل المدرسي.\n\n{{companyName}}',
+      },
+    },
+  },
+  {
     key: 'staff_transport.trip_delay',
     module: 'Staff transport',
     name: 'Trip delayed (passengers)',

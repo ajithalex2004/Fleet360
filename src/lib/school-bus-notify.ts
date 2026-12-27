@@ -4,7 +4,9 @@
  * For each student:
  *   1. Try guardian1 (WhatsApp if a phone is known, and email if an
  *      address is known).
- *   2. If neither reached guardian1, try guardian2 the same way.
+ *   2. If neither reached guardian1, try guardian2 the same way. A cancelled
+ *      route goes to both guardians: "sent" only means the provider accepted
+ *      the message, and a missed one leaves a child waiting for a bus.
  *   3. Log to school_bus_guardian_notifications (parent timeline + audit).
  *
  * The wording is the tenant's email template for the event (Admin > Email
@@ -24,7 +26,7 @@ import { sendEmail } from '@/lib/email';
 import { captureException } from '@/lib/sentry';
 import { loadEmailTemplate } from '@/lib/email-templates';
 
-export type GuardianNotificationKind = 'DEPARTURE' | 'BOARDED' | 'ALIGHTED' | 'NO_SHOW' | 'INCIDENT';
+export type GuardianNotificationKind = 'DEPARTURE' | 'BOARDED' | 'ALIGHTED' | 'NO_SHOW' | 'INCIDENT' | 'ROUTE_CANCELLED';
 
 export const GUARDIAN_TEMPLATE_KEY: Record<GuardianNotificationKind, string> = {
   DEPARTURE: 'school_bus.departure',
@@ -32,7 +34,11 @@ export const GUARDIAN_TEMPLATE_KEY: Record<GuardianNotificationKind, string> = {
   ALIGHTED: 'school_bus.dropped_off',
   NO_SHOW: 'school_bus.no_show',
   INCIDENT: 'school_bus.incident',
+  ROUTE_CANCELLED: 'school_bus.route_cancelled',
 };
+
+/** Sent to guardian2 even when guardian1 was reached. */
+const BOTH_GUARDIANS: ReadonlySet<GuardianNotificationKind> = new Set(['ROUTE_CANCELLED']);
 
 export interface StudentForNotify {
   studentId: string;
@@ -52,7 +58,8 @@ export interface GuardianNotice {
   stopName?: string | null;
   /** Local time for the message, formatted by the caller. */
   time?: string | null;
-  /** What was logged (incidents). */
+  routeName?: string | null;
+  /** What was logged (incidents), or the reason (cancelled routes). */
   details?: string | null;
 }
 
@@ -99,9 +106,9 @@ async function notifyOne(kind: GuardianNotificationKind, student: StudentForNoti
   const g1 = await tryGuardian('GUARDIAN_1', student.guardian1Phone, student.guardian1Email, msg);
   attempts.push(g1);
 
-  // Escalate to guardian2 only if guardian1 wasn't reached.
+  // Otherwise escalate to guardian2 only if guardian1 wasn't reached.
   let g2: PerGuardianResult | null = null;
-  if (!g1.reachedAtLeastOnce && (student.guardian2Phone || student.guardian2Email)) {
+  if ((BOTH_GUARDIANS.has(kind) || !g1.reachedAtLeastOnce) && (student.guardian2Phone || student.guardian2Email)) {
     g2 = await tryGuardian('GUARDIAN_2', student.guardian2Phone, student.guardian2Email, msg);
     attempts.push(g2);
   }
@@ -153,6 +160,7 @@ export function notifyGuardians(
               studentName: student.firstName ?? '',
               stopName: notice.stopName ?? '',
               time: notice.time ?? '',
+              routeName: notice.routeName ?? '',
               details: notice.details ?? '',
             },
           });
