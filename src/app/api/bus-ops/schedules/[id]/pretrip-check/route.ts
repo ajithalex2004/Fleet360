@@ -100,17 +100,10 @@ export async function POST(req: NextRequest, props: { params: Promise<{ id: stri
             data: { notes: [schedule.notes, warning].filter(Boolean).join('\n') },
           });
           if (schedule.vehicleId) {
-            await tx.vehicle.update({
-              where: { id: schedule.vehicleId },
-              data: {
-                status: 'GROUNDED',
-                isActive: false,
-              },
-            }).catch(async () => {
-              await tx.$executeRawUnsafe(
-                `UPDATE vehicles SET status = 'GROUNDED', is_active = false, updated_at = NOW() WHERE id = $1`,
-                schedule.vehicleId,
-              ).catch(() => {});
+            // updateMany: a vehicle no longer on file must not lose the failed check.
+            await tx.vehicle.updateMany({
+              where: { id: schedule.vehicleId, tenantId },
+              data: { status: 'GROUNDED', isActive: false },
             });
           }
         }

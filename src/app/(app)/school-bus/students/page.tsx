@@ -310,8 +310,8 @@ export default function SchoolBusStudentsPage() {
 
   // Load routes once
   useEffect(() => {
-    fetch('/api/bus-ops/routes?limit=100').then(r => r.ok ? r.json() : null).then(d => {
-      if (d?.routes) setRoutes(d.routes.map((r: { id: string; name: string }) => ({ id: r.id, name: r.name })));
+    fetch('/api/school-bus/routes').then(r => r.ok ? r.json() : null).then(d => {
+      if (d?.data) setRoutes(d.data.map((r: { id: string; route_name: string }) => ({ id: r.id, name: r.route_name })));
     }).catch(() => {});
   }, []);
 

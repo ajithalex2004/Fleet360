@@ -66,9 +66,9 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
 
         // Verify trip exists in school_bus_trips
         const tripRows = await tx.$queryRawUnsafe<Array<{ id: string; vehicle_id: string | null; driver_name: string | null }>>(
-          `SELECT id::text, vehicle_id::text, driver_name FROM school_bus_trips WHERE id = $1::uuid`,
-          id,
-        ).catch(() => []);
+          `SELECT id::text, vehicle_id::text, driver_name FROM school_bus_trips WHERE id::text = $1 AND tenant_id = $2`,
+          id, tenantId,
+        );
         if (tripRows.length === 0) return NextResponse.json({ error: 'Trip not found' }, { status: 404 });
 
         const assessment = assessSchoolBusChecklist(items);
@@ -89,21 +89,15 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         });
 
         if (!assessment.overallPass && tripRows[0].vehicle_id) {
-          await tx.vehicle.update({
-            where: { id: tripRows[0].vehicle_id },
-            data: {
-              status: 'GROUNDED',
-              isActive: false,
-            },
-          }).catch(async () => {
-            await tx.$executeRawUnsafe(
-              `UPDATE vehicles SET status = 'GROUNDED', is_active = false, updated_at = NOW() WHERE id = $1`,
-              tripRows[0].vehicle_id,
-            ).catch(() => {});
+          // updateMany: a vehicle no longer on file must not lose the failed check.
+          await tx.vehicle.updateMany({
+            where: { id: tripRows[0].vehicle_id, tenantId },
+            data: { status: 'GROUNDED', isActive: false },
           });
         }
 
         void logAudit({
+          tenantId,
           userId: req.headers.get('x-user-id') ?? 'system',
           userRole: req.headers.get('x-user-role') ?? 'DRIVER',
           entityType: 'SchoolBusTrip',
