@@ -40,7 +40,9 @@ const DEFAULT_SCHEDULES: Record<string, string> = {
   // the time the GitHub Actions workflow used to run it.
   'fleet-documents-sweep': '0 7 * * *',
   'inquiries-sweep-followups': '0 9 * * *',
-  'attendance-sweep-no-show': '0 17 * * *',
+  // Every 5 minutes from 06:00 to 10:00: guardians hear soon after a morning
+  // trip is completed. matchCronField has no ranges, so the hours are listed.
+  'attendance-sweep-no-show': '*/5 6,7,8,9 * * *',
   // Weekly / monthly.
   'mileage-sweep-stale': '0 4 * * 0',
   'fuel-sweep-bill': '0 3 1 * *',

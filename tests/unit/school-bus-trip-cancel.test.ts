@@ -24,9 +24,7 @@ const st = vi.hoisted(() => ({
   commitFails: false,
 }));
 
-vi.mock('@/lib/prisma', () => ({
-  prisma: { $queryRawUnsafe: async () => (st.status ? [{ id: 't', status: st.status }] : []) },
-}));
+vi.mock('@/lib/prisma', () => ({ prisma: {} }));
 vi.mock('@/lib/dispatch/schema', () => ({ ensureDispatchSchema: async () => {} }));
 vi.mock('@/lib/school-bus-notify', () => ({
   notifyGuardians: async (...a: unknown[]) => { st.order.push('notify'); st.notify.push(a); return []; },
@@ -44,13 +42,13 @@ vi.mock('@/lib/rls', () => ({
           updated_at: new Date('2026-12-27T02:00:00Z'),
         }];
       }
-      if (/FROM school_bus_trips/.test(sql)) return st.status ? [{ route_id: st.routeId, not_past: st.notPast }] : [];
+      if (/FROM school_bus_trips/.test(sql)) return st.status ? [{ status: st.status, route_id: st.routeId, not_past: st.notPast }] : [];
       if (/FROM school_bus_students/.test(sql)) return [{ id: 's1', name: 'S One', has_contact: true, sent: true }, { id: 's2', name: 'S Two', has_contact: false, sent: false }];
       return [];
     };
     const out = await fn({ $queryRawUnsafe: q, $executeRawUnsafe: q });
     if (st.commitFails) throw new Error('commit failed');
-    st.order.push('commit');
+    if (st.calls.some((c) => /UPDATE school_bus_trips/.test(c.sql))) st.order.push('commit');
     return out;
   },
 }));

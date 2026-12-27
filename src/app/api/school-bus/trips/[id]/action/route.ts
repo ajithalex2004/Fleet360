@@ -6,7 +6,8 @@ export const dynamic = 'force-dynamic';
  * Lifecycle actions for a school bus trip.
  *
  * Actions:
- *   start      — SCHEDULED → IN_PROGRESS  (sets actual_start, logs DEPARTURE event)
+ *   start      — SCHEDULED → IN_PROGRESS  (sets actual_start, logs DEPARTURE event,
+ *                                          does not message guardians)
  *   complete   — IN_PROGRESS → COMPLETED  (sets actual_end, logs ARRIVAL event)
  *   cancel     — any → CANCELLED          (logs CANCELLED event, tells the guardians
  *                                          unless notify is false or the trip date has passed)
@@ -23,10 +24,9 @@ import { bestEffortInTx } from '@/lib/db/best-effort';
 import { notifyGuardians, type GuardianNotice } from '@/lib/school-bus-notify';
 import { activeStudentsOnRoute, TRIP_NOT_PAST_SQL } from '@/lib/school-bus-cancellation';
 
-import { requireAuthorizedTenant } from '@/lib/tenant-context';
+import { isUuid } from '@/lib/school-bus-students';
+import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 type Row = Record<string, unknown>;
-const query  = <T = Row>(sql: string, ...v: unknown[]) => prisma.$queryRawUnsafe<T[]>(sql, ...v).catch(() => [] as T[]);
-const exec   = (sql: string, ...v: unknown[]) => prisma.$executeRawUnsafe(sql, ...v).catch(() => 0);
 
 function ser(r: Row): Row {
   const o: Row = {};
@@ -36,17 +36,41 @@ function ser(r: Row): Row {
   return o;
 }
 
-/* ── log a telemetry event ─────────────────────────────── */
-async function logEvent(
-  tripId: string, tenantId: string,
-  eventType: string, description: string,
-  extras: Row = {},
-) {
-  await exec(`
-    INSERT INTO school_bus_trip_events
-      (tenant_id, trip_id, event_type, event_time, description, metadata)
-    VALUES ($1, $2, $3, NOW(), $4, $5::jsonb)
-  `, tenantId, tripId, eventType, description, JSON.stringify(extras));
+/* ── start, complete, breakdown ────────────────────────── */
+interface Move {
+  /** SET list; extra values start at $3. */
+  set: string;
+  values?: unknown[];
+  /** Condition on the current status, checked again in the UPDATE itself. */
+  allowed: string;
+  event: string;
+  describe: (trip: Row) => string;
+  metadata: Row;
+}
+
+/**
+ * Moves the trip and logs its event in one transaction. Returns null when the
+ * trip was not updated; a rejected UPDATE throws. Never messages guardians.
+ */
+async function moveTrip(tripId: string, tenantId: string, move: Move): Promise<Row | null> {
+  return withTenantRls(prisma, tenantId, async (tx) => {
+    const [trip] = await tx.$queryRawUnsafe<Row[]>(`
+      UPDATE school_bus_trips
+      SET ${move.set}, updated_at = NOW()
+      WHERE id = $1::uuid AND tenant_id = $2 AND ${move.allowed}
+      RETURNING id::text AS id, status, actual_start, actual_end, duration_min, direction, route_name, trip_code, notes
+    `, tripId, tenantId, ...(move.values ?? []));
+    if (!trip) return null;
+
+    await bestEffortInTx(tx, `school-bus trip ${move.event} event`, () => tx.$executeRawUnsafe(`
+      INSERT INTO school_bus_trip_events
+        (tenant_id, trip_id, event_type, event_time, description, metadata)
+      VALUES ($1, $2::uuid, $3, NOW(), $4, $5::jsonb)
+    `, tenantId, tripId, move.event, move.describe(trip), JSON.stringify({
+      ...move.metadata, routeName: trip.route_name, tripCode: trip.trip_code, durationMin: trip.duration_min,
+    })));
+    return trip;
+  });
 }
 
 /* ── cancel ─────────────────────────────────────────────── */
@@ -112,7 +136,7 @@ export async function POST(
 
   try {
     const { id: tripId } = await params;
-    const body = await req.json().catch(() => ({}));
+    const body = stripTenantOwnershipFields(await req.json().catch(() => ({})));
     const {
       action = '',
       reason = '',
@@ -120,15 +144,17 @@ export async function POST(
       operatorId = 'dispatcher',
     } = body as { action: string; reason?: string; notes?: string; operatorId?: string };
 
-    // Fetch current trip
-    const [trip] = await query<Row>(
-      `SELECT * FROM school_bus_trips WHERE id = $1::uuid`, tripId,
-    );
+    const [trip] = isUuid(tripId)
+      ? await withTenantRls(prisma, tenantId, (tx) => tx.$queryRawUnsafe<Row[]>(
+        `SELECT status FROM school_bus_trips WHERE id = $1::uuid AND tenant_id = $2`, tripId, tenantId,
+      ))
+      : [];
     if (!trip) return NextResponse.json({ error: 'Trip not found' }, { status: 404 });
 
-    const routeName  = String(trip.route_name ?? 'Unknown Route');
-    const tripCode   = String(trip.trip_code  ?? tripId);
-    const now        = new Date().toISOString();
+    const code = (t: Row) => String(t.trip_code ?? tripId);
+    // Someone else moved the trip after it was read above.
+    const notUpdated = () => NextResponse.json(
+      { error: 'The trip was not updated because its status has changed. Refresh and try again.' }, { status: 409 });
 
     /* ── START ─────────────────────────────────────────── */
     if (action === 'start') {
@@ -142,22 +168,19 @@ export async function POST(
         return NextResponse.json({ error: 'Cannot start a cancelled trip' }, { status: 409 });
       }
 
-      const [updated] = await query<Row>(`
-        UPDATE school_bus_trips
-        SET status = 'IN_PROGRESS', actual_start = $2, updated_at = NOW()
-        WHERE id = $1::uuid
-        RETURNING id, status, actual_start, route_name, trip_code
-      `, tripId, now);
-
-      await logEvent(tripId, tenantId, 'DEPARTURE',
-        `Trip ${tripCode} started — ${routeName}`,
-        { action: 'start', operatorId, routeName, tripCode },
-      );
+      const updated = await moveTrip(tripId, tenantId, {
+        set: `status = 'IN_PROGRESS', actual_start = COALESCE(actual_start, NOW())`,
+        allowed: `status NOT IN ('IN_PROGRESS', 'COMPLETED', 'CANCELLED')`,
+        event: 'DEPARTURE',
+        describe: (t) => `Trip ${code(t)} started — ${t.route_name ?? 'Unknown Route'}`,
+        metadata: { action, operatorId },
+      });
+      if (!updated) return notUpdated();
 
       return NextResponse.json({
         ok: true,
         message: `Trip started successfully`,
-        trip: updated ? ser(updated) : null,
+        trip: ser(updated),
       });
     }
 
@@ -169,32 +192,20 @@ export async function POST(
         }, { status: 409 });
       }
 
-      // Calculate duration
-      let durationMin: number | null = null;
-      if (trip.actual_start) {
-        const startMs = new Date(String(trip.actual_start)).getTime();
-        durationMin   = Math.round((Date.now() - startMs) / 60_000);
-      }
-
-      const [updated] = await query<Row>(`
-        UPDATE school_bus_trips
-        SET status = 'COMPLETED',
-            actual_end   = $2,
-            duration_min = COALESCE($3, duration_min),
-            updated_at   = NOW()
-        WHERE id = $1::uuid
-        RETURNING id, status, actual_start, actual_end, duration_min, route_name, trip_code
-      `, tripId, now, durationMin);
-
-      await logEvent(tripId, tenantId, 'ARRIVAL',
-        `Trip ${tripCode} completed — all students ${trip.direction === 'PICKUP' ? 'delivered to school' : 'dropped home'}`,
-        { action: 'complete', operatorId, routeName, tripCode, durationMin, notes },
-      );
+      const updated = await moveTrip(tripId, tenantId, {
+        set: `status = 'COMPLETED', actual_end = NOW(),
+              duration_min = COALESCE(ROUND(EXTRACT(EPOCH FROM (NOW() - actual_start)) / 60)::int, duration_min)`,
+        allowed: `status = 'IN_PROGRESS'`,
+        event: 'ARRIVAL',
+        describe: (t) => `Trip ${code(t)} completed — all students ${t.direction === 'PICKUP' ? 'delivered to school' : 'dropped home'}`,
+        metadata: { action, operatorId, notes },
+      });
+      if (!updated) return notUpdated();
 
       return NextResponse.json({
         ok: true,
-        message: `Trip completed successfully${durationMin ? ` in ${durationMin} min` : ''}`,
-        trip: updated ? ser(updated) : null,
+        message: `Trip completed successfully${updated.duration_min ? ` in ${updated.duration_min} min` : ''}`,
+        trip: ser(updated),
       });
     }
 
@@ -236,24 +247,20 @@ export async function POST(
 
       const breakdownReason = reason || 'Vehicle breakdown reported';
 
-      const [updated] = await query<Row>(`
-        UPDATE school_bus_trips
-        SET status = 'BREAKDOWN',
-            notes  = COALESCE(NULLIF($2, ''), notes),
-            updated_at = NOW()
-        WHERE id = $1::uuid
-        RETURNING id, status, route_name, trip_code, notes
-      `, tripId, breakdownReason);
-
-      await logEvent(tripId, tenantId, 'BREAKDOWN',
-        `Breakdown reported on ${tripCode} — ${breakdownReason}`,
-        { action: 'breakdown', operatorId, routeName, tripCode, reason: breakdownReason, notes },
-      );
+      const updated = await moveTrip(tripId, tenantId, {
+        set: `status = 'BREAKDOWN', notes = $3`,
+        values: [breakdownReason],
+        allowed: `status NOT IN ('COMPLETED', 'CANCELLED')`,
+        event: 'BREAKDOWN',
+        describe: (t) => `Breakdown reported on ${code(t)} — ${breakdownReason}`,
+        metadata: { action, operatorId, reason: breakdownReason, notes },
+      });
+      if (!updated) return notUpdated();
 
       return NextResponse.json({
         ok: true,
         message: `Breakdown reported. Dispatch notified.`,
-        trip: updated ? ser(updated) : null,
+        trip: ser(updated),
       });
     }
 
@@ -262,6 +269,6 @@ export async function POST(
     }, { status: 400 });
     } catch (err) {
     console.error('[school-bus/trips/[id]/action POST]', err);
-    return NextResponse.json({ ok: false, error: String(err) }, { status: 500 });
+    return NextResponse.json({ ok: false, error: 'The trip was not updated. Please try again.' }, { status: 500 });
   }
 }

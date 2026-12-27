@@ -25,6 +25,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { withTenantRls } from '@/lib/rls';
 import { prisma } from '@/lib/prisma';
 
+import { notifyGuardians, type GuardianNotice, type GuardianNotificationKind } from '@/lib/school-bus-notify';
+import { busClock } from '@/lib/school-bus-time';
+import { isUuid } from '@/lib/school-bus-students';
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 type Row = Record<string, unknown>;
 const ser = (r: Row): Row => {
@@ -34,6 +37,26 @@ const ser = (r: Row): Row => {
   }
   return o;
 };
+
+/** What an event changes on its trip. `allowed`: refused (409) when the trip's status does not fit. */
+const TRIP_CHANGES: Record<string, { set: string; allowed?: string }> = {
+  DEPARTURE: {
+    set: `status = 'IN_PROGRESS', actual_start = COALESCE(actual_start, NOW())`,
+    allowed: `status NOT IN ('IN_PROGRESS', 'COMPLETED', 'CANCELLED')`,
+  },
+  ARRIVAL: { set: `status = 'COMPLETED', actual_end = NOW()`, allowed: `status NOT IN ('COMPLETED', 'CANCELLED')` },
+  BREAKDOWN: { set: `status = 'BREAKDOWN'`, allowed: `status NOT IN ('COMPLETED', 'CANCELLED')` },
+  BOARDING: { set: `students_boarded = students_boarded + 1` },
+  ALIGHTING: { set: `students_dropped = students_dropped + 1` },
+  STOP_DEPARTURE: { set: `stops_completed = stops_completed + 1` },
+  SPEEDING: { set: `speeding_events = speeding_events + 1` },
+  HARSH_BRAKING: { set: `harsh_braking = harsh_braking + 1` },
+  GEOFENCE_EXIT: { set: `geofence_exits = geofence_exits + 1` },
+};
+
+/** Events the guardians hear about: one student's, or everyone's on the route. */
+const STUDENT_NOTICES: Record<string, GuardianNotificationKind> = { BOARDING: 'BOARDED', ALIGHTING: 'ALIGHTED' };
+const ROUTE_NOTICES: Record<string, GuardianNotificationKind> = { DEPARTURE: 'DEPARTURE', INCIDENT: 'INCIDENT' };
 
 const SAFETY_EVENTS = ['SPEEDING', 'HARSH_BRAKING', 'GEOFENCE_EXIT', 'INCIDENT', 'BREAKDOWN'];
 
@@ -68,115 +91,95 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   }
   const { tenantId } = authz;
 
-  return withTenantRls(prisma, tenantId, async (tx) => {
-    try {
-        const { id: tripId } = await params;
-        const bodyRaw = await req.json();
-      const body = stripTenantOwnershipFields(bodyRaw);
+  try {
+    const { id: tripId } = await params;
+    const body = stripTenantOwnershipFields(await req.json());
 
-        // The tenant is the session's (tenantId above); the body's is stripped.
-        const {
-          eventType,
-          lat, lng, speedKmh,
-          stopId, stopName,
-          studentId, studentName,
-          studentsCount,
-          description,
-          metadata = {},
-          eventTime,
-        } = body;
+    // The tenant is the session's (tenantId above); the body's is stripped.
+    const {
+      eventType,
+      lat, lng, speedKmh,
+      stopId, stopName,
+      studentId, studentName,
+      studentsCount,
+      description,
+      metadata = {},
+      eventTime,
+    } = body;
 
-        if (!eventType) return NextResponse.json({ error: 'eventType is required' }, { status: 400 });
+    if (!eventType) return NextResponse.json({ error: 'eventType is required' }, { status: 400 });
+    if (!isUuid(tripId)) return NextResponse.json({ error: 'Trip not found' }, { status: 404 });
+    for (const [name, value] of Object.entries({ stopId, studentId })) {
+      if (value && !isUuid(value)) return NextResponse.json({ error: `Invalid ${name}` }, { status: 400 });
+    }
+    const happenedAt = new Date(eventTime ?? Date.now());
+    if (Number.isNaN(happenedAt.getTime())) return NextResponse.json({ error: 'Invalid eventTime' }, { status: 400 });
 
-        // Validate trip exists
-        const [trip] = await tx.$queryRawUnsafe<Row[]>(
-          `SELECT id, status FROM school_bus_trips WHERE id = $1::uuid AND tenant_id = $2`, tripId, tenantId,
+    const saved = await withTenantRls(prisma, tenantId, async (tx) => {
+      const [trip] = await tx.$queryRawUnsafe<Row[]>(
+        `SELECT id, status FROM school_bus_trips WHERE id = $1::uuid AND tenant_id = $2`, tripId, tenantId,
+      );
+      if (!trip) return { error: 'Trip not found', status: 404 } as const;
+
+      const change = Object.hasOwn(TRIP_CHANGES, eventType) ? TRIP_CHANGES[eventType] : null;
+      if (change) {
+        const updated = await tx.$executeRawUnsafe(
+          `UPDATE school_bus_trips SET ${change.set}, updated_at = NOW()
+           WHERE id = $1::uuid AND tenant_id = $2${change.allowed ? ` AND ${change.allowed}` : ''}`,
+          tripId, tenantId,
         );
-        if (!trip) return NextResponse.json({ error: 'Trip not found' }, { status: 404 });
-
-        // Insert the event
-        const [event] = await tx.$queryRawUnsafe<Row[]>(`
-          INSERT INTO school_bus_trip_events
-            (tenant_id, trip_id, event_type, event_time, lat, lng, speed_kmh,
-             stop_id, stop_name, student_id, student_name, students_count, description, metadata)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
-          RETURNING *
-        `,
-          tenantId, tripId, eventType,
-          eventTime ?? new Date().toISOString(),
-          lat ?? null, lng ?? null, speedKmh ?? null,
-          stopId ?? null, stopName ?? null,
-          studentId ?? null, studentName ?? null,
-          studentsCount ?? null, description ?? null,
-          JSON.stringify(metadata),
-        );
-
-        // Side-effects: update trip counters based on event type
-        const updates: string[] = [];
-        if (eventType === 'DEPARTURE')    updates.push(`status = 'IN_PROGRESS', actual_start = NOW()`);
-        if (eventType === 'ARRIVAL')      updates.push(`status = 'COMPLETED', actual_end = NOW()`);
-        if (eventType === 'BREAKDOWN')    updates.push(`status = 'BREAKDOWN'`);
-        if (eventType === 'BOARDING')     updates.push(`students_boarded = students_boarded + 1`);
-        if (eventType === 'ALIGHTING')    updates.push(`students_dropped = students_dropped + 1`);
-        if (eventType === 'STOP_DEPARTURE') updates.push(`stops_completed = stops_completed + 1`);
-        if (eventType === 'SPEEDING')     updates.push(`speeding_events = speeding_events + 1`);
-        if (eventType === 'HARSH_BRAKING') updates.push(`harsh_braking = harsh_braking + 1`);
-        if (eventType === 'GEOFENCE_EXIT') updates.push(`geofence_exits = geofence_exits + 1`);
-
-        if (updates.length > 0) {
-          await tx.$executeRawUnsafe(
-            `UPDATE school_bus_trips SET ${updates.join(', ')}, updated_at = NOW() WHERE id = $1::uuid`,
-            tripId,
-          ).catch(() => {});
-        }
-
-        // ── Guardian notifications ─────────────────────────────────────────
-        // Fire-and-forget. Never blocks event creation. Only events that
-        // map to guardian-meaningful messages.
-        if (studentId && ['BOARDING', 'ALIGHTING'].includes(eventType)) {
-          const { notifyGuardians } = await import('@/lib/school-bus-notify');
-          void notifyGuardians(tenantId, eventType === 'BOARDING' ? 'BOARDED' : 'ALIGHTED', [{
-            studentId,
-            stopName: stopName ?? null,
-            time: new Date(eventTime ?? Date.now()).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }),
-          }]);
-        }
-        // Bus-wide events without a single student: notify ALL guardians of
-        // students on the route. Used for DEPARTURE and INCIDENT.
-        if (['DEPARTURE', 'INCIDENT'].includes(eventType)) {
-          const { notifyGuardians } = await import('@/lib/school-bus-notify');
-          const studentsOnRoute = await tx.$queryRawUnsafe<Array<{ id: string }>>(
-            `SELECT s.id::text AS id FROM school_bus_students s
-             JOIN school_bus_trips t ON t.route_id = s.route_id
-             WHERE t.id = $1::uuid AND s.deleted_at IS NULL AND s.is_active = true`,
-            tripId,
-          ).catch(() => [] as Array<{ id: string }>);
-          // Also skip students marked EXCUSED today (parent-recorded absence).
-          const todayDate = new Date().toISOString().slice(0, 10);
-          const excused = await tx.$queryRawUnsafe<Array<{ student_id: string }>>(
-            `SELECT student_id::text FROM school_bus_attendance
-             WHERE date = $1::date AND status = 'EXCUSED'`,
-            todayDate,
-          ).catch(() => [] as Array<{ student_id: string }>);
-          const excusedSet = new Set(excused.map(e => e.student_id));
-          void notifyGuardians(
-            tenantId,
-            eventType === 'DEPARTURE' ? 'DEPARTURE' : 'INCIDENT',
-            studentsOnRoute
-              .filter(row => !excusedSet.has(row.id))
-              .map(row => ({ studentId: row.id, details: description ?? null })),
-          );
-        }
-
-        return NextResponse.json({
-          ok: true,
-          event: ser(event),
-          isSafetyAlert: SAFETY_EVENTS.includes(eventType),
-        }, { status: 201 });
-        } catch (err) {
-        console.error('[trip-events POST]', err);
-        return NextResponse.json({ error: String(err) }, { status: 500 });
+        if (!updated) return { error: `Cannot log ${eventType}: the trip is ${trip.status}`, status: 409 } as const;
       }
-  });
-}
 
+      const [event] = await tx.$queryRawUnsafe<Row[]>(`
+        INSERT INTO school_bus_trip_events
+          (tenant_id, trip_id, event_type, event_time, lat, lng, speed_kmh,
+           stop_id, stop_name, student_id, student_name, students_count, description, metadata)
+        VALUES ($1,$2::uuid,$3,$4::timestamptz,$5,$6,$7,$8::uuid,$9,$10::uuid,$11,$12,$13,$14::jsonb)
+        RETURNING *
+      `,
+        tenantId, tripId, eventType,
+        happenedAt.toISOString(),
+        lat ?? null, lng ?? null, speedKmh ?? null,
+        stopId || null, stopName ?? null,
+        studentId || null, studentName ?? null,
+        studentsCount ?? null, description ?? null,
+        JSON.stringify(metadata),
+      );
+
+      let notices: GuardianNotice[] = [];
+      if (studentId && STUDENT_NOTICES[eventType]) {
+        notices = [{ studentId, stopName: stopName ?? null, time: busClock(happenedAt) }];
+      } else if (ROUTE_NOTICES[eventType]) {
+        // Everyone on the route, except students excused from this trip's session.
+        const students = await tx.$queryRawUnsafe<Array<{ id: string }>>(
+          `SELECT s.id::text AS id FROM school_bus_students s
+           JOIN school_bus_trips t ON t.route_id = s.route_id AND t.tenant_id = s.tenant_id
+           WHERE t.id = $1::uuid AND t.tenant_id = $2 AND s.deleted_at IS NULL AND s.is_active = true
+             AND NOT EXISTS (
+               SELECT 1 FROM school_bus_attendance a
+               WHERE a.student_id = s.id AND a.date = t.scheduled_date
+                 AND a.session_type = t.session AND a.status = 'EXCUSED')`,
+          tripId, tenantId,
+        );
+        notices = students.map((s) => ({ studentId: s.id, details: description ?? null }));
+      }
+      return { event, notices };
+    });
+    if ('error' in saved) return NextResponse.json({ error: saved.error }, { status: saved.status });
+
+    // Only once the event is saved. Not awaited, and never throws.
+    if (saved.notices.length > 0) {
+      void notifyGuardians(tenantId, STUDENT_NOTICES[eventType] ?? ROUTE_NOTICES[eventType], saved.notices);
+    }
+
+    return NextResponse.json({
+      ok: true,
+      event: ser(saved.event),
+      isSafetyAlert: SAFETY_EVENTS.includes(eventType),
+    }, { status: 201 });
+  } catch (err) {
+    console.error('[trip-events POST]', err);
+    return NextResponse.json({ error: 'The event was not saved. Please try again.' }, { status: 500 });
+  }
+}
