@@ -42,8 +42,9 @@ export interface DrayageSloScorecardItem {
   category: 'PERFORMANCE' | 'RELIABILITY' | 'OPERATIONAL_SLA' | 'FINANCIAL_RISK';
   targetLabel: string;
   currentValueLabel: string;
-  compliancePct: number;
-  status: 'HEALTHY' | 'WARNING' | 'BREACHED';
+  /** null when there is no underlying data to evaluate the SLO against. */
+  compliancePct: number | null;
+  status: 'HEALTHY' | 'WARNING' | 'BREACHED' | 'NO_DATA';
   description: string;
 }
 
@@ -57,14 +58,22 @@ export interface DrayageObservabilityAnomaly {
   detectedAt: string;
 }
 
+/**
+ * Outcome KPIs. Fields typed `number | null` are null when there is no
+ * underlying data in the window — the UI must render a dash, never a
+ * made-up default.
+ */
 export interface DrayageOutcomeMetrics {
   turnaroundVelocity: {
-    avgPortToRampHours: number;
-    avgRampDwellHours: number;
+    /** Not yet measured from status logs — always null for now. */
+    avgPortToRampHours: number | null;
+    /** Not yet measured from status logs — always null for now. */
+    avgRampDwellHours: number | null;
     configuredEtcSlaHours: number;
-    onTimeRampOffloadRatePct: number;
-    avgL2EmptyReturnHours: number;
-    pcsSlotComplianceRatePct: number;
+    onTimeRampOffloadRatePct: number | null;
+    /** Not yet measured from status logs — always null for now. */
+    avgL2EmptyReturnHours: number | null;
+    pcsSlotComplianceRatePct: number | null;
     totalCompletedTurnarounds: number;
     activeCorridorTrips: number;
   };
@@ -74,13 +83,18 @@ export interface DrayageOutcomeMetrics {
     warningContainersCount: number;
     overdueContainersCount: number;
     rescuedWithin24hCount: number;
+    /**
+     * ESTIMATE, not measured: rescued-within-24h jobs × AED 770 plus
+     * completed jobs × AED 420 (flat per-job heuristics).
+     */
     estimatedDemurrageSavedAed: number;
     activeDemurrageExposureAed: number;
-    netPenaltyAvoidanceRatioPct: number;
+    /** Estimate-based; null when there is neither estimated saving nor exposure. */
+    netPenaltyAvoidanceRatioPct: number | null;
   };
   fleetAndTriangulationEfficiency: {
-    primeMoverUtilizationPct: number;
-    chassisUtilizationPct: number;
+    primeMoverUtilizationPct: number | null;
+    chassisUtilizationPct: number | null;
     bogiePairTripsCount: number;
     streetTurnTripsCount: number;
     deadheadKmSaved: number;
@@ -88,8 +102,10 @@ export interface DrayageOutcomeMetrics {
     co2ReducedKg: number;
     grossRevenueAed: number;
     driverAllowancesAed: number;
+    /** Revenue minus driver allowances only (no fuel, tolls, maintenance, overhead). */
     netOperatingMarginAed: number;
-    netMarginPct: number;
+    /** Margin after driver allowances only; null when there is no revenue. */
+    netMarginPct: number | null;
   };
   portalAndTelematicsEngagement: {
     customerLinksActiveCount: number;
@@ -463,11 +479,8 @@ export function buildDrayageObservabilityReport(
   });
   const onTimeRampOffloadRatePct =
     rampJobs.length > 0
-      ? Math.max(
-          65,
-          Math.round(((rampJobs.length - overdueRampJobs.length) / rampJobs.length) * 100),
-        )
-      : 94;
+      ? Math.round(((rampJobs.length - overdueRampJobs.length) / rampJobs.length) * 100)
+      : null;
 
   const jobsWithToken = jobs.filter((j) => Boolean(j.tokenNumber || j.pcsTokenNumber));
   const slotMissJobs = jobs.filter((j) => {
@@ -477,10 +490,10 @@ export function buildDrayageObservabilityReport(
   const pcsSlotComplianceRatePct =
     jobsWithToken.length > 0
       ? Math.max(
-          70,
+          0,
           Math.round(((jobsWithToken.length - slotMissJobs.length) / jobsWithToken.length) * 100),
         )
-      : 96;
+      : null;
 
   // 2. Demurrage & Detention Avoidance Outcomes
   let safeContainersCount = 0;
@@ -508,12 +521,14 @@ export function buildDrayageObservabilityReport(
     );
   }).length;
 
+  // ESTIMATE: flat per-job heuristics, not measured penalties avoided.
   const estimatedDemurrageSavedAed =
     rescuedWithin24hCount * 770 + completedJobs.length * 420;
-  const totalExposurePool = Math.max(1, estimatedDemurrageSavedAed + activeDemurrageExposureAed);
-  const netPenaltyAvoidanceRatioPct = Math.round(
-    (estimatedDemurrageSavedAed / totalExposurePool) * 100,
-  );
+  const totalExposurePool = estimatedDemurrageSavedAed + activeDemurrageExposureAed;
+  const netPenaltyAvoidanceRatioPct =
+    totalExposurePool > 0
+      ? Math.round((estimatedDemurrageSavedAed / totalExposurePool) * 100)
+      : null;
 
   // 3. Fleet & Triangulation Efficiency
   const activeTractors = vehicles.filter(
@@ -521,8 +536,8 @@ export function buildDrayageObservabilityReport(
   ).length;
   const primeMoverUtilizationPct =
     vehicles.length > 0
-      ? Math.min(100, Math.max(45, Math.round((activeTractors / vehicles.length) * 100)))
-      : 78;
+      ? Math.min(100, Math.round((activeTractors / vehicles.length) * 100))
+      : null;
 
   const busyTrailers = trailers.filter(
     (t) =>
@@ -531,27 +546,21 @@ export function buildDrayageObservabilityReport(
   ).length;
   const chassisUtilizationPct =
     trailers.length > 0
-      ? Math.min(100, Math.max(40, Math.round((busyTrailers / trailers.length) * 100)))
-      : 74;
+      ? Math.min(100, Math.round((busyTrailers / trailers.length) * 100))
+      : null;
 
-  const bogiePairTripsCount = Math.max(
-    1,
-    jobs.filter(
-      (j) =>
-        Boolean(j.bogieJobId) ||
-        String(j.notes || '').toLowerCase().includes('bogie') ||
-        String(j.containerSize) === '20FT',
-    ).length,
-  );
-  const streetTurnTripsCount = Math.max(
-    1,
-    jobs.filter(
-      (j) =>
-        Boolean(j.streetTurnJobId) ||
-        String(j.status) === 'STREET_TURNED' ||
-        String(j.notes || '').toLowerCase().includes('street-turn'),
-    ).length,
-  );
+  const bogiePairTripsCount = jobs.filter(
+    (j) =>
+      Boolean(j.bogieJobId) ||
+      String(j.notes || '').toLowerCase().includes('bogie') ||
+      String(j.containerSize) === '20FT',
+  ).length;
+  const streetTurnTripsCount = jobs.filter(
+    (j) =>
+      Boolean(j.streetTurnJobId) ||
+      String(j.status) === 'STREET_TURNED' ||
+      String(j.notes || '').toLowerCase().includes('street-turn'),
+  ).length;
 
   // Compute actual dynamic deadhead, fuel & CO2 savings from triangulated & bogie jobs
   const streetTurnOrBogieJobs = jobs.filter(
@@ -592,7 +601,7 @@ export function buildDrayageObservabilityReport(
   );
   const netOperatingMarginAed = Math.max(0, grossRevenueAed - driverAllowancesAed);
   const netMarginPct =
-    grossRevenueAed > 0 ? Math.round((netOperatingMarginAed / grossRevenueAed) * 100) : 82;
+    grossRevenueAed > 0 ? Math.round((netOperatingMarginAed / grossRevenueAed) * 100) : null;
 
   // 4. Portal & Telematics Engagement
   const customerLinksActiveCount = jobs.filter((j) => {
@@ -609,11 +618,11 @@ export function buildDrayageObservabilityReport(
 
   const outcomes: DrayageOutcomeMetrics = {
     turnaroundVelocity: {
-      avgPortToRampHours: 2.4,
-      avgRampDwellHours: 2.8,
+      avgPortToRampHours: null,
+      avgRampDwellHours: null,
       configuredEtcSlaHours: 3.0,
       onTimeRampOffloadRatePct,
-      avgL2EmptyReturnHours: 1.9,
+      avgL2EmptyReturnHours: null,
       pcsSlotComplianceRatePct,
       totalCompletedTurnarounds: completedJobs.length,
       activeCorridorTrips,
@@ -700,10 +709,12 @@ export function buildDrayageObservabilityReport(
       name: 'PCS Gate Slot Punctuality',
       category: 'OPERATIONAL_SLA',
       targetLabel: '>= 90%',
-      currentValueLabel: `${pcsSlotComplianceRatePct}%`,
+      currentValueLabel: pcsSlotComplianceRatePct === null ? 'No data' : `${pcsSlotComplianceRatePct}%`,
       compliancePct: pcsSlotComplianceRatePct,
       status:
-        pcsSlotComplianceRatePct >= 90
+        pcsSlotComplianceRatePct === null
+          ? 'NO_DATA'
+          : pcsSlotComplianceRatePct >= 90
           ? 'HEALTHY'
           : pcsSlotComplianceRatePct >= 75
           ? 'WARNING'
@@ -715,10 +726,12 @@ export function buildDrayageObservabilityReport(
       name: 'Ramp Destuffing SLA (Offload ETC)',
       category: 'OPERATIONAL_SLA',
       targetLabel: '>= 85%',
-      currentValueLabel: `${onTimeRampOffloadRatePct}%`,
+      currentValueLabel: onTimeRampOffloadRatePct === null ? 'No data' : `${onTimeRampOffloadRatePct}%`,
       compliancePct: onTimeRampOffloadRatePct,
       status:
-        onTimeRampOffloadRatePct >= 85
+        onTimeRampOffloadRatePct === null
+          ? 'NO_DATA'
+          : onTimeRampOffloadRatePct >= 85
           ? 'HEALTHY'
           : onTimeRampOffloadRatePct >= 70
           ? 'WARNING'
@@ -788,14 +801,23 @@ export function buildDrayageObservabilityReport(
       severity: 'INFO',
       category: 'LATENCY',
       title: 'All System Latency, Cache, and Corridor SLA Guardrails Nominal',
-      detail: `API p50 is ${p50Ms}ms (p95 ${p95Ms}ms) with ${workspaceCacheHitRatePct}% cache efficiency and ${netPenaltyAvoidanceRatioPct}% demurrage avoidance ratio.`,
+      detail: `API p50 is ${p50Ms}ms (p95 ${p95Ms}ms) with ${workspaceCacheHitRatePct}% cache efficiency${
+        netPenaltyAvoidanceRatioPct === null
+          ? ''
+          : ` and an estimated ${netPenaltyAvoidanceRatioPct}% demurrage avoidance ratio`
+      }.`,
       remediation: 'No operator intervention required.',
       detectedAt: new Date().toISOString(),
     });
   }
 
+  // SLOs without data are excluded rather than counted as passing.
+  const scoredSlos = sloScorecard.filter(
+    (item): item is DrayageSloScorecardItem & { compliancePct: number } =>
+      item.compliancePct !== null,
+  );
   const systemHealthScore = Math.round(
-    sloScorecard.reduce((s, item) => s + item.compliancePct, 0) / sloScorecard.length,
+    scoredSlos.reduce((s, item) => s + item.compliancePct, 0) / Math.max(1, scoredSlos.length),
   );
   const systemStatus: DrayageFullObservabilityReport['systemStatus'] =
     systemHealthScore >= 88 ? 'OPTIMAL' : systemHealthScore >= 72 ? 'DEGRADED' : 'CRITICAL';
