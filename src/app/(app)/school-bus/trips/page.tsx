@@ -3,6 +3,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { ListChecks, Calendar, Navigation, CheckCircle2, XCircle, AlertTriangle } from 'lucide-react';
 import { KpiCard, StatGrid } from '@/components/ui/page-theme';
 import { CancelBusDialog } from '@/components/school-bus/CancelBusDialog';
+import { IncidentReports } from '@/components/school-bus/IncidentReports';
 
 /* ──────────────────────── types ───────────────────────────── */
 interface Trip {
@@ -92,6 +93,7 @@ const EVENT_CFG: Record<string, { icon: string; color: string }> = {
   SPEEDING:       { icon: '🚨', color: 'text-red-400'    },
   HARSH_BRAKING:  { icon: '🛑', color: 'text-red-400'    },
   INCIDENT:       { icon: '🚑', color: 'text-red-500'    },
+  INCIDENT_DECISION: { icon: '✉️', color: 'text-[var(--text-muted)]' },
   ARRIVAL:        { icon: '🏫', color: 'text-green-400'  },
   BREAKDOWN:      { icon: '🔧', color: 'text-red-400'    },
   CANCELLED:      { icon: '✕',  color: 'text-[var(--text-muted)]'  },
@@ -651,6 +653,8 @@ export default function TripsPage() {
             </button>
           </div>
         </div>
+
+        <IncidentReports />
 
         {/* KPIs */}
         {counts && (

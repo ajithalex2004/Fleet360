@@ -182,7 +182,7 @@ export const JOB_REGISTRY: JobDef[] = [
   },
   {
     name:           'attendance-sweep-no-show',
-    description:    'Daily school-bus attendance no-show sweep',
+    description:    'Tells guardians when a student was not scanned on a completed morning school bus trip',
     handler:        runAttendanceSweepNoShow,
     maxDurationSec: 60,
     allowedRoles:   ['SUPER_ADMIN', 'TENANT_ADMIN', 'OPERATIONS', 'DISPATCHER'],

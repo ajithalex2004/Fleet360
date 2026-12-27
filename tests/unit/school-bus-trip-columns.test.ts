@@ -69,6 +69,7 @@ const tx = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/rls', () => ({
   withTenantRls: async (_p: unknown, _t: string, fn: (t: unknown) => unknown) => fn(tx),
+  withPlatformAdmin: async (_p: unknown, fn: (t: unknown) => unknown) => fn(tx),
 }));
 vi.mock('@/lib/prisma-sweep', () => ({
   runSweep: async (fn: (ctx: unknown) => unknown) => [{ tenantId: TENANT, result: await fn({ tx, tenantId: TENANT }) }],
@@ -122,7 +123,7 @@ describe('school_bus_trips column names', () => {
     for (const c of RENAMED) expect(TRIP_COLUMNS.has(c)).toBe(false);
   });
 
-  it('no-show sweep selects today\'s departed morning trips by the real columns', async () => {
+  it('no-show sweep selects today\'s completed morning trips by the real columns', async () => {
     process.env.CRON_SECRET = 'cron-secret-for-tests';
     const res = await sweepNoShow(new NextRequest(
       'http://localhost/api/school-bus/attendance/sweep-no-show?dryRun=1',
@@ -133,7 +134,7 @@ describe('school_bus_trips column names', () => {
     expectRealColumns(q);
     expect(q).toMatch(/t\.scheduled_date = \$1::date/);
     expect(q).toMatch(/t\.session = 'MORNING'/);
-    expect(q).toMatch(/t\.actual_start <= NOW\(\)/);
+    expect(q).toMatch(/t\.actual_end >= NOW\(\)/);
     const body = await res.json();
     expect(body.tripsScanned).toBe(1);
     expect(body.candidates).toBe(1);

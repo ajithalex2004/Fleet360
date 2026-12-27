@@ -777,7 +777,7 @@ export const EMAIL_TEMPLATES: EmailTemplateDef[] = [
     key: 'school_bus.incident',
     module: 'School bus',
     name: 'Incident on the route (guardians)',
-    description: "Sent to the guardians of every student on the route when an incident is logged on the trip. The same wording is used for WhatsApp and SMS.",
+    description: "Sent to the guardians of every student on the route when the office approves a driver's incident report. The same wording is used for WhatsApp and SMS.",
     variables: [
       ...GUARDIAN_VARIABLES,
       { name: 'details', description: 'What was logged', sample: 'Minor traffic delay near the school gate.', fallback: { en: 'No further details yet.', ar: 'لا توجد تفاصيل إضافية حتى الآن.' } },

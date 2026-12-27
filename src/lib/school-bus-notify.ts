@@ -66,6 +66,8 @@ export interface GuardianNotice {
   details?: string | null;
   /** The trip this is about, kept in the log so its report counts only its own messages. */
   tripId?: string | null;
+  /** Likewise, the incident report this is about. */
+  incidentId?: string | null;
 }
 
 interface ChannelResult { sent: boolean; reason?: string }
@@ -106,7 +108,7 @@ async function tryGuardian(
   return result;
 }
 
-async function notifyOne(kind: GuardianNotificationKind, student: StudentForNotify, msg: Message, tripId?: string | null): Promise<NotifyGuardiansResult> {
+async function notifyOne(kind: GuardianNotificationKind, student: StudentForNotify, msg: Message, about: Record<string, string>): Promise<NotifyGuardiansResult> {
   const attempts: PerGuardianResult[] = [];
   const g1 = await tryGuardian('GUARDIAN_1', student.guardian1Phone, student.guardian1Email, msg);
   attempts.push(g1);
@@ -126,7 +128,7 @@ async function notifyOne(kind: GuardianNotificationKind, student: StudentForNoti
        VALUES ($1::uuid, $2, $3, $4, $5, $6, $7::jsonb, NOW())`,
       student.studentId, kind, msg.subject, msg.text,
       g1.reachedAtLeastOnce, g2?.reachedAtLeastOnce ?? false,
-      JSON.stringify(tripId ? attempts.map((a) => ({ ...a, tripId })) : attempts),
+      JSON.stringify(attempts.map((a) => ({ ...a, ...about }))),
     );
   } catch (err) {
     captureException(err, { context: 'school-bus.notifyGuardians.log', tags: { studentId: student.studentId, kind } });
@@ -170,7 +172,10 @@ export function notifyGuardians(
               details: notice.details ?? '',
             },
           });
-          results.push(await notifyOne(kind, student, msg, notice.tripId));
+          results.push(await notifyOne(kind, student, msg, {
+            ...(notice.tripId && { tripId: notice.tripId }),
+            ...(notice.incidentId && { incidentId: notice.incidentId }),
+          }));
         } catch (err) {
           captureException(err, { context: 'school-bus.notifyGuardians', tags: { studentId: notice.studentId, kind, tenantId } });
         }

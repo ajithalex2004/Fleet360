@@ -390,7 +390,7 @@ const JOB_DESCRIPTIONS: Record<string, { purpose: string; frequency: string }> =
   'predictive-maintenance-nightly': { purpose: 'Refreshes AI failure-risk scores for every vehicle', frequency: 'Daily at 03:15' },
   'fleet-documents-sweep': { purpose: 'Auto-grounds vehicles with expired legal documents', frequency: 'Daily at 07:00' },
   'inquiries-sweep-followups': { purpose: 'Follows up on unresolved customer charter inquiries', frequency: 'Daily at 09:00' },
-  'attendance-sweep-no-show': { purpose: 'Reconciles daily driver and staff attendance no-shows', frequency: 'Daily at 17:00' },
+  'attendance-sweep-no-show': { purpose: 'Tells guardians when a student was not scanned on a completed morning school bus trip', frequency: 'Every 5 minutes, 06:00 to 10:00' },
   'mileage-sweep-stale': { purpose: 'Audits vehicle odometer logs for stale telemetry', frequency: 'Weekly on Sundays' },
   'fuel-sweep-bill': { purpose: 'Monthly fuel expense aggregation and billing', frequency: 'Monthly on 1st' },
   'traffic-fines-sweep-bill': { purpose: 'Monthly traffic fine reconciliation and tenant billing', frequency: 'Monthly on 1st' },
