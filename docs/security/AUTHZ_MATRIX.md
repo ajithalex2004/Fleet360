@@ -96,7 +96,7 @@ Do not edit by hand: run `UPDATE_AUTHZ_MATRIX=1 npx vitest run tests/unit/authz-
 | `rental/rates/yield` | 1 | module `rental` | module `rental` |
 | `reports` | 5 | module `reports` | module `reports` |
 | `route-optimizer` | 2 | module `bus-ops` | module `bus-ops` |
-| `school-bus` | 35 | module `school-bus` | module `school-bus` |
+| `school-bus` | 36 | module `school-bus` | module `school-bus` |
 | `search` | 1 | self | self |
 | `service` | 0 | module `maintenance` | module `maintenance` |
 | `service-requests` | 2 | module `service-tickets` | module `service-tickets` |

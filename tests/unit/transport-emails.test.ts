@@ -207,6 +207,19 @@ describe('guardian alerts', () => {
     expect(r).toMatchObject({ ok: false, reachedGuardian1: false, reachedGuardian2: false });
   });
 
+  it('tells both guardians about a cancelled route, even when the first was reached', async () => {
+    state.students.st1 = student('st1', { guardian2_phone: '+971500000002' });
+    const [r] = await notifyGuardians(TENANT, 'ROUTE_CANCELLED', [
+      { studentId: 'st1', routeName: 'Al Barsha Morning', time: '06:45', details: 'Breakdown' },
+    ]);
+    expect(state.templateKeys).toEqual(['school_bus.route_cancelled']);
+    expect(state.whatsapp.map((m) => m.to)).toEqual(['+971500000001', '+971500000002']);
+    expect(state.emails.map((e) => e.to)).toEqual(['mona@home.test', 'omar@home.test']);
+    expect(state.emails[0].subject).toBe("Layla's school bus is cancelled");
+    expect(state.emails[0].text).toContain('Route: Al Barsha Morning\nDeparture time: 06:45\nReason: Breakdown');
+    expect(r).toMatchObject({ ok: true, reachedGuardian1: true, reachedGuardian2: true });
+  });
+
   it("never runs on the caller's transaction", async () => {
     state.students.st1 = student('st1');
     state.students.st2 = student('st2', { first_name: 'Sami' });

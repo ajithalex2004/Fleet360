@@ -17,6 +17,7 @@ import { prisma } from '@/lib/prisma';
 import { logAuditInTx } from '@/lib/audit';
 import { bestEffortInTx } from '@/lib/db/best-effort';
 import { ensureDispatchSchema } from '@/lib/dispatch/schema';
+import { notifyGuardians, type GuardianNotice } from '@/lib/school-bus-notify';
 import {
   DRIVER_NAME_SQL, VEHICLE_LABEL_SQL, VEHICLE_SEATS_SQL, serializeRouteRow,
 } from '@/lib/school-bus-route-sql';
@@ -90,7 +91,8 @@ export async function GET(
    action = "assign"   — assign vehicle + driver
    action = "trigger"  — start the route (set IN_PROGRESS, notify driver)
    action = "complete" — mark route as COMPLETED
-   action = "cancel"   — cancel route
+   action = "cancel"   — cancel route and tell the students' guardians
+                         (body.reason goes into the message)
 ───────────────────────────────────────────── */
 export async function POST(
   req: NextRequest,
@@ -110,7 +112,8 @@ export async function POST(
 
     // Awaited, so a failed query reaches the catch below, and in one tenant
     // transaction, so an action is saved whole or not at all.
-    return await withTenantRls(prisma, authz.tenantId, async (tx) => {
+    const notices: GuardianNotice[] = [];
+    const res = await withTenantRls(prisma, authz.tenantId, async (tx) => {
       const ctx: Ctx = {
         tx,
         tenantId: authz.tenantId,
@@ -122,13 +125,18 @@ export async function POST(
         case 'assign':      return handleAssign(ctx, body);
         case 'reassign':    return handleReassign(ctx, body);
         case 'trigger':     return handleTrigger(ctx);
-        case 'complete':    return handleStatusChange(ctx, 'COMPLETED');
-        case 'cancel':      return handleStatusChange(ctx, 'CANCELLED');
+        case 'complete':    return handleComplete(ctx);
+        case 'cancel':      return handleCancel(ctx, body, notices);
         case 'auto-assign': return handleAutoAssign(ctx);
         default:
           return NextResponse.json({ error: `Unknown action: ${action}` }, { status: 400 });
       }
     });
+
+    // Only once the cancellation is saved. Not awaited: a full bus takes a
+    // while, and GET ./cancellation reports who was messaged. Never throws.
+    if (notices.length > 0) void notifyGuardians(authz.tenantId, 'ROUTE_CANCELLED', notices);
+    return res;
   } catch (err) {
     console.error('[school-bus/routes/[id] POST]', err);
     return NextResponse.json({ error: String(err) }, { status: 500 });
@@ -443,16 +451,16 @@ async function handleTrigger(ctx: Ctx) {
 }
 
 /* ─────────────────────────────────────────────
-   Generic status change (COMPLETED / CANCELLED)
+   Complete the route
 ───────────────────────────────────────────── */
-async function handleStatusChange(ctx: Ctx, status: 'COMPLETED' | 'CANCELLED') {
+async function handleComplete(ctx: Ctx) {
   const { tx, tenantId, routeId } = ctx;
   const [updated] = await tx.$queryRawUnsafe<{ id: string; assigned_driver_id: string }[]>(`
     UPDATE school_bus_routes
-    SET status = $2, updated_at = NOW()
-    WHERE id = $1::uuid AND tenant_id = $3 AND status != 'DELETED'
+    SET status = 'COMPLETED', updated_at = NOW()
+    WHERE id = $1::uuid AND tenant_id = $2 AND status != 'DELETED'
     RETURNING id, assigned_driver_id
-  `, routeId, status, tenantId);
+  `, routeId, tenantId);
 
   if (!updated) {
     return NextResponse.json({ error: 'Route not found' }, { status: 404 });
@@ -463,7 +471,60 @@ async function handleStatusChange(ctx: Ctx, status: 'COMPLETED' | 'CANCELLED') {
     await setDriverAvailability(ctx, updated.assigned_driver_id, 'AVAILABLE');
   }
 
-  return NextResponse.json({ ok: true, id: updated.id, status });
+  return NextResponse.json({ ok: true, id: updated.id, status: 'COMPLETED' });
+}
+
+/* ─────────────────────────────────────────────
+   Cancel the route. Fills `notices` with one entry per active student; the
+   caller sends them after the transaction commits. A route that is already
+   cancelled or completed is refused, so guardians are messaged once.
+   Body: { action: 'cancel', reason? }
+───────────────────────────────────────────── */
+async function handleCancel(ctx: Ctx, body: Row, notices: GuardianNotice[]) {
+  const { tx, tenantId, routeId } = ctx;
+  const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 300) : '';
+
+  const [updated] = await tx.$queryRawUnsafe<Row[]>(`
+    UPDATE school_bus_routes
+    SET status = 'CANCELLED', updated_at = NOW()
+    WHERE id = $1::uuid AND tenant_id = $2 AND status NOT IN ('DELETED', 'CANCELLED', 'COMPLETED')
+    RETURNING id, route_name, departure_time, assigned_driver_id, updated_at
+  `, routeId, tenantId);
+
+  if (!updated) {
+    const [route] = await tx.$queryRawUnsafe<{ status: string }[]>(`
+      SELECT status FROM school_bus_routes
+      WHERE id = $1::uuid AND tenant_id = $2 AND status != 'DELETED'
+    `, routeId, tenantId);
+    return route
+      ? NextResponse.json({ error: `Route is already ${route.status.toLowerCase()}` }, { status: 409 })
+      : NextResponse.json({ error: 'Route not found' }, { status: 404 });
+  }
+
+  if (updated.assigned_driver_id) {
+    await setDriverAvailability(ctx, String(updated.assigned_driver_id), 'AVAILABLE');
+  }
+
+  const students = await tx.$queryRawUnsafe<{ id: string }[]>(`
+    SELECT id::text AS id FROM school_bus_students
+    WHERE route_id = $1::uuid AND tenant_id = $2 AND deleted_at IS NULL AND is_active = true
+    ORDER BY last_name, first_name
+  `, routeId, tenantId);
+
+  const shown = serializeRouteRow(updated);
+  await auditRoute(ctx, 'CANCELLED', { routeName: shown.route_name, reason: reason || null, students: students.length });
+
+  notices.push(...students.map((s) => ({
+    studentId: s.id,
+    routeName: String(shown.route_name ?? ''),
+    time: (shown.departure_time as string | null) ?? null,
+    details: reason || null,
+  })));
+
+  return NextResponse.json({
+    ok: true, id: routeId, status: 'CANCELLED',
+    students: students.length, cancelledAt: shown.updated_at,
+  });
 }
 
 /* ─────────────────────────────────────────────
