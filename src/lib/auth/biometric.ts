@@ -271,13 +271,15 @@ export async function resolveCanonicalUserForSession(
   });
   if (direct) return direct;
 
+  // drivers.id and drivers.tenant_id are text columns: casting the session ids
+  // to uuid made PostgreSQL reject the query (42883), so no driver was ever found.
   const driverRows = await tx.$queryRaw<
     Array<{ user_id: string | null; email: string | null; employee_id: string | null }>
   >`
     SELECT user_id::text AS user_id, email, employee_id
     FROM drivers
-    WHERE id = ${session.userId}::uuid
-      AND tenant_id = ${session.tenantId}::uuid
+    WHERE id::text = ${session.userId}
+      AND tenant_id::text = ${session.tenantId}
       AND deleted_at IS NULL
     LIMIT 1
   `.catch(() => []);
