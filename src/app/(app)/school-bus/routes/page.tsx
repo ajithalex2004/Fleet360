@@ -174,7 +174,9 @@ function RouteModal({ route, options, onClose, onSaved }: {
     if (!form.departureTime)    { setError('Departure time is required'); return; }
     setSaving(true); setError('');
     try {
-      const url    = isEdit ? `/api/school-bus/routes/${route!.id}` : '/api/school-bus/routes';
+      // Editing is PATCH on the collection with the id in the body;
+      // /api/school-bus/routes/[id] has no PATCH (405).
+      const url    = '/api/school-bus/routes';
       const method = isEdit ? 'PATCH' : 'POST';
       const payload = isEdit
         ? { id: route!.id, ...form, seatCapacity: Number(form.seatCapacity), stopSequence: stops }
