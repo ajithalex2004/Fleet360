@@ -21,7 +21,7 @@ import { withTenantRls } from '@/lib/rls';
 import { ensureDispatchSchema } from '@/lib/dispatch/schema';
 import { DRIVER_NAME_SQL, VEHICLE_LABEL_SQL } from '@/lib/school-bus-route-sql';
 
-import { requireAuthorizedTenant } from '@/lib/tenant-context';
+import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 type Row = Record<string, unknown>;
 
 export async function POST(req: NextRequest) {
@@ -34,7 +34,7 @@ export async function POST(req: NextRequest) {
   try {
     await ensureDispatchSchema();
 
-    const body     = await req.json().catch(() => ({}));
+    const body     = stripTenantOwnershipFields(await req.json().catch(() => ({})));
     const date     = body.date     ?? new Date().toISOString().slice(0, 10);
     const routeIds = Array.isArray(body.routeIds) && body.routeIds.length > 0
       ? body.routeIds as string[]
