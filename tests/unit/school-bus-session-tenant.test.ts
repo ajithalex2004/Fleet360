@@ -24,7 +24,7 @@ const rec = vi.hoisted(() => ({ calls: [] as Array<{ sql: string; args: unknown[
 const tx = vi.hoisted(() => {
   const record = async (sql: string, ...args: unknown[]) => {
     rec.calls.push({ sql, args });
-    return [{ id: '00000000-0000-0000-0000-00000000000a', cnt: 0n, enrolled: 0n, seat_capacity: 40, total: 0n }];
+    return [{ id: '00000000-0000-0000-0000-00000000000a', cnt: 0n, enrolled: 0n, seat_capacity: 40, total: 1n }];
   };
   return { $queryRawUnsafe: record, $executeRawUnsafe: async (sql: string, ...args: unknown[]) => { await record(sql, ...args); return 1; } };
 });

@@ -18,6 +18,7 @@ import { logAuditInTx } from '@/lib/audit';
 import { bestEffortInTx } from '@/lib/db/best-effort';
 import { ensureDispatchSchema } from '@/lib/dispatch/schema';
 import { notifyGuardians, type GuardianNotice } from '@/lib/school-bus-notify';
+import { activeStudentsOnRoute } from '@/lib/school-bus-cancellation';
 import {
   DRIVER_NAME_SQL, VEHICLE_LABEL_SQL, VEHICLE_SEATS_SQL, serializeRouteRow,
 } from '@/lib/school-bus-route-sql';
@@ -505,11 +506,7 @@ async function handleCancel(ctx: Ctx, body: Row, notices: GuardianNotice[]) {
     await setDriverAvailability(ctx, String(updated.assigned_driver_id), 'AVAILABLE');
   }
 
-  const students = await tx.$queryRawUnsafe<{ id: string }[]>(`
-    SELECT id::text AS id FROM school_bus_students
-    WHERE route_id = $1::uuid AND tenant_id = $2 AND deleted_at IS NULL AND is_active = true
-    ORDER BY last_name, first_name
-  `, routeId, tenantId);
+  const students = await activeStudentsOnRoute(tx, tenantId, routeId);
 
   const shown = serializeRouteRow(updated);
   await auditRoute(ctx, 'CANCELLED', { routeName: shown.route_name, reason: reason || null, students: students.length });

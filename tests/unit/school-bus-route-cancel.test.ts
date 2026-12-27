@@ -85,7 +85,7 @@ describe('cancelling a route', () => {
   it('picks only active students of this route and tenant', async () => {
     await cancel();
     const { sql, args } = st.calls.find((c) => /FROM school_bus_students/.test(c.sql))!;
-    expect(sql).toMatch(/deleted_at IS NULL AND is_active = true/);
+    expect(sql).toMatch(/s\.deleted_at IS NULL AND s\.is_active = true/);
     expect(args).toEqual([ROUTE, TENANT]);
   });
 
@@ -125,7 +125,7 @@ describe('cancellation report', () => {
     expect(body).toMatchObject({ students: 3, sent: 1 });
     expect(body.notSent).toEqual([{ id: 'b', name: 'b', guardians: [{ name: 'Mona', phone: '050' }] }]);
     expect(body.waiting.map((p: { id: string }) => p.id)).toEqual(['c']);
-    expect(st.calls[0].args).toEqual([ROUTE, TENANT, '2026-12-27T02:00:00.000Z']);
+    expect(st.calls[0].args).toEqual([ROUTE, TENANT, 'ROUTE_CANCELLED', '2026-12-27T02:00:00.000Z']);
   });
 
   it('rejects a bad date', async () => {
