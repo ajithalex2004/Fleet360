@@ -220,6 +220,18 @@ describe('guardian alerts', () => {
     expect(r).toMatchObject({ ok: true, reachedGuardian1: true, reachedGuardian2: true });
   });
 
+  it('tells both guardians about a cancelled trip and logs which trip', async () => {
+    state.students.st1 = student('st1');
+    await notifyGuardians(TENANT, 'TRIP_CANCELLED', [
+      { studentId: 'st1', tripId: 'trip-9', routeName: 'Al Barsha', date: '28/12/2026', time: '06:45', details: 'Bad weather' },
+    ]);
+    expect(state.emails.map((e) => e.to)).toEqual(['mona@home.test', 'omar@home.test']);
+    expect(state.emails[0].subject).toBe("Layla's school bus is cancelled on 28/12/2026");
+    expect(state.emails[0].text).toContain('Date: 28/12/2026\nDeparture time: 06:45\nReason: Bad weather');
+    const log = state.sql.find((q) => q.sql.includes('INSERT INTO school_bus_guardian_notifications'))!;
+    expect(JSON.parse(String(log.args[6])).map((a: { tripId: string }) => a.tripId)).toEqual(['trip-9', 'trip-9']);
+  });
+
   it("never runs on the caller's transaction", async () => {
     state.students.st1 = student('st1');
     state.students.st2 = student('st2', { first_name: 'Sami' });

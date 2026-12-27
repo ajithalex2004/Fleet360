@@ -816,6 +816,29 @@ export const EMAIL_TEMPLATES: EmailTemplateDef[] = [
     },
   },
   {
+    key: 'school_bus.trip_cancelled',
+    module: 'School bus',
+    name: 'Trip cancelled (guardians)',
+    description: 'Sent to both guardians of every student on the route when a dispatcher cancels one trip. The same wording is used for WhatsApp.',
+    variables: [
+      ...GUARDIAN_VARIABLES,
+      { name: 'routeName', description: 'Route', sample: 'Al Barsha Morning', fallback: { en: 'the school bus route', ar: 'مسار الحافلة المدرسية' } },
+      { name: 'date', description: 'Trip date', sample: '28/12/2026' },
+      { name: 'time', description: 'Departure time', sample: '06:45', fallback: { en: 'not set', ar: 'غير محدد' } },
+      { name: 'details', description: 'Reason given by the dispatcher', sample: 'Vehicle breakdown', fallback: { en: 'Not specified', ar: 'غير محدد' } },
+    ],
+    defaults: {
+      en: {
+        subject: "{{studentName}}'s school bus is cancelled on {{date}}",
+        body: "{{studentName}}'s school bus trip on {{date}} has been cancelled. Please do not wait for it, and arrange other transport.\n\nRoute: {{routeName}}\nDate: {{date}}\nDeparture time: {{time}}\nReason: {{details}}\n\nThis message is about this trip only. If {{studentName}} is already on the bus, or you have any questions, please contact the school transport office.\n\n{{companyName}}",
+      },
+      ar: {
+        subject: 'تم إلغاء رحلة الحافلة المدرسية بتاريخ {{date}} - {{studentName}}',
+        body: 'تم إلغاء رحلة الحافلة المدرسية الخاصة بـ {{studentName}} بتاريخ {{date}}. يرجى عدم انتظارها وترتيب وسيلة نقل أخرى.\n\nالمسار: {{routeName}}\nالتاريخ: {{date}}\nوقت الانطلاق: {{time}}\nالسبب: {{details}}\n\nتخص هذه الرسالة هذه الرحلة فقط. إذا كان {{studentName}} على متن الحافلة بالفعل، أو لديكم أي استفسار، يرجى التواصل مع مكتب النقل المدرسي.\n\n{{companyName}}',
+      },
+    },
+  },
+  {
     key: 'staff_transport.trip_delay',
     module: 'Staff transport',
     name: 'Trip delayed (passengers)',

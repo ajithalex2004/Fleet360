@@ -5,6 +5,8 @@ export const dynamic = 'force-dynamic';
  *
  * Bulk-generates trip records from active school bus routes for a given date.
  * Idempotent — skips routes that already have a trip on that date.
+ * Each trip keeps its route_id: the manifest, attendance and guardian messages
+ * find the trip's students through it.
  *
  * Body:
  *   date      string   — YYYY-MM-DD (defaults to today)
@@ -15,12 +17,12 @@ export const dynamic = 'force-dynamic';
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { withTenantRls } from '@/lib/rls';
 import { ensureDispatchSchema } from '@/lib/dispatch/schema';
+import { DRIVER_NAME_SQL, VEHICLE_LABEL_SQL } from '@/lib/school-bus-route-sql';
 
 import { requireAuthorizedTenant } from '@/lib/tenant-context';
 type Row = Record<string, unknown>;
-const query = <T = Row>(sql: string, ...v: unknown[]) =>
-  prisma.$queryRawUnsafe<T[]>(sql, ...v).catch(() => [] as T[]);
 
 export async function POST(req: NextRequest) {
   const authz = requireAuthorizedTenant({ headers: req.headers, nextUrl: req.nextUrl });
@@ -38,85 +40,59 @@ export async function POST(req: NextRequest) {
       ? body.routeIds as string[]
       : null;
 
-    // Fetch active routes
-    let routeQuery = `
-      SELECT id, route_name, route_code, direction, session,
-             departure_time, arrival_time,
-             assigned_vehicle_id, vehicle_reg,
-             assigned_driver_id, driver_name,
-             assigned_attendant_id,
-             COALESCE(seat_capacity, 40) AS seat_capacity,
-             COALESCE(student_count, 0)  AS student_count,
-             COALESCE(stop_sequence, '[]'::jsonb) AS stop_sequence
-      FROM school_bus_routes
-      WHERE tenant_id = $1
-        AND status NOT IN ('DELETED','CANCELLED','INACTIVE')
-        AND is_active = TRUE
-    `;
-    const routeVals: unknown[] = [tenantId];
-
-    if (routeIds) {
-      const placeholders = routeIds.map((_, i) => `$${i + 2}`).join(', ');
-      routeQuery += ` AND id::text IN (${placeholders})`;
-      routeVals.push(...routeIds);
+    const day = new Date(`${date}T00:00:00Z`);
+    if (typeof date !== 'string' || Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== date) {
+      return NextResponse.json({ ok: false, error: 'date must be a valid YYYY-MM-DD' }, { status: 400 });
     }
-    routeQuery += ' ORDER BY departure_time ASC';
 
-    const routes = await query<Row>(routeQuery, ...routeVals);
+    const { total, generated } = await withTenantRls(prisma, tenantId, async (tx) => {
+      const wanted = `r.tenant_id = $1 AND r.is_active = TRUE
+        AND r.status NOT IN ('DELETED', 'CANCELLED', 'INACTIVE')
+        AND ($2::text[] IS NULL OR r.id::text = ANY($2::text[]))`;
+      const [count] = await tx.$queryRawUnsafe<{ total: number }[]>(
+        `SELECT COUNT(*)::int AS total FROM school_bus_routes r WHERE ${wanted}`, tenantId, routeIds,
+      );
+      const rows = await tx.$queryRawUnsafe<Row[]>(`
+        INSERT INTO school_bus_trips (
+          tenant_id, trip_code, route_id, route_name, route_code,
+          vehicle_id, vehicle_plate, driver_id, driver_name,
+          direction, session, scheduled_date, scheduled_start,
+          students_total, stops_total, status
+        )
+        SELECT r.tenant_id, COALESCE(NULLIF(r.route_code, ''), LEFT(r.id::text, 8)) || '-' || $3,
+               r.id, r.route_name, r.route_code,
+               v.id, ${VEHICLE_LABEL_SQL}, d.id, ${DRIVER_NAME_SQL},
+               r.direction, r.session, $3::date, r.departure_time,
+               COALESCE(r.student_count, 0),
+               CASE WHEN jsonb_typeof(r.stop_sequence) = 'array' THEN jsonb_array_length(r.stop_sequence) ELSE 0 END,
+               'SCHEDULED'
+          FROM school_bus_routes r
+          LEFT JOIN vehicles v ON v.id::text = r.assigned_vehicle_id AND v.deleted_at IS NULL
+          LEFT JOIN drivers  d ON d.id::text = r.assigned_driver_id  AND d.deleted_at IS NULL
+         WHERE ${wanted}
+           AND NOT EXISTS (
+             SELECT 1 FROM school_bus_trips t
+              WHERE t.tenant_id = $1 AND t.route_id = r.id AND t.scheduled_date = $3::date)
+         ORDER BY r.departure_time
+        ON CONFLICT DO NOTHING
+        RETURNING id::text AS id, trip_code, route_name, status
+      `, tenantId, routeIds, date);
+      return { total: Number(count?.total ?? 0), generated: rows };
+    });
 
-    if (routes.length === 0) {
+    if (total === 0) {
       return NextResponse.json({
         ok: false,
         error: 'No active routes found. Create and activate routes first.',
       }, { status: 404 });
     }
-
-    const generated: Row[] = [];
-    let skipped = 0;
-
-    for (const route of routes) {
-      // One trip per route per date — use a deterministic code as idempotency key
-      const tripCode = `${String(route.route_code ?? route.id).slice(0, 10)}-${date}`;
-
-      const [existing] = await query<{ id: string }>(
-        `SELECT id FROM school_bus_trips WHERE trip_code = $1 AND tenant_id = $2`,
-        tripCode, tenantId,
-      );
-      if (existing?.id) { skipped++; continue; }
-
-      // Count stops from stop_sequence JSONB
-      const stops = Array.isArray(route.stop_sequence) ? route.stop_sequence : [];
-
-      const [row] = await query<Row>(`
-        INSERT INTO school_bus_trips (
-          tenant_id, trip_code, route_name, route_code,
-          vehicle_plate, driver_name,
-          direction, session, scheduled_date, scheduled_start,
-          students_total, stops_total, status
-        ) VALUES (
-          $1,$2,$3,$4,$5,$6,$7,$8,$9,$10::time,$11,$12,'SCHEDULED'
-        )
-        ON CONFLICT DO NOTHING
-        RETURNING id, trip_code, route_name, status
-      `,
-        tenantId, tripCode,
-        String(route.route_name ?? ''), String(route.route_code ?? ''),
-        String(route.vehicle_reg ?? route.assigned_vehicle_id ?? ''),
-        String(route.driver_name ?? ''),
-        String(route.direction ?? 'PICKUP'), String(route.session ?? 'MORNING'),
-        date, route.departure_time ? String(route.departure_time) : '07:00',
-        Number(route.student_count ?? 0),
-        stops.length,
-      );
-
-      if (row) generated.push(row);
-    }
+    const skipped = total - generated.length;
 
     return NextResponse.json({
       ok: true,
       generated: generated.length,
       skipped,
-      total: routes.length,
+      total,
       trips: generated,
       message: `Generated ${generated.length} trip(s) for ${date}. ${skipped} already existed.`,
     }, { status: 201 });

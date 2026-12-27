@@ -19,7 +19,7 @@ import Link from 'next/link';
 import { Navigation, Target, AlertTriangle, CheckCircle2, Users } from 'lucide-react';
 import { KpiCard, StatGrid } from '@/components/ui/page-theme';
 import { toBoardRoute, type SBRoute } from '@/lib/school-bus-board';
-import { CancelRouteDialog } from '@/components/school-bus/CancelRouteDialog';
+import { CancelBusDialog } from '@/components/school-bus/CancelBusDialog';
 
 /* ── Types ─────────────────────────────────────────────────────────────────── */
 type Session = 'MORNING' | 'AFTERNOON' | 'ALL';
@@ -347,7 +347,8 @@ export default function SchoolBusDispatchBoard() {
       )}
 
       {cancelling && (
-        <CancelRouteDialog route={cancelling} onCancelled={load} onClose={() => setCancelling(null)} />
+        <CancelBusDialog kind="route" id={cancelling.id} name={cancelling.name}
+          inProgress={cancelling.status === 'IN_PROGRESS'} onCancelled={load} onClose={() => setCancelling(null)} />
       )}
 
       {/* Header */}

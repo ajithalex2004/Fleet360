@@ -29,6 +29,7 @@ const KIND_COLOR: Record<string, string> = {
   NO_PICKUP:  'text-rose-400',
   INCIDENT:   'text-rose-400',
   ROUTE_CANCELLED: 'text-rose-400',
+  TRIP_CANCELLED: 'text-rose-400',
   CUSTOM:     'text-[var(--text-muted)]',
 };
 

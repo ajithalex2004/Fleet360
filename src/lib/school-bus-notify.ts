@@ -5,7 +5,7 @@
  *   1. Try guardian1 (WhatsApp if a phone is known, and email if an
  *      address is known).
  *   2. If neither reached guardian1, try guardian2 the same way. A cancelled
- *      route goes to both guardians: "sent" only means the provider accepted
+ *      route or trip goes to both guardians: "sent" only means the provider accepted
  *      the message, and a missed one leaves a child waiting for a bus.
  *   3. Log to school_bus_guardian_notifications (parent timeline + audit).
  *
@@ -26,7 +26,7 @@ import { sendEmail } from '@/lib/email';
 import { captureException } from '@/lib/sentry';
 import { loadEmailTemplate } from '@/lib/email-templates';
 
-export type GuardianNotificationKind = 'DEPARTURE' | 'BOARDED' | 'ALIGHTED' | 'NO_SHOW' | 'INCIDENT' | 'ROUTE_CANCELLED';
+export type GuardianNotificationKind = 'DEPARTURE' | 'BOARDED' | 'ALIGHTED' | 'NO_SHOW' | 'INCIDENT' | 'ROUTE_CANCELLED' | 'TRIP_CANCELLED';
 
 export const GUARDIAN_TEMPLATE_KEY: Record<GuardianNotificationKind, string> = {
   DEPARTURE: 'school_bus.departure',
@@ -35,10 +35,11 @@ export const GUARDIAN_TEMPLATE_KEY: Record<GuardianNotificationKind, string> = {
   NO_SHOW: 'school_bus.no_show',
   INCIDENT: 'school_bus.incident',
   ROUTE_CANCELLED: 'school_bus.route_cancelled',
+  TRIP_CANCELLED: 'school_bus.trip_cancelled',
 };
 
 /** Sent to guardian2 even when guardian1 was reached. */
-const BOTH_GUARDIANS: ReadonlySet<GuardianNotificationKind> = new Set(['ROUTE_CANCELLED']);
+const BOTH_GUARDIANS: ReadonlySet<GuardianNotificationKind> = new Set(['ROUTE_CANCELLED', 'TRIP_CANCELLED']);
 
 export interface StudentForNotify {
   studentId: string;
@@ -59,8 +60,12 @@ export interface GuardianNotice {
   /** Local time for the message, formatted by the caller. */
   time?: string | null;
   routeName?: string | null;
-  /** What was logged (incidents), or the reason (cancelled routes). */
+  /** The trip's date, formatted by the caller. */
+  date?: string | null;
+  /** What was logged (incidents), or the reason (cancellations). */
   details?: string | null;
+  /** The trip this is about, kept in the log so its report counts only its own messages. */
+  tripId?: string | null;
 }
 
 interface ChannelResult { sent: boolean; reason?: string }
@@ -101,7 +106,7 @@ async function tryGuardian(
   return result;
 }
 
-async function notifyOne(kind: GuardianNotificationKind, student: StudentForNotify, msg: Message): Promise<NotifyGuardiansResult> {
+async function notifyOne(kind: GuardianNotificationKind, student: StudentForNotify, msg: Message, tripId?: string | null): Promise<NotifyGuardiansResult> {
   const attempts: PerGuardianResult[] = [];
   const g1 = await tryGuardian('GUARDIAN_1', student.guardian1Phone, student.guardian1Email, msg);
   attempts.push(g1);
@@ -121,7 +126,7 @@ async function notifyOne(kind: GuardianNotificationKind, student: StudentForNoti
        VALUES ($1::uuid, $2, $3, $4, $5, $6, $7::jsonb, NOW())`,
       student.studentId, kind, msg.subject, msg.text,
       g1.reachedAtLeastOnce, g2?.reachedAtLeastOnce ?? false,
-      JSON.stringify(attempts),
+      JSON.stringify(tripId ? attempts.map((a) => ({ ...a, tripId })) : attempts),
     );
   } catch (err) {
     captureException(err, { context: 'school-bus.notifyGuardians.log', tags: { studentId: student.studentId, kind } });
@@ -161,10 +166,11 @@ export function notifyGuardians(
               stopName: notice.stopName ?? '',
               time: notice.time ?? '',
               routeName: notice.routeName ?? '',
+              date: notice.date ?? '',
               details: notice.details ?? '',
             },
           });
-          results.push(await notifyOne(kind, student, msg));
+          results.push(await notifyOne(kind, student, msg, notice.tripId));
         } catch (err) {
           captureException(err, { context: 'school-bus.notifyGuardians', tags: { studentId: notice.studentId, kind, tenantId } });
         }

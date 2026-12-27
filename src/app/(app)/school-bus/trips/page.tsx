@@ -2,6 +2,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { ListChecks, Calendar, Navigation, CheckCircle2, XCircle, AlertTriangle } from 'lucide-react';
 import { KpiCard, StatGrid } from '@/components/ui/page-theme';
+import { CancelBusDialog } from '@/components/school-bus/CancelBusDialog';
 
 /* ──────────────────────── types ───────────────────────────── */
 interface Trip {
@@ -114,6 +115,11 @@ function fmtTime(iso: string | null): string {
   return new Date(iso).toLocaleTimeString('en-AE', { hour: '2-digit', minute: '2-digit' });
 }
 
+/** A TIME column arrives as 1970-01-01T06:45:00Z: a clock time, not an instant to convert. */
+function fmtClock(t: string | null): string {
+  return t?.match(/(\d{2}:\d{2})/)?.[1] ?? '—';
+}
+
 function fmtDuration(min: number | null): string {
   if (!min) return '—';
   return min >= 60 ? `${Math.floor(min / 60)}h ${min % 60}m` : `${min}m`;
@@ -188,17 +194,16 @@ function EventTimeline({ tripId }: { tripId: string }) {
 function TripCard({
   trip,
   onRefresh,
+  onCancel,
   onToast,
 }: {
   trip: Trip;
   onRefresh: () => void;
+  onCancel: () => void;
   onToast: (msg: string, type: 'success' | 'error') => void;
 }) {
   const [expanded, setExpanded]           = useState(false);
   const [acting, setActing]               = useState(false);
-  const [showCancelModal, setShowCancelModal] = useState(false);
-  const [cancelReason, setCancelReason]   = useState(CANCEL_REASONS[0]);
-  const [cancelNotes, setCancelNotes]     = useState('');
 
   const cfg = STATUS_CFG[trip.status] ?? STATUS_CFG['SCHEDULED'];
   const hasSafetyIssues = trip.speeding_events > 0 || trip.harsh_braking > 0 || trip.geofence_exits > 0;
@@ -231,13 +236,6 @@ function TripCard({
     }
   }
 
-  async function handleCancel() {
-    setShowCancelModal(false);
-    await doAction('cancel', { reason: cancelReason, notes: cancelNotes });
-    setCancelNotes('');
-    setCancelReason(CANCEL_REASONS[0]);
-  }
-
   /* ── action buttons based on status ── */
   const actionButtons = (
     <div className="flex gap-2 flex-wrap mt-3 border-t border-[var(--border-subtle)] pt-3">
@@ -250,7 +248,7 @@ function TripCard({
             {acting ? '⏳' : '▶'} Start Trip
           </button>
           <button
-            onClick={() => setShowCancelModal(true)}
+            onClick={onCancel}
             disabled={acting}
             className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-[var(--bg-surface-hover)]/60 border border-[var(--border-strong)] text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-main)] transition-colors disabled:opacity-50">
             ✕ Cancel
@@ -273,7 +271,7 @@ function TripCard({
             🔧 Breakdown
           </button>
           <button
-            onClick={() => setShowCancelModal(true)}
+            onClick={onCancel}
             disabled={acting}
             className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg bg-[var(--bg-surface-hover)]/60 border border-[var(--border-strong)] text-[var(--text-muted)] hover:bg-[var(--bg-surface-hover)] hover:text-[var(--text-main)] transition-colors disabled:opacity-50">
             ✕ Cancel
@@ -291,42 +289,6 @@ function TripCard({
 
   return (
     <>
-      {/* Cancel reason modal */}
-      {showCancelModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" onClick={() => setShowCancelModal(false)}>
-          <div className="bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-2xl p-6 w-full max-w-sm" onClick={e => e.stopPropagation()}>
-            <h3 className="text-base font-semibold text-[var(--text-main)] mb-1">Cancel Trip</h3>
-            <p className="text-sm text-[var(--text-muted)] mb-4">
-              <span className="font-mono text-xs">{trip.trip_code}</span> · {trip.route_name}
-            </p>
-            <label className="block text-xs text-[var(--text-muted)] mb-1">Reason *</label>
-            <select
-              value={cancelReason}
-              onChange={e => setCancelReason(e.target.value)}
-              className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-sm text-[var(--text-main)] mb-3 focus:outline-none focus:border-yellow-500/50">
-              {CANCEL_REASONS.map(r => <option key={r} value={r}>{r}</option>)}
-            </select>
-            <label className="block text-xs text-[var(--text-muted)] mb-1">Additional notes</label>
-            <textarea
-              value={cancelNotes}
-              onChange={e => setCancelNotes(e.target.value)}
-              placeholder="Optional details…"
-              rows={2}
-              className="w-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-lg px-3 py-2 text-sm text-[var(--text-main)] placeholder-[var(--text-faint)] mb-4 focus:outline-none focus:border-yellow-500/50 resize-none" />
-            <div className="flex gap-2">
-              <button onClick={() => setShowCancelModal(false)}
-                className="flex-1 bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--text-muted)] text-sm py-2 rounded-lg hover:bg-[var(--bg-surface-hover)] transition-colors">
-                Keep Trip
-              </button>
-              <button onClick={handleCancel}
-                className="flex-1 bg-red-500/20 border border-red-500/30 text-red-300 text-sm py-2 rounded-lg hover:bg-red-500/30 transition-colors font-semibold">
-                Confirm Cancel
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       <div className={`bg-[var(--bg-surface)] border rounded-xl p-4 transition-all ${cfg.border}`}>
         {/* Header */}
         <div className="flex items-start justify-between gap-3 mb-3">
@@ -353,7 +315,7 @@ function TripCard({
           <div className="text-right flex-shrink-0">
             <p className="text-xs text-[var(--text-faint)]">{trip.session} · {trip.direction}</p>
             <p className="text-xs text-[var(--text-muted)] mt-0.5">
-              {fmtTime(trip.actual_start || trip.scheduled_start)} → {fmtTime(trip.actual_end)}
+              {trip.actual_start ? fmtTime(trip.actual_start) : fmtClock(trip.scheduled_start)} → {fmtTime(trip.actual_end)}
             </p>
             {trip.duration_min && <p className="text-xs text-[var(--text-faint)] mt-0.5">⏱ {fmtDuration(trip.duration_min)}</p>}
           </div>
@@ -451,10 +413,12 @@ function GenerateModal({
 
   /* Load active routes for selection */
   useEffect(() => {
-    fetch(`/api/school-bus/routes?status=ACTIVE`)
+    fetch('/api/school-bus/routes?limit=100')
       .then(r => r.json())
       .then(d => {
-        const list: ActiveRoute[] = (d.routes ?? []).filter((r: ActiveRoute & { is_active?: boolean }) => r.is_active !== false);
+        // A route with a bus is ASSIGNED, not ACTIVE. Same rule as trips/generate.
+        const list: ActiveRoute[] = (d.data ?? []).filter((r: ActiveRoute & { is_active?: boolean; status?: string }) =>
+          r.is_active !== false && r.status !== 'CANCELLED' && r.status !== 'INACTIVE');
         setRoutes(list);
         // Select all by default
         setSelected(new Set(list.map((r: ActiveRoute) => r.id)));
@@ -492,11 +456,8 @@ function GenerateModal({
     try {
       const body: Record<string, unknown> = {
         date: genDate,
+        routeIds: Array.from(selected),
       };
-      // Only pass routeIds if not all routes selected
-      if (selected.size < routes.length) {
-        body.routeIds = Array.from(selected);
-      }
       const res = await fetch('/api/school-bus/trips/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -611,6 +572,8 @@ export default function TripsPage() {
   const [search, setSearch]       = useState('');
   const [toasts, setToasts]       = useState<Toast[]>([]);
   const [showGenModal, setShowGenModal] = useState(false);
+  // Held here, not in the card: the list reloads after a cancel and unmounts it.
+  const [cancelling, setCancelling] = useState<Trip | null>(null);
 
   function addToast(message: string, type: 'success' | 'error' | 'info' = 'success') {
     const id = Date.now();
@@ -654,6 +617,13 @@ export default function TripsPage() {
   return (
     <>
       <ToastContainer toasts={toasts} onRemove={removeToast} />
+
+      {cancelling && (
+        <CancelBusDialog kind="trip" id={cancelling.id}
+          name={[cancelling.route_name ?? 'Trip', cancelling.trip_code].filter(Boolean).join(' · ')}
+          inProgress={cancelling.status === 'IN_PROGRESS'} reasons={CANCEL_REASONS}
+          onCancelled={fetchTrips} onClose={() => setCancelling(null)} />
+      )}
 
       {showGenModal && (
         <GenerateModal
@@ -767,6 +737,7 @@ export default function TripsPage() {
                 key={t.id}
                 trip={t}
                 onRefresh={fetchTrips}
+                onCancel={() => setCancelling(t)}
                 onToast={addToast}
               />
             ))}
