@@ -11,32 +11,16 @@
  *  • Departure countdown per route
  *  • Student manifest + attendance confirmation before departure
  *  • Route adherence (stop-by-stop) tracked, not GPS-only ETA
- *  • Guardian notifications are triggered here
+ *  • No driver or guardian messages are sent from here yet
  *  • UAE Ministry of Education compliance checks built in
  */
 import { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { Navigation, Target, AlertTriangle, CheckCircle2, Users } from 'lucide-react';
 import { KpiCard, StatGrid } from '@/components/ui/page-theme';
+import { toBoardRoute, type SBRoute } from '@/lib/school-bus-board';
 
 /* ── Types ─────────────────────────────────────────────────────────────────── */
-interface SBRoute {
-  id: string;
-  name: string;
-  status: string;
-  vehicle_id?: string;
-  driver_id?: string;
-  school_name?: string;
-  student_count?: number;
-  total_stops?: number;
-  scheduled_departure?: string;
-  actual_departure?: string;
-  actual_arrival?: string;
-  vehicle?: { plate_number?: string; make?: string; model?: string; capacity?: number };
-  driver?: { name?: string; phone?: string; license_number?: string };
-  meta?: Record<string, unknown>;
-}
-
 type Session = 'MORNING' | 'AFTERNOON' | 'ALL';
 
 const STATUS_CONFIG: Record<string, { color: string; bg: string; border: string; dot: string; label: string }> = {
@@ -279,7 +263,7 @@ export default function SchoolBusDispatchBoard() {
   const load = useCallback(async () => {
     try {
       const r = await fetch('/api/school-bus/routes?limit=100');
-      if (r.ok) { const d = await r.json(); setRoutes(d.data ?? []); }
+      if (r.ok) { const d = await r.json(); setRoutes((d.data ?? []).map(toBoardRoute)); }
     } finally { setLoading(false); }
   }, []);
 
@@ -297,7 +281,7 @@ export default function SchoolBusDispatchBoard() {
   }
 
   async function handleAction(routeId: string, action: string) {
-    if (action === 'cancel' && !confirm('Cancel this route? Students and guardians will be notified.')) return;
+    if (action === 'cancel' && !confirm('Cancel this route? No message is sent, so please tell students and guardians.')) return;
     setActionLoading(routeId);
     try {
       const r = await fetch(`/api/school-bus/routes/${routeId}`, {
@@ -309,7 +293,7 @@ export default function SchoolBusDispatchBoard() {
       if (d.ok || d.id) {
         const msgs: Record<string, string> = {
           'auto-assign': '✅ Vehicle and driver auto-assigned',
-          'trigger':     '🚦 Route started — driver notified',
+          'trigger':     '🚦 Route started — please tell the driver, no message is sent',
           'complete':    '✅ Route marked complete',
           'cancel':      '✕ Route cancelled',
         };
