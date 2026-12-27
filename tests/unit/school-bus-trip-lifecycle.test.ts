@@ -110,19 +110,26 @@ describe('trip actions', () => {
 describe('posted trip events', () => {
   it('messages guardians only about a saved event', async () => {
     expect((await log({ eventType: 'BOARDING', studentId: STUDENT, stopName: 'Gate 3', eventTime: '2026-12-27T02:52:00Z' })).status).toBe(201);
-    expect((await log({ eventType: 'INCIDENT', description: 'Flat tyre' })).status).toBe(201);
+    expect((await log({ eventType: 'DEPARTURE' })).status).toBe(201);
     expect(st.notify).toEqual([
       [TENANT, 'BOARDED', [{ studentId: STUDENT, stopName: 'Gate 3', time: '06:52' }]],
-      [TENANT, 'INCIDENT', [{ studentId: 's1', details: 'Flat tyre' }, { studentId: 's2', details: 'Flat tyre' }]],
+      [TENANT, 'DEPARTURE', [{ studentId: 's1', details: null }, { studentId: 's2', details: null }]],
     ]);
 
     st.notify = [];
     for (const broken of [{ failOn: /INSERT INTO/ }, { failOn: null, commitFails: true }]) {
       Object.assign(st, broken);
-      expect((await log({ eventType: 'INCIDENT' })).status).toBe(500);
+      expect((await log({ eventType: 'DEPARTURE' })).status).toBe(500);
     }
     Object.assign(st, { commitFails: false, updated: false });
     expect((await log({ eventType: 'DEPARTURE' })).status).toBe(409);
+    expect(st.notify).toEqual([]);
+  });
+
+  it('saves an incident without messaging anyone, and refuses a forged office decision', async () => {
+    expect((await log({ eventType: 'INCIDENT', description: 'Flat tyre' })).status).toBe(201);
+    expect((await log({ eventType: 'INCIDENT_DECISION' })).status).toBe(400);
+    expect(st.calls.filter((c) => /INSERT INTO/.test(c.sql))).toHaveLength(1);
     expect(st.notify).toEqual([]);
   });
 

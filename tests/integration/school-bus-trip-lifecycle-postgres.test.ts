@@ -123,15 +123,6 @@ describe.skipIf(!hasDb)('school bus trip lifecycle on PostgreSQL', () => {
     expect(sent).toEqual([]);
   });
 
-  it('sends an incident to the route, except students excused from that session', async () => {
-    const id = await newTrip('IN_PROGRESS', 10);
-    await attendance(omar, 'EXCUSED');
-    await attendance(mona, 'EXCUSED', 'AFTERNOON');
-    expect((await log(id, { eventType: 'INCIDENT', description: 'Flat tyre' })).status).toBe(201);
-    await settle();
-    expect(sent).toEqual([{ to: '+10000000001', body: expect.stringContaining('Flat tyre') }]);
-  });
-
   describe('no-show sweep', () => {
     const run = async () => (await sweep(req('attendance/sweep-no-show'))).json();
     async function finishedTrip(boarded: string | null, endedMinsAgo = 2) {

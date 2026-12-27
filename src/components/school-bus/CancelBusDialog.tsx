@@ -1,20 +1,12 @@
 'use client';
 /**
  * Cancels a school bus route, or one trip of it, and shows which guardians were messaged, so the
- * dispatcher knows whom to phone. Messages go out in the background; this
- * polls until every student has a result, or nothing has changed for a while.
+ * dispatcher knows whom to phone.
  */
 import { useEffect, useRef, useState } from 'react';
+import { GuardianMessages, plural, useGuardianMessages } from '@/components/school-bus/GuardianMessages';
 
-interface Person { id: string; name: string; guardians: Array<{ name: string | null; phone: string | null }> }
 interface Preview { students: number; noContact: number; /** Trips: the date has passed, nobody is messaged. */ past?: boolean }
-interface Progress extends Preview { sent: number; notSent: Person[]; waiting: Person[] }
-
-const POLL_MS = 2_000;
-/** Longer than one student's sends can take when a provider hangs. */
-const STALLED_MS = 90_000;
-
-const plural = (n: number) => `${n} student${n === 1 ? '' : 's'}`;
 
 export function CancelBusDialog({ kind, id, name, inProgress, reasons, onCancelled, onClose }: {
   kind: 'route' | 'trip';
@@ -33,8 +25,6 @@ export function CancelBusDialog({ kind, id, name, inProgress, reasons, onCancell
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [cancelledAt, setCancelledAt] = useState<string | null>(null);
-  const [progress, setProgress] = useState<Progress | null>(null);
-  const [stalled, setStalled] = useState(false);
   const [told, setTold] = useState(true);
   const detailsRef = useRef<HTMLTextAreaElement>(null);
   const base = `/api/school-bus/${kind}s/${id}`;
@@ -45,31 +35,7 @@ export function CancelBusDialog({ kind, id, name, inProgress, reasons, onCancell
     fetch(url).then(r => (r.ok ? r.json() : null)).then(setPreview).catch(() => {});
   }, [url]);
 
-  useEffect(() => {
-    if (!cancelledAt || !told) return;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    let lastWaiting = -1;
-    let lastChange = Date.now();
-    const poll = async () => {
-      try {
-        const r = await fetch(`${url}?since=${encodeURIComponent(cancelledAt)}`);
-        if (stopped) return;
-        if (r.ok) {
-          const p: Progress = await r.json();
-          if (stopped) return;
-          setProgress(p);
-          if (p.waiting.length === 0) return;
-          if (p.waiting.length !== lastWaiting) { lastWaiting = p.waiting.length; lastChange = Date.now(); }
-        }
-      } catch { /* try again below */ }
-      if (stopped) return;
-      if (Date.now() - lastChange > STALLED_MS) { setStalled(true); return; }
-      timer = setTimeout(poll, POLL_MS);
-    };
-    poll();
-    return () => { stopped = true; clearTimeout(timer); };
-  }, [cancelledAt, told, url]);
+  const messages = useGuardianMessages(cancelledAt && told ? `${url}?since=${encodeURIComponent(cancelledAt)}` : null);
 
   async function cancel() {
     setSaving(true);
@@ -95,8 +61,7 @@ export function CancelBusDialog({ kind, id, name, inProgress, reasons, onCancell
   }
 
   const willTell = tell && !preview?.past && preview?.students !== 0;
-  const finished = !told || stalled || progress?.waiting.length === 0;
-  const toCall = progress ? [...progress.notSent, ...(stalled ? progress.waiting : [])] : [];
+  const finished = !told || messages.finished;
   const button = 'px-4 py-2.5 rounded-xl border text-sm font-semibold transition-all disabled:opacity-50';
 
   return (
@@ -159,33 +124,7 @@ export function CancelBusDialog({ kind, id, name, inProgress, reasons, onCancell
           </>
         ) : (
           <>
-            <p role="status" className="text-sm text-[var(--text-muted)]">
-              {!told
-                ? 'No guardian was messaged.'
-                : !progress
-                ? (stalled ? 'Could not check the messages. Please phone the guardians.' : 'Telling guardians…')
-                : `${finished ? 'Message sent' : 'Telling guardians… sent'} for ${progress.sent} of ${plural(progress.students)}.`}
-            </p>
-            {toCall.length > 0 && (
-              <div className="rounded-xl bg-red-500/10 border border-red-500/25 p-3 text-sm">
-                <p className="font-semibold text-red-300">Please phone these guardians. No message was confirmed as sent.</p>
-                <ul className="mt-2 space-y-2">
-                  {toCall.map(p => (
-                    <li key={p.id} className="text-[var(--text-main)]">
-                      {p.name}
-                      <span className="block text-xs text-[var(--text-muted)]">
-                        {p.guardians.map(g => [g.name, g.phone ?? 'no phone'].filter(Boolean).join(': ')).join(' · ') || 'No guardian details saved'}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {!!progress?.sent && finished && (
-              <p className="text-xs text-[var(--text-muted)]">
-                Sent does not always mean received. If the bus was due soon, phone the guardians as well.
-              </p>
-            )}
+            <GuardianMessages messages={messages} told={told} />
             <div className="flex justify-end">
               <button onClick={onClose} className={`${button} border-[var(--border-subtle)] text-[var(--text-main)]`}>
                 {finished ? 'Done' : 'Close (messages keep sending)'}

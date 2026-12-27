@@ -17,7 +17,8 @@ export const dynamic = 'force-dynamic';
  *   GEOFENCE_EXIT   — bus exits its designated route corridor
  *   SPEEDING        — speed exceeded threshold (>80 km/h in school zone)
  *   HARSH_BRAKING   — deceleration > 0.5g detected
- *   INCIDENT        — manual incident report by driver/attendant
+ *   INCIDENT        — manual incident report by driver/attendant; guardians are
+ *                     told only if the office approves it
  *   ARRIVAL         — bus arrives at destination (school or depot)
  *   BREAKDOWN       — vehicle breakdown reported
  */
@@ -28,6 +29,7 @@ import { prisma } from '@/lib/prisma';
 import { notifyGuardians, type GuardianNotice, type GuardianNotificationKind } from '@/lib/school-bus-notify';
 import { busClock } from '@/lib/school-bus-time';
 import { isUuid } from '@/lib/school-bus-students';
+import { INCIDENT_DECISION, studentsToTell } from '@/lib/school-bus-incidents';
 import { requireAuthorizedTenant, stripTenantOwnershipFields } from '@/lib/tenant-context';
 type Row = Record<string, unknown>;
 const ser = (r: Row): Row => {
@@ -54,9 +56,12 @@ const TRIP_CHANGES: Record<string, { set: string; allowed?: string }> = {
   GEOFENCE_EXIT: { set: `geofence_exits = geofence_exits + 1` },
 };
 
-/** Events the guardians hear about: one student's, or everyone's on the route. */
+/**
+ * Events the guardians hear about at once: one student's, or everyone's on the
+ * route. An INCIDENT waits for the office (/api/school-bus/incidents).
+ */
 const STUDENT_NOTICES: Record<string, GuardianNotificationKind> = { BOARDING: 'BOARDED', ALIGHTING: 'ALIGHTED' };
-const ROUTE_NOTICES: Record<string, GuardianNotificationKind> = { DEPARTURE: 'DEPARTURE', INCIDENT: 'INCIDENT' };
+const ROUTE_NOTICES: Record<string, GuardianNotificationKind> = { DEPARTURE: 'DEPARTURE' };
 
 const SAFETY_EVENTS = ['SPEEDING', 'HARSH_BRAKING', 'GEOFENCE_EXIT', 'INCIDENT', 'BREAKDOWN'];
 
@@ -108,6 +113,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     } = body;
 
     if (!eventType) return NextResponse.json({ error: 'eventType is required' }, { status: 400 });
+    if (eventType === INCIDENT_DECISION) return NextResponse.json({ error: 'Invalid eventType' }, { status: 400 });
     if (!isUuid(tripId)) return NextResponse.json({ error: 'Trip not found' }, { status: 404 });
     for (const [name, value] of Object.entries({ stopId, studentId })) {
       if (value && !isUuid(value)) return NextResponse.json({ error: `Invalid ${name}` }, { status: 400 });
@@ -152,17 +158,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
         notices = [{ studentId, stopName: stopName ?? null, time: busClock(happenedAt) }];
       } else if (ROUTE_NOTICES[eventType]) {
         // Everyone on the route, except students excused from this trip's session.
-        const students = await tx.$queryRawUnsafe<Array<{ id: string }>>(
-          `SELECT s.id::text AS id FROM school_bus_students s
-           JOIN school_bus_trips t ON t.route_id = s.route_id AND t.tenant_id = s.tenant_id
-           WHERE t.id = $1::uuid AND t.tenant_id = $2 AND s.deleted_at IS NULL AND s.is_active = true
-             AND NOT EXISTS (
-               SELECT 1 FROM school_bus_attendance a
-               WHERE a.student_id = s.id AND a.date = t.scheduled_date
-                 AND a.session_type = t.session AND a.status = 'EXCUSED')`,
-          tripId, tenantId,
-        );
-        notices = students.map((s) => ({ studentId: s.id, details: description ?? null }));
+        const students = await studentsToTell(tx, tenantId, tripId);
+        notices = students.map((id) => ({ studentId: id, details: description ?? null }));
       }
       return { event, notices };
     });

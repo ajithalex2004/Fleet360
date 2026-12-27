@@ -1,6 +1,6 @@
 /**
- * Shared by route and trip cancellation: whose guardians are messaged, and
- * the report the dispatcher sees afterwards.
+ * Shared by route and trip cancellation and approved incidents: whose
+ * guardians are messaged, and the report the dispatcher sees afterwards.
  */
 import type { TxClient } from '@/lib/rls';
 
@@ -46,20 +46,25 @@ export interface CancellationReport {
 }
 
 /**
- * Without `since`: who a cancellation would message. With it (the cancel
- * action's `cancelledAt`): how the messages are going. "sent" means a provider
+ * Without `since`: who a message would go to. With it (when the cancellation
+ * or decision was saved): how the messages are going. "sent" means a provider
  * accepted a message for at least one guardian; it is not proof of delivery.
  */
 export async function cancellationReport(tx: TxClient, opts: {
   tenantId: string;
-  routeId: string;
-  kind: 'ROUTE_CANCELLED' | 'TRIP_CANCELLED';
+  kind: 'ROUTE_CANCELLED' | 'TRIP_CANCELLED' | 'INCIDENT';
+  /** Every active student on this route, unless `studentIds` names them. */
+  routeId?: string;
+  studentIds?: string[];
   since: Date | null;
   /** Count only messages about this trip: two trips of a route can be cancelled together. */
   tripId?: string;
+  /** Likewise for messages about one incident report. */
+  incidentId?: string;
 }): Promise<CancellationReport> {
-  const params: unknown[] = [opts.routeId, opts.tenantId, opts.kind, (opts.since ?? new Date()).toISOString()];
-  if (opts.tripId) params.push(JSON.stringify([{ tripId: opts.tripId }]));
+  const about = opts.incidentId ? { incidentId: opts.incidentId } : opts.tripId ? { tripId: opts.tripId } : null;
+  const params: unknown[] = [opts.studentIds ?? opts.routeId, opts.tenantId, opts.kind, (opts.since ?? new Date()).toISOString()];
+  if (about) params.push(JSON.stringify([about]));
 
   const rows = await tx.$queryRawUnsafe<StudentRow[]>(`
     SELECT s.id::text AS id,
@@ -70,9 +75,9 @@ export async function cancellationReport(tx: TxClient, opts: {
            (SELECT BOOL_OR(n.reached_guardian1 OR n.reached_guardian2)
               FROM school_bus_guardian_notifications n
              WHERE n.student_id = s.id AND n.kind = $3 AND n.sent_at >= $4::timestamptz
-               ${opts.tripId ? 'AND n.attempts_json @> $5::jsonb' : ''}) AS sent
+               ${about ? 'AND n.attempts_json @> $5::jsonb' : ''}) AS sent
       FROM school_bus_students s
-     WHERE ${ACTIVE_ON_ROUTE_SQL}
+     WHERE ${opts.studentIds ? 's.id = ANY($1::uuid[]) AND s.tenant_id = $2' : ACTIVE_ON_ROUTE_SQL}
      ORDER BY s.last_name, s.first_name
   `, ...params);
 

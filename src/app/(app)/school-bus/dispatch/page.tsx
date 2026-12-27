@@ -20,6 +20,7 @@ import { Navigation, Target, AlertTriangle, CheckCircle2, Users } from 'lucide-r
 import { KpiCard, StatGrid } from '@/components/ui/page-theme';
 import { toBoardRoute, type SBRoute } from '@/lib/school-bus-board';
 import { CancelBusDialog } from '@/components/school-bus/CancelBusDialog';
+import { IncidentReports } from '@/components/school-bus/IncidentReports';
 
 /* ── Types ─────────────────────────────────────────────────────────────────── */
 type Session = 'MORNING' | 'AFTERNOON' | 'ALL';
@@ -370,6 +371,8 @@ export default function SchoolBusDispatchBoard() {
           </Link>
         </div>
       </div>
+
+      <IncidentReports />
 
       {/* KPI strip */}
       <StatGrid cols={5}>

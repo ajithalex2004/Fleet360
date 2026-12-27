@@ -38,7 +38,9 @@ export default function SchoolBusIncidentPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? 'Submit failed');
-      setMsg({ kind: 'ok', text: 'Incident logged. Dispatch and guardians have been notified.' });
+      setMsg({ kind: 'ok', text: eventType === 'INCIDENT'
+        ? 'Incident reported. The transport office will decide what to tell guardians.'
+        : 'Report saved. Guardians were not messaged.' });
       setDescription('');
     } catch (err) {
       setMsg({ kind: 'err', text: err instanceof Error ? err.message : 'Submit failed' });
@@ -49,7 +51,7 @@ export default function SchoolBusIncidentPage() {
     <div className="space-y-4">
       <div>
         <h1 className="text-2xl font-bold">Report Incident</h1>
-        <p className="text-sm text-[var(--text-muted)]">Filing this notifies dispatch AND all parents on the route.</p>
+        <p className="text-sm text-[var(--text-muted)]">Incident reports go to the transport office. Guardians are told only if the office approves. If anyone is in danger, call for help first.</p>
       </div>
 
       <form onSubmit={submit} className="space-y-4">
