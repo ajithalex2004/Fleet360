@@ -3,6 +3,7 @@
  * Re-exported by @/lib/logistics/drayage-domain.
  */
 import type { DrayageTrailer } from './types';
+import { isDrayageL2Code } from './job-code';
 
 const TRAILER_DONE_STATUSES = new Set(['COMPLETED', 'CANCELLED', 'REJECTED', 'STREET_TURNED', 'CONTAINER_DROPPED', 'EMPTY_DEPOSITED']);
 const TRAILER_LEFT_AT_CUSTOMER_STATUSES = new Set([
@@ -51,7 +52,7 @@ export function resolveDrayageTrailerLocation(
   const active = mine.find((j) => !TRAILER_DONE_STATUSES.has(String(j.status || '').trim().toUpperCase()));
   if (active) {
     const st = String(active.status || '').trim().toUpperCase();
-    const isL2 = String(active.jobPhase || '').toUpperCase() === 'L2' || active.jobCode.toUpperCase().includes('-L2');
+    const isL2 = String(active.jobPhase || '').toUpperCase() === 'L2' || isDrayageL2Code(active.jobCode);
     if (active.trailerDetached || TRAILER_LEFT_AT_CUSTOMER_STATUSES.has(st) || st.includes('REASSIGN TO') || st.includes('REASSIGN_TO')) {
       return { text: placeLabel(active), source: 'CUSTOMER' };
     }
@@ -68,7 +69,7 @@ export function resolveDrayageTrailerLocation(
   const last = mine[0];
   if (last) {
     const st = String(last.status || '').trim().toUpperCase();
-    const isL2 = String(last.jobPhase || '').toUpperCase() === 'L2' || last.jobCode.toUpperCase().includes('-L2');
+    const isL2 = String(last.jobPhase || '').toUpperCase() === 'L2' || isDrayageL2Code(last.jobCode);
     if (isL2 || st === 'STREET_TURNED' || st === 'CONTAINER_DROPPED' || st === 'EMPTY_DEPOSITED') {
       return { text: last.returnTerminalName || last.terminalName || trailer.currentLocation || null, source: 'PORT' };
     }
@@ -363,7 +364,7 @@ export function resolveOperationalMilestoneLocation(args: {
 
   const isL2 =
     String(args.jobPhase || '').toUpperCase() === 'L2' ||
-    String(args.jobCode || '').toUpperCase().includes('-L2');
+    isDrayageL2Code(args.jobCode);
   const cLat = Number(((tLat + wLat) / 2).toFixed(4));
   const cLng = Number(((tLng + wLng) / 2).toFixed(4));
 

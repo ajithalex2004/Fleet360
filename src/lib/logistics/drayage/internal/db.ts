@@ -192,7 +192,7 @@ export async function acceptChainedL1AfterL2(
         AND street_turn_job_id = $3
         AND UPPER(COALESCE(status, '')) = 'ASSIGNED'
         AND UPPER(COALESCE(job_phase, 'L1')) <> 'L2'
-        AND COALESCE(job_code, '') NOT LIKE '%-L2%'
+        AND COALESCE(job_code, '') NOT LIKE 'DRY-L2%'
       LIMIT 1`,
     l1Id,
     args.tenantId,

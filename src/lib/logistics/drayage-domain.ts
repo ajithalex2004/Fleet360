@@ -11,6 +11,7 @@ export * from './drayage/locations';
 export * from './drayage/shared';
 export * from './drayage/automation-config';
 export * from './drayage/workspace';
+export * from './drayage/job-code';
 export * from './drayage/job-codes';
 export * from './drayage/jobs';
 export * from './drayage/execution-telemetry';

@@ -519,7 +519,7 @@ export default function ConsigneeTrackingPortalPage() {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Track by Container # (e.g. MSCU8492014), Booking / Job Code (DRY-L1-1001), or Gate Pass Token..."
+              placeholder="Track by Container # (e.g. MSCU8492014), Booking / Job Code (CNT-MRSK-27-10001 or DRY-L1-4939), or Gate Pass Token..."
               className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[var(--bg-main)] border border-[var(--border-subtle)] text-xs text-[var(--text-main)] outline-none focus:border-cyan-500 transition-colors"
             />
           </div>

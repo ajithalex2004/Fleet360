@@ -503,7 +503,7 @@ export async function findStreetTurnCandidates(
     (j) => !j.assignedVehicleId && j.status === 'PENDING' && !j.trailerDetached,
   );
   const exportJobs = pendingOutboundJobs.filter(
-    (j) => j.shipmentType === 'EXPORT' || j.jobCode.startsWith('EXP') || j.jobCode.includes('EXP'),
+    (j) => j.shipmentType === 'EXPORT',
   );
   const outboundCandidates = exportJobs.length > 0 ? exportJobs : pendingOutboundJobs.filter((j) => j.jobPhase === 'L1');
 
@@ -515,8 +515,7 @@ export async function findStreetTurnCandidates(
     for (const exp of outboundCandidates) {
       if (inbound.id === exp.id) continue;
 
-      const isExportOutbound =
-        exp.shipmentType === 'EXPORT' || exp.jobCode.startsWith('EXP') || exp.jobCode.includes('EXP');
+      const isExportOutbound = exp.shipmentType === 'EXPORT';
       const sameTerminalReload =
         !isExportOutbound &&
         (inbound.terminalName || '').trim().toLowerCase() === (exp.terminalName || '').trim().toLowerCase();
@@ -693,7 +692,7 @@ export async function executeStreetTurnTriangulation(
   const expShipmentType = String(exp.shipment_type || '').toUpperCase();
   const expJobCode = String(exp.job_code || '');
   const isExportBooking =
-    expShipmentType === 'EXPORT' || expJobCode.startsWith('EXP') || String(exp.container_number || '').includes('TBD');
+    expShipmentType === 'EXPORT' || String(exp.container_number || '').includes('TBD');
   const isExportBoxReuse =
     args.matchMode === 'INLAND_STREET_TURN' || (args.matchMode === undefined && isExportBooking);
   // Inland street-turn hands the empty box to the outbound job (its container number is replaced). That is only

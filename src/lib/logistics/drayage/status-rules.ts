@@ -3,6 +3,7 @@
  * Re-exported by @/lib/logistics/drayage-domain.
  */
 import type { DrayagePodStatus } from './types';
+import { isDrayageL2Code } from './job-code';
 import {
   DIRECTIONAL_REASSIGN_STATUS_UPPER_SET,
   DRAYAGE_UNLOAD_LOAD_COMPLETE,
@@ -119,7 +120,7 @@ export function isDrayageL1OnlyStatus(status?: string | null): boolean {
   return DRAYAGE_L1_ONLY_STATUSES.has(String(status || '').trim().toUpperCase());
 }
 
-/** True for an L2 job (camelCase job or raw DB row): phase L2, or a job code containing -L2. */
+/** True for an L2 job (camelCase job or raw DB row): phase L2, or an L2's job code. */
 export function isDrayageL2Job(job: {
   jobPhase?: unknown;
   job_phase?: unknown;
@@ -127,8 +128,7 @@ export function isDrayageL2Job(job: {
   job_code?: unknown;
 }): boolean {
   const phase = String(job.jobPhase ?? job.job_phase ?? '').trim().toUpperCase();
-  const code = String(job.jobCode ?? job.job_code ?? '').toUpperCase();
-  return phase === 'L2' || code.includes('-L2');
+  return phase === 'L2' || isDrayageL2Code(job.jobCode ?? job.job_code);
 }
 
 /** True when the job has neither a truck nor a driver on it (camelCase job or raw DB row). */
@@ -160,8 +160,7 @@ export function isDrayageL2AwaitingDispatchToken(job: {
   pcs_token_status?: unknown;
 }): boolean {
   const phase = String(job.jobPhase ?? job.job_phase ?? '').toUpperCase();
-  const code = String(job.jobCode ?? job.job_code ?? '').toUpperCase();
-  if (phase !== 'L2' && !code.includes('-L2')) return false;
+  if (phase !== 'L2' && !isDrayageL2Code(job.jobCode ?? job.job_code)) return false;
   if (String(job.assignedVehicleId ?? job.assigned_vehicle_id ?? '').trim()) return false;
   if (String(job.status || '').trim().toUpperCase() !== 'PENDING') return false;
   return String(job.pcsTokenStatus ?? job.pcs_token_status ?? '').toUpperCase() === 'MISSING';
@@ -330,7 +329,7 @@ export function evaluateDispatcherJobReassignState(
   // when it is stored at a ramp placement with an ETC (e.g. DRY-L2-8370 at PLACED_AT_RAMP).
   const isL2 =
     String(job.jobPhase || '').trim().toUpperCase() === 'L2' ||
-    String(job.jobCode || '').toUpperCase().includes('-L2');
+    isDrayageL2Code(job.jobCode);
 
   // Remain Coupled: the job's own truck is still on the container, so there is nothing to reassign.
   if (isL2 || isDrayageJobCoupled(job)) {
@@ -480,7 +479,7 @@ export function canChangeDrayageReturnTerminal(job: {
 }): boolean {
   const phase =
     String(job.jobPhase || '').trim().toUpperCase() === 'L2' ||
-    String(job.jobCode || '').toUpperCase().includes('-L2')
+    isDrayageL2Code(job.jobCode)
       ? 'L2'
       : 'L1';
   const st = String(job.status || '').trim().toUpperCase();
@@ -615,8 +614,7 @@ export function resolveDrayageInspectionStatus(input: DrayageInspectionStateInpu
     const statusStr = String(input.status ?? '').trim().toUpperCase();
     if (statusStr) {
       const phaseStr = String(input.jobPhase ?? input.job_phase ?? '').trim().toUpperCase();
-      const codeStr = String(input.jobCode ?? input.job_code ?? '').trim().toUpperCase();
-      const isL2 = phaseStr === 'L2' || codeStr.includes('-L2');
+      const isL2 = phaseStr === 'L2' || isDrayageL2Code(input.jobCode ?? input.job_code);
       const detached = Boolean(input.trailerDetached ?? input.trailer_detached);
       const stage = getDrayageOperationalStageIndex(statusStr, detached, isL2);
       const postInspectionStage = isL2 ? DRAYAGE_L2_STAGE.DROPPED : DRAYAGE_L1_STAGE.EN_ROUTE_WAREHOUSE;
@@ -850,7 +848,7 @@ export function needsNextL1(job: {
   bogieJobId?: string | null;
   trailerDetached?: boolean | null;
 }): boolean {
-  const isL2 = String(job.jobPhase || '').toUpperCase() === 'L2' || String(job.jobCode || '').toUpperCase().includes('-L2');
+  const isL2 = String(job.jobPhase || '').toUpperCase() === 'L2' || isDrayageL2Code(job.jobCode);
   if (!isL2 || !job.assignedVehicleId || job.streetTurnJobId || job.bogieJobId) return false;
   const status = String(job.status || '').trim().toUpperCase();
   const stage = getDrayageOperationalStageIndex(status, Boolean(job.trailerDetached), true);

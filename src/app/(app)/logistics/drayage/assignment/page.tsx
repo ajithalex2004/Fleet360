@@ -53,6 +53,7 @@ import {
   DEFAULT_AWAITING_TOKEN_ALERT_MINUTES,
   isDrayageL2AwaitingDispatchToken,
 } from '@/lib/logistics/drayage-domain';
+import { isDrayageL2Code } from '@/lib/logistics/drayage-driver-status';
 import { AwaitingTokenModal } from '@/components/logistics/drayage/AwaitingTokenModal';
 import type {
   DrayageJob,
@@ -190,7 +191,7 @@ export default function DrayageAssignmentPage() {
 
   const getRecommendedNextDriverStatus = useCallback((job: DrayageJob): { nextStatus: string; label: string; placement?: 'RAMP' | 'YARD' } => {
     const st = (job.status || 'ASSIGNED').toUpperCase();
-    const isL2 = job.jobPhase === 'L2' || Boolean(job.jobCode && job.jobCode.includes('-L2'));
+    const isL2 = job.jobPhase === 'L2' || isDrayageL2Code(job.jobCode);
     const originLoc = (job.placementLocation || '').toUpperCase();
     const requiresInspection = doesJobRequireInspection(job);
     // Remain Coupled: the same truck finishes the job (no reassign)
@@ -989,7 +990,7 @@ export default function DrayageAssignmentPage() {
       (j) => !j.streetTurnJobId && j.status === 'PENDING' && !j.trailerDetached && !j.reservedForJobId,
     );
     const exportBookings = pendingPortOrExportJobs.filter(
-      (j) => j.shipmentType === 'EXPORT' || j.jobCode.startsWith('EXP') || j.jobCode.includes('EXP'),
+      (j) => j.shipmentType === 'EXPORT',
     );
     // Fallback: If no explicit EXPORT jobs in queue, also evaluate pending L1 port pickups
     const l1Outbound =
@@ -1033,8 +1034,7 @@ export default function DrayageAssignmentPage() {
 
         if (!isClusterMatch && !termMatch) continue;
 
-        const isExportBooking =
-          j1.shipmentType === 'EXPORT' || j1.jobCode.startsWith('EXP') || j1.jobCode.includes('EXP');
+        const isExportBooking = j1.shipmentType === 'EXPORT';
         // Distinguish Port Terminal Reload (T1 Drop -> T1 Pick) from Inland Warehouse-to-Warehouse Street Turn
         const isPortTerminalReload = termMatch && (!isExportBooking || !sameZone);
         // An inland Street-Turn reuses the empty box for an EXPORT booking. When no exports are queued, the
