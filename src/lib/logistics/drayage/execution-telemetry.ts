@@ -35,6 +35,7 @@ import { resolveOperationalMilestoneLocation, resolveUaePlaceNameFromCoords } fr
 import { ensureDrayageSchema, sendDispatchChatMessage } from './shared';
 import { getTenantAutomationConfig, isWithinDispatcherHours } from './automation-config';
 import { getTenantAutoL2DispatchEnabled, activateL2EmptyReturnJob, findExistingL2ForL1 } from './l2-automation';
+import { isDrayageL2Code } from './job-code';
 import { mergeReassignIntoL2 } from './smart-optimizers';
 import { releaseDrayageAwaitingTokenGate } from './pcs-edi';
 import { dispatchDrayageCustomerMilestoneAlert } from './public-tracking';
@@ -111,7 +112,7 @@ async function applyRemainCoupledAction(
 
   const jobCode = String(job.job_code || '');
   const isL2 =
-    String(job.job_phase || '').toUpperCase() === 'L2' || jobCode.toUpperCase().includes('-L2');
+    String(job.job_phase || '').toUpperCase() === 'L2' || isDrayageL2Code(jobCode);
   if (isL2) {
     throw new Error(`${jobCode}: Remain Coupled steps only apply to the L1 delivery to the customer.`);
   }
@@ -327,7 +328,7 @@ export async function returnCoupledJobToPort(
   // Reopened L1: its L2 already exists. Decided before anything is written.
   let existingL2: Record<string, unknown> | null = null;
   if (l1.l2_activated) {
-    existingL2 = await findExistingL2ForL1(db, { tenantId: args.tenantId, l1JobId: args.l1JobId, l1JobCode: l1Code });
+    existingL2 = await findExistingL2ForL1(db, { tenantId: args.tenantId, l1JobId: args.l1JobId });
     const decision = resolveReopenedReturn(l1, existingL2);
     if (decision.action === 'REFUSE') throw new Error(decision.reason);
     if (decision.action === 'CLOSE_L1_ONLY' && existingL2) {
@@ -673,7 +674,7 @@ export async function updateDrayageJobExecutionStatus(
 
   const isL2Job =
     String(job.job_phase || '').toUpperCase() === 'L2' ||
-    String(job.job_code || '').toUpperCase().includes('-L2');
+    isDrayageL2Code(job.job_code);
   const currentStage = getDrayageOperationalStageIndex(
     currentStatus,
     Boolean(job.trailer_detached),
@@ -1003,7 +1004,7 @@ export async function updateDrayageJobExecutionStatus(
   // Sync container status & related parent jobs:
   // When L2 is completed (or CONTAINER_DROPPED / EMPTY_DEPOSITED), mark any related jobs for the same container as COMPLETED
   const isCompletedL2 =
-    (String(job.job_phase) === 'L2' || String(job.job_code || '').includes('-L2')) &&
+    (String(job.job_phase) === 'L2' || isDrayageL2Code(job.job_code)) &&
     (effectiveStatus === 'COMPLETED' || effectiveStatus === 'EMPTY_DEPOSITED' || requestedStatusUpper === 'CONTAINER_DROPPED');
 
   // The truck is free of the L2: the L1 chained behind it (Port Terminal Reload) is now its job. Accept it for

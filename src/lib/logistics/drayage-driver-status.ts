@@ -7,6 +7,20 @@
  * into the APK, so this file must not import server code (Prisma, drayage-domain, ...).
  */
 
+/** Start of the job references used from 1 Jan 2027, e.g. CNT-MRSK-27-10001 (see drayage/job-code.ts). */
+export const DRAYAGE_CNT_CODE_PREFIX = "CNT-";
+
+/**
+ * Is this the code of an L2? DRY-L2-4939 or CNT-MRSK-27-10001-L2. In a CNT code only the ending counts:
+ * CNT-L2X-27-10001 is an L1 of a customer whose Account Code starts with L2.
+ */
+export function isDrayageL2Code(jobCode: unknown): boolean {
+  const code = String(jobCode ?? "").trim().toUpperCase();
+  return code.startsWith(DRAYAGE_CNT_CODE_PREFIX)
+    ? code.endsWith("-L2")
+    : code.includes("-L2");
+}
+
 export type DrayageDriverStatusTone =
   | "amber"
   | "orange"
@@ -90,7 +104,7 @@ export function getDrayageDriverStatus(
   const s = (job.status || "ASSIGNED").toUpperCase();
   const isL2 =
     job.jobPhase === "L2" ||
-    Boolean(job.jobCode && job.jobCode.includes("-L2"));
+    isDrayageL2Code(job.jobCode);
   const isExport = job.shipmentType === "EXPORT";
   const coupled = isDrayageDriverJobCoupled(job);
   const origin = (job.placementLocation || "").toUpperCase();

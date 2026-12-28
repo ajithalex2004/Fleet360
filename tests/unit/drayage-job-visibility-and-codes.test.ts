@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   activateL2EmptyReturnJob,
   allocateDrayageL1Codes,
@@ -81,7 +81,10 @@ describe('loading the workspace never deletes a different job', () => {
   });
 });
 
-describe('new job codes', () => {
+describe('new job codes before 1 Jan 2027', () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-31T23:59:59.999+04:00') }); });
+  afterEach(() => { vi.useRealTimers(); });
+
   it('never reuses a number an L1 or L2 has, nor a sample code the cleanup deletes', async () => {
     // Every 4-digit number is taken except the sample ones and 7777
     const jobs: Row[] = [];
@@ -109,11 +112,12 @@ describe('new job codes', () => {
   });
 });
 
-it("activating an L2 matches another job's L2 by code only when that L2 has no parent", async () => {
+it('activating an L2 looks for an existing one by parent only, never by code', async () => {
   const { db } = fakeDb([row('l1', 'DRY-L1-5527', { status: 'READY_FOR_PICKUP' })]);
   await activateL2EmptyReturnJob(db, { tenantId: 't1', l1JobId: 'l1' }).catch(() => {});
   const lookup = vi.mocked(db.$queryRawUnsafe).mock.calls.map((c) => String(c[0])).find((s) => /job_phase = 'L2'/.test(s));
-  expect(lookup).toMatch(/parent_job_id = \$2 OR \(parent_job_id IS NULL AND UPPER\(job_code\) = UPPER\(\$3\)\)/);
+  expect(lookup).toMatch(/parent_job_id = \$2/);
+  expect(lookup).not.toMatch(/job_code/);
 });
 
 describe('Job Assignment window and Driver App agree on what is finished', () => {

@@ -1,7 +1,7 @@
 'use client';
 
 import { ContainerNo } from '@/components/logistics/drayage/ContainerNo';
-import { formatDrayageStatusLabel } from '@/lib/logistics/drayage-driver-status';
+import { formatDrayageStatusLabel, isDrayageL2Code } from '@/lib/logistics/drayage-driver-status';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
@@ -2336,7 +2336,7 @@ export default function DrayageJobTrackingPage() {
 
                 {/* Execution Stage Action Buttons */}
                 {(() => {
-                  const isL2Job = activeJob.jobPhase === 'L2' || activeJob.jobCode.includes('-L2');
+                  const isL2Job = activeJob.jobPhase === 'L2' || isDrayageL2Code(activeJob.jobCode);
                   const statusUpper = (activeJob.status || '').toUpperCase();
                   const isReassignFlow =
                     !isL2Job &&

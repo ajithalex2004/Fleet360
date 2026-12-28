@@ -12,7 +12,8 @@ import {
   assertCoupledJobKeepsTruck,
 } from './status-rules';
 import { ensureDrayageSchema, detectShippingLine, recordDrayageStatusLog } from './shared';
-import { allocateDrayageL1Codes } from './job-codes';
+import { allocateDrayageJobCodes } from './job-codes';
+import { isDrayageL2Code } from './job-code';
 import { computeDriverAllowanceComponents } from './allowances';
 import { dispatchDrayageCustomerMilestoneAlert } from './public-tracking';
 
@@ -80,11 +81,12 @@ export async function createDrayageJobsBatch(db: DrayageDbClient, input: CreateD
   const safeShipmentType = input.shipmentType === 'EXPORT' ? 'EXPORT' : 'IMPORT';
   const safePriority = String(input.priority || 'STANDARD').trim() || 'STANDARD';
 
-  const newCodes = await allocateDrayageL1Codes(
-    db,
-    input.tenantId,
-    input.containers.filter((c) => String(c.containerNumber ?? '').trim()).length,
-  );
+  const newCodes = await allocateDrayageJobCodes(db, {
+    tenantId: input.tenantId,
+    customerId: input.customerId,
+    customerName: safeCustomerName,
+    count: input.containers.filter((c) => String(c.containerNumber ?? '').trim()).length,
+  });
 
   for (const item of input.containers) {
     const cntNum = String(item.containerNumber ?? '').trim().toUpperCase();
@@ -815,7 +817,7 @@ export async function assignDrayageJob(
   const prevStatus = prevStatusRaw.toUpperCase();
   const isL2AssignJob =
     String(job.job_phase || '').toUpperCase() === 'L2' ||
-    String(job.job_code || '').toUpperCase().includes('-L2');
+    isDrayageL2Code(job.job_code);
   // An L1 job at TRAILER_ATTACHED is mid-shunt (MT/FCL Reassign: the reassign tractor has coupled at the
   // ramp/yard). Attaching sets trailer_detached = false, so without this check a (re)assignment here was
   // treated as a brand-new L1 and the empty container restarted the port pickup flow.

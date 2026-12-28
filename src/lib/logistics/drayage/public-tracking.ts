@@ -97,14 +97,17 @@ const shortTrackingTokenCache = new Map<
   }
 >();
 
+/** Known jobs by code, then tenant: a job code is only unique within its tenant. */
 const shortTrackingJobCache = new Map<
   string,
-  {
-    tenantId: string;
-    jobCode: string;
-    containerNumber: string;
-  }
+  Map<string, { tenantId: string; jobCode: string; containerNumber: string }>
 >();
+
+function cacheShortTrackingJob(job: { tenantId: string; jobCode: string; containerNumber: string }) {
+  const byTenant = shortTrackingJobCache.get(job.jobCode) ?? new Map();
+  byTenant.set(job.tenantId, job);
+  shortTrackingJobCache.set(job.jobCode, byTenant);
+}
 
 export function generateDrayageShortTrackingToken(args: {
   tenantId: string;
@@ -129,7 +132,7 @@ export function generateDrayageShortTrackingToken(args: {
     containerNumber: cleanContainer,
     role,
   });
-  shortTrackingJobCache.set(cleanJobCode, {
+  cacheShortTrackingJob({
     tenantId: cleanTenantId,
     jobCode: cleanJobCode,
     containerNumber: cleanContainer,
@@ -180,8 +183,10 @@ export function verifyDrayageCustomerTrackingToken(rawToken: string): {
       const providedSig = shortMatch[3];
       const role: DrayageTrackingPortalRole =
         rolePrefix === 'r' ? 'RAMP' : rolePrefix === 'u' ? 'CLIENT' : 'CUSTOMER';
-      const cached = shortTrackingTokenCache.get(cleaned) || shortTrackingJobCache.get(jobCode);
-      if (cached) {
+      const cachedToken = shortTrackingTokenCache.get(cleaned);
+      const candidates = cachedToken ? [cachedToken] : [...(shortTrackingJobCache.get(jobCode)?.values() ?? [])];
+      // The signature covers the tenant, so it only matches the tenant the link was made for
+      for (const cached of candidates) {
         const expectedSig = crypto
           .createHmac('sha256', getDrayageTrackingTokenSecret())
           .update(`${cached.tenantId}:${cached.jobCode}:${role}`)
@@ -271,12 +276,7 @@ export async function resolveDrayageCustomerTrackingToken(
     const role: DrayageTrackingPortalRole =
       rolePrefix === 'r' ? 'RAMP' : rolePrefix === 'u' ? 'CLIENT' : 'CUSTOMER';
 
-    // If the job is already known in memory and verifyDrayageCustomerTrackingToken returned false,
-    // the signature is forged — reject immediately without querying the database.
-    if (shortTrackingJobCache.has(jobCode)) {
-      return { valid: false };
-    }
-
+    // A code known in memory for one tenant can also belong to another, so always ask the database.
     const rows = await Promise.race([
       db.$queryRawUnsafe<
         Array<{ tenant_id: string; job_code: string; container_number: string }>
@@ -310,7 +310,7 @@ export async function resolveDrayageCustomerTrackingToken(
           containerNumber: candidateContainer,
           role,
         });
-        shortTrackingJobCache.set(candidateJobCode, {
+        cacheShortTrackingJob({
           tenantId: candidateTenantId,
           jobCode: candidateJobCode,
           containerNumber: candidateContainer,

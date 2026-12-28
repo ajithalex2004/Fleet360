@@ -3,6 +3,7 @@
  * Re-exported by @/lib/logistics/drayage-domain.
  */
 import { DRAYAGE_L2_STAGE } from './types';
+import { isDrayageL2Code } from './job-code';
 import { isDrayageJobCoupled, getDrayageOperationalStageIndex } from './status-rules';
 
 // =============================================================================
@@ -174,7 +175,7 @@ export function isChainableL2(job: {
   trailerDetached?: boolean | null;
 }): boolean {
   const isL2 =
-    String(job.jobPhase || '').toUpperCase() === 'L2' || String(job.jobCode || '').toUpperCase().includes('-L2');
+    String(job.jobPhase || '').toUpperCase() === 'L2' || isDrayageL2Code(job.jobCode);
   if (!isL2 || job.streetTurnJobId || job.bogieJobId) return false;
   const st = String(job.status || '').trim().toUpperCase();
   if (!st || st === 'CANCELLED' || st === 'REJECTED') return false;

@@ -52,6 +52,7 @@ import {
   getDrayageDriverStatus,
   type DrayageDriverStatusTone,
   DRAYAGE_DRIVER_HISTORY_STATUSES,
+  isDrayageL2Code,
 } from '@/lib/logistics/drayage-driver-status';
 import {
   formatAbuDhabiDateTime,
@@ -378,7 +379,7 @@ function getNextStep(job: DrayageAssignment): NextStepMeta | null {
   const status = (job.status || 'ASSIGNED').toUpperCase();
   // Awaiting Token: nothing to tap. The job moves on by itself when dispatch books the port token.
   if (status === 'AWAITING_TOKEN') return null;
-  const isL2 = job.jobPhase === 'L2' || (job.jobCode && job.jobCode.includes('-L2'));
+  const isL2 = job.jobPhase === 'L2' || isDrayageL2Code(job.jobCode);
   const isReassign =
     status === 'RE-ASSIGNED' ||
     status === 'TRAILER_ATTACHED' ||
@@ -680,7 +681,7 @@ function getStatusBadgeStyle(job: DriverBadgeJob): { bg: string; text: string; l
 }
 
 function getPickupAndDropoff(job: DrayageAssignment) {
-  const isL2 = job.jobPhase === 'L2' || (job.jobCode && job.jobCode.includes('-L2'));
+  const isL2 = job.jobPhase === 'L2' || isDrayageL2Code(job.jobCode);
   const statusUpper = (job.status || '').toUpperCase();
   const isReassign = [
     'RE-ASSIGNED',
@@ -1167,7 +1168,7 @@ export default function DriverTodayPage() {
         });
       }
 
-      const isL2Job = job.jobPhase === 'L2' || Boolean(job.jobCode && job.jobCode.includes('-L2'));
+      const isL2Job = job.jobPhase === 'L2' || isDrayageL2Code(job.jobCode);
       const tLat = job.terminalGeofence?.lat ?? 25.0112;
       const tLng = job.terminalGeofence?.lng ?? 55.0612;
       const wLat = job.warehouseGeofence?.lat ?? 24.9642;
@@ -1561,7 +1562,7 @@ export default function DriverTodayPage() {
           const hasActiveUncompletedL2 = fetched.some((item) => {
             const itemSt = (item.status || 'ASSIGNED').toUpperCase();
             const itemIsL2 =
-              item.jobPhase === 'L2' || Boolean(item.jobCode && item.jobCode.includes('-L2'));
+              item.jobPhase === 'L2' || isDrayageL2Code(item.jobCode);
             return itemIsL2 && !HISTORY_STATUSES.has(itemSt);
           });
 
@@ -1569,7 +1570,7 @@ export default function DriverTodayPage() {
             const st = (j.status || 'ASSIGNED').toUpperCase();
             if (HISTORY_STATUSES.has(st)) continue;
 
-            const isL2 = j.jobPhase === 'L2' || Boolean(j.jobCode && j.jobCode.includes('-L2'));
+            const isL2 = j.jobPhase === 'L2' || isDrayageL2Code(j.jobCode);
             const isReassignJob =
               st === 'RE-ASSIGNED' ||
               st === 'FCL_REASSIGN' ||
@@ -1770,8 +1771,8 @@ export default function DriverTodayPage() {
   // Split jobs into Active vs. History and sort L2 jobs first (matching LogiXL-Connect DashboardScreen.js)
   const { activeJobs, historyJobs } = useMemo(() => {
     const sorted = [...jobs].sort((a, b) => {
-      const aL2 = a.jobPhase === 'L2' || (a.jobCode && a.jobCode.includes('-L2'));
-      const bL2 = b.jobPhase === 'L2' || (b.jobCode && b.jobCode.includes('-L2'));
+      const aL2 = a.jobPhase === 'L2' || isDrayageL2Code(a.jobCode);
+      const bL2 = b.jobPhase === 'L2' || isDrayageL2Code(b.jobCode);
       if (aL2 && !bL2) return -1;
       if (!aL2 && bL2) return 1;
       return 0;
@@ -1787,7 +1788,7 @@ export default function DriverTodayPage() {
     () =>
       activeJobs.some(
         (j) =>
-          (j.jobPhase === 'L2' || Boolean(j.jobCode && j.jobCode.includes('-L2'))) &&
+          (j.jobPhase === 'L2' || isDrayageL2Code(j.jobCode)) &&
           !HISTORY_STATUSES.has((j.status || '').toUpperCase()),
       ),
     [activeJobs],
@@ -1797,7 +1798,7 @@ export default function DriverTodayPage() {
     (job: DrayageAssignment) => {
       const st = (job.status || 'ASSIGNED').toUpperCase();
       if (HISTORY_STATUSES.has(st)) return false;
-      const isL2 = job.jobPhase === 'L2' || Boolean(job.jobCode && job.jobCode.includes('-L2'));
+      const isL2 = job.jobPhase === 'L2' || isDrayageL2Code(job.jobCode);
       const isReassign =
         st === 'RE-ASSIGNED' ||
         st === 'FCL_REASSIGN' ||
@@ -2195,7 +2196,7 @@ export default function DriverTodayPage() {
     }
     const upper = targetStatus.toUpperCase();
     const currentUpper = (job.status || '').toUpperCase();
-    const isL2Job = job.jobPhase === 'L2' || Boolean(job.jobCode && job.jobCode.includes('-L2'));
+    const isL2Job = job.jobPhase === 'L2' || isDrayageL2Code(job.jobCode);
     const isRampTarget = upper === 'PLACED_AT_RAMP' || upper === 'REASSIGN_PLACED_AT_RAMP';
 
     // Remain Coupled steps: confirm before keeping the truck on the job / leaving the customer
@@ -2356,7 +2357,7 @@ export default function DriverTodayPage() {
       return;
     }
 
-    const isL2Job = selectedJob.jobPhase === 'L2' || Boolean(selectedJob.jobCode?.includes('-L2'));
+    const isL2Job = selectedJob.jobPhase === 'L2' || isDrayageL2Code(selectedJob.jobCode);
     const epodCode = isL2Job || selectedJob.shipmentType === 'EXPORT' ? 'MT_DELIVERED' : 'FCL_DELIVERED';
     const statusLabel = pendingActionAfterSign?.label || epodCode;
 
@@ -2693,7 +2694,7 @@ export default function DriverTodayPage() {
       'REASSIGN_PLACED_AT_YARD',
     ].includes((selectedJob.status || '').toUpperCase());
     const isL2Selected =
-      selectedJob.jobPhase === 'L2' || Boolean(selectedJob.jobCode && selectedJob.jobCode.includes('-L2'));
+      selectedJob.jobPhase === 'L2' || isDrayageL2Code(selectedJob.jobCode);
     const epodDeliveryStatusCode =
       isL2Selected || selectedJob.shipmentType === 'EXPORT' ? 'MT_DELIVERED' : 'FCL_DELIVERED';
     const localSignedEpod = epodSignatures[selectedJob.id] || null;

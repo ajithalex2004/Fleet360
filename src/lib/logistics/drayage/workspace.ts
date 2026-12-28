@@ -50,6 +50,7 @@ import {
 } from './locations';
 import { purgeLegacySampleDrayageRecords, ensureDrayageSchema, detectShippingLine } from './shared';
 import { splitDuplicateDrayageL2s } from './job-codes';
+import { drayageL1CodeFor, drayageL2CodeFor, isDrayageL2Code } from './job-code';
 import { getTenantAutomationConfig, clampCoupledAlertGraceMinutes } from './automation-config';
 import { checkAndAutoActivateExpiredEtcJobs } from './l2-automation';
 import {
@@ -487,9 +488,9 @@ export async function clearStaleDrayageChainLinks(db: DrayageDbClient, tenantId:
          FROM logistics_drayage_jobs l2
          JOIN logistics_drayage_jobs l1 ON l1.id = l2.street_turn_job_id AND l1.tenant_id = l2.tenant_id
         WHERE l2.tenant_id = $1
-          AND (l2.job_phase = 'L2' OR UPPER(l2.job_code) LIKE '%-L2-%')
+          AND (l2.job_phase = 'L2' OR UPPER(l2.job_code) LIKE 'DRY-L2-%')
           AND UPPER(COALESCE(l2.status, '')) <> ALL($2::text[])
-          AND (l1.job_phase = 'L1' OR UPPER(l1.job_code) LIKE '%-L1-%')
+          AND (l1.job_phase = 'L1' OR UPPER(l1.job_code) LIKE 'DRY-L1-%')
           AND UPPER(COALESCE(l1.status, '')) = ANY($2::text[])`,
       tenantId,
       CHAIN_PARTNER_FINISHED_STATUSES,
@@ -1493,11 +1494,8 @@ export async function getDrayageWorkspaceData(db: DrayageDbClient, tenantId: str
         if (jCode) {
           returnTerminalOverrideByJobKey.set(jCode, parsedReturn);
           returnTerminalOverrideByJobKey.set(jCode.toUpperCase(), parsedReturn);
-          if (jCode.toUpperCase().includes('-L1-')) {
-            returnTerminalOverrideByJobKey.set(jCode.toUpperCase().replace('-L1-', '-L2-'), parsedReturn);
-          } else if (jCode.toUpperCase().includes('-L2-')) {
-            returnTerminalOverrideByJobKey.set(jCode.toUpperCase().replace('-L2-', '-L1-'), parsedReturn);
-          }
+          const pairedCode = isDrayageL2Code(jCode) ? drayageL1CodeFor(jCode) : drayageL2CodeFor(jCode);
+          returnTerminalOverrideByJobKey.set(pairedCode.toUpperCase(), parsedReturn);
         }
       }
     }
@@ -1580,8 +1578,9 @@ export async function getDrayageWorkspaceData(db: DrayageDbClient, tenantId: str
         ? jobs.find(
             (cand) =>
               cand.jobPhase === 'L1' &&
-              (cand.id === j.parentJobId ||
-                cand.jobCode.toUpperCase() === j.jobCode.toUpperCase().replace('-L2-', '-L1-')),
+              (j.parentJobId
+                ? cand.id === j.parentJobId
+                : cand.jobCode.toUpperCase() === drayageL1CodeFor(j.jobCode).toUpperCase()),
           )
         : undefined;
 
